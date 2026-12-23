@@ -1,0 +1,938 @@
+#include "Tests/SRStationSeedCheck.h"
+
+#include "Engine/World.h"
+#include "HAL/PlatformMisc.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "AetherwakeEmpires.h"
+#include "NavigationData.h"
+#include "NavigationPath.h"
+#include "NavigationSystem.h"
+#include "NavMesh/NavMeshBoundsVolume.h"
+#include "NavMesh/RecastNavMesh.h"
+#include "Station/SRStationGenerator.h"
+#include "Station/SRStationLayout.h"
+
+namespace
+{
+	constexpr int32 CorridorOpenPlusY = 1;
+	constexpr int32 CorridorOpenPlusX = 2;
+	constexpr int32 CorridorOpenMinusY = 4;
+	constexpr int32 CorridorOpenMinusX = 8;
+
+	/** Module placement counts for the six rebuilt playable station kit meshes. */
+	struct FKitModulePresence
+	{
+		int32 Straight = 0;
+		int32 Corner = 0;
+		int32 Tee = 0;
+		int32 Cross = 0;
+		int32 Airlock = 0;
+		int32 CargoBay = 0;
+	};
+
+	/** Count the kit modules a layout places, using the same rules as the visual corridor pass. */
+	void CountKitModulePresence(const SRStation::FLayout& Layout, FKitModulePresence& Out)
+	{
+		Out = FKitModulePresence();
+		TSet<FIntPoint> CorridorCells;
+		for (const SRStation::FCorridor& Corridor : Layout.Corridors)
+		{
+			TArray<FIntPoint> Cells;
+			SRStation::CorridorCells(Corridor, Cells);
+			for (const FIntPoint& Cell : Cells)
+			{
+				CorridorCells.Add(Cell);
+			}
+			for (const FIntPoint& Cell : Corridor.AirlockCells)
+			{
+				if (CorridorCells.Contains(Cell))
+				{
+					++Out.Airlock;
+				}
+			}
+		}
+		TSet<FIntPoint> DoorCells;
+		for (const SRStation::FRoom& Room : Layout.Rooms)
+		{
+			if (Room.Role == SRStation::ERoomRole::Cargo)
+			{
+				++Out.CargoBay;
+			}
+			for (const SRStation::FGridRect& Door : Room.Doors)
+			{
+				for (int32 Y = Door.Min.Y; Y <= Door.Max.Y; ++Y)
+				{
+					for (int32 X = Door.Min.X; X <= Door.Max.X; ++X)
+					{
+						DoorCells.Add(FIntPoint(X, Y));
+					}
+				}
+			}
+		}
+		for (const FIntPoint& Cell : CorridorCells)
+		{
+			auto IsOpen = [&CorridorCells, &DoorCells, &Cell](const FIntPoint& Delta)
+			{
+				const FIntPoint Neighbor = Cell + Delta;
+				return CorridorCells.Contains(Neighbor) || DoorCells.Contains(Neighbor);
+			};
+			int32 Openings = 0;
+			Openings |= IsOpen(FIntPoint(0, 1)) ? CorridorOpenPlusY : 0;
+			Openings |= IsOpen(FIntPoint(1, 0)) ? CorridorOpenPlusX : 0;
+			Openings |= IsOpen(FIntPoint(0, -1)) ? CorridorOpenMinusY : 0;
+			Openings |= IsOpen(FIntPoint(-1, 0)) ? CorridorOpenMinusX : 0;
+			const int32 Count = FMath::CountBits(static_cast<uint32>(Openings));
+			if (Count == 4)
+			{
+				++Out.Cross;
+			}
+			else if (Count == 3)
+			{
+				++Out.Tee;
+			}
+			else if (Count == 2 && Openings != (CorridorOpenPlusY | CorridorOpenMinusY)
+				&& Openings != (CorridorOpenPlusX | CorridorOpenMinusX))
+			{
+				++Out.Corner;
+			}
+			else
+			{
+				++Out.Straight;
+			}
+		}
+	}
+
+	/** Count corridor cells that form a corner (two side openings) or a T junction (three openings). */
+	void CountCorridorCellShapes(const SRStation::FLayout& Layout, int32& OutCornerCells, int32& OutTCells)
+	{
+		OutCornerCells = 0;
+		OutTCells = 0;
+		TSet<FIntPoint> CorridorCells;
+		for (const SRStation::FCorridor& Corridor : Layout.Corridors)
+		{
+			TArray<FIntPoint> Cells;
+			SRStation::CorridorCells(Corridor, Cells);
+			for (const FIntPoint& Cell : Cells)
+			{
+				CorridorCells.Add(Cell);
+			}
+		}
+		TSet<FIntPoint> DoorCells;
+		for (const SRStation::FRoom& Room : Layout.Rooms)
+		{
+			for (const SRStation::FGridRect& Door : Room.Doors)
+			{
+				for (int32 Y = Door.Min.Y; Y <= Door.Max.Y; ++Y)
+				{
+					for (int32 X = Door.Min.X; X <= Door.Max.X; ++X)
+					{
+						DoorCells.Add(FIntPoint(X, Y));
+					}
+				}
+			}
+		}
+		for (const FIntPoint& Cell : CorridorCells)
+		{
+			auto IsOpen = [&CorridorCells, &DoorCells, &Cell](const FIntPoint& Delta)
+			{
+				const FIntPoint Neighbor = Cell + Delta;
+				return CorridorCells.Contains(Neighbor) || DoorCells.Contains(Neighbor);
+			};
+			int32 Openings = 0;
+			Openings |= IsOpen(FIntPoint(0, 1)) ? CorridorOpenPlusY : 0;
+			Openings |= IsOpen(FIntPoint(1, 0)) ? CorridorOpenPlusX : 0;
+			Openings |= IsOpen(FIntPoint(0, -1)) ? CorridorOpenMinusY : 0;
+			Openings |= IsOpen(FIntPoint(-1, 0)) ? CorridorOpenMinusX : 0;
+			const int32 Count = FMath::CountBits(static_cast<uint32>(Openings));
+			if (Count == 3)
+			{
+				++OutTCells;
+			}
+			else if (Count == 2 && Openings != (CorridorOpenPlusY | CorridorOpenMinusY)
+				&& Openings != (CorridorOpenPlusX | CorridorOpenMinusX))
+			{
+				++OutCornerCells;
+			}
+		}
+	}
+}
+
+ASRStationSeedCheck::ASRStationSeedCheck()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickInterval = 0.0f;
+}
+
+void ASRStationSeedCheck::BeginPlay()
+{
+	Super::BeginPlay();
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	Generator = GetWorld()->SpawnActor<ASRStationGenerator>(ASRStationGenerator::StaticClass(),
+		FTransform(FRotator::ZeroRotator, FVector(0.0f, 0.0f, 0.0f)), SpawnParams);
+}
+
+void ASRStationSeedCheck::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (bFinished)
+	{
+		return;
+	}
+	if (StartTime < 0.0f)
+	{
+		StartTime = GetWorld()->GetTimeSeconds();
+		return;
+	}
+	if (!bRan && GetWorld()->GetTimeSeconds() - StartTime >= StartDelaySeconds)
+	{
+		Run();
+		Finish();
+	}
+}
+
+void ASRStationSeedCheck::Run()
+{
+	bRan = true;
+
+	int32 LayoutsMade = 0;
+	int32 RoomsMin = MAX_int32;
+	int32 RoomsMax = 0;
+	int32 CoverMin = MAX_int32;
+	int32 CoverMax = 0;
+	int64 RoomsTotal = 0;
+	int64 CoverTotal = 0;
+	int32 NavCount = 0;
+	int32 CoverCount = 0;
+	int32 CorridorProblems = 0;
+	int32 CorridorsChecked = 0;
+	int32 CorridorPartsChecked = 0;
+	int32 SeedsWithBothRooms = 0;
+	int32 SeedsWithBentT = 0;
+	int32 CornerCellsTotal = 0;
+	int32 TCellsTotal = 0;
+	int32 CornerCellsMin = MAX_int32;
+	int32 CornerCellsMax = 0;
+	int32 TCellsMin = MAX_int32;
+	int32 TCellsMax = 0;
+	int32 SeedsWithoutCorner = 0;
+	int32 SeedsWithoutT = 0;
+	int32 ModuleSeeds[6] = { 0, 0, 0, 0, 0, 0 };
+	TArray<int32> SeedsMissingCross;
+	TArray<int32> SeedsMissingAirlock;
+	TArray<int32> SeedsMissingCargoBay;
+	int32 RoleCounts[4] = { 0, 0, 0, 0 };
+	const SRStation::ERoomRole Required[4] = { SRStation::ERoomRole::Bridge, SRStation::ERoomRole::Engineering,
+		SRStation::ERoomRole::Medical, SRStation::ERoomRole::Hangar };
+	TArray<FString> FirstProblems;
+
+	SRStation::FLayout LastLayout;
+	for (int32 Seed = SeedFirst; Seed < SeedFirst + SeedCount; ++Seed)
+	{
+		const SRStation::FLayout Layout = SRStation::GenerateLayout(Seed);
+		LastLayout = Layout;
+
+		TArray<SRStation::FViolation> Problems;
+		SRStation::CheckLayout(Layout, Problems);
+		for (const SRStation::FViolation& Problem : Problems)
+		{
+			if (Problem.Kind == TEXT("nav"))
+			{
+				++NavCount;
+			}
+			else
+			{
+				++CoverCount;
+			}
+			if (FirstProblems.Num() < 8)
+			{
+				FirstProblems.Add(Problem.Text);
+			}
+		}
+
+		if (Layout.Rooms.Num() > 0)
+		{
+			++LayoutsMade;
+		}
+		if (Generator)
+		{
+			Generator->BuildLayout(Layout);
+			TArray<SRStation::FViolation> PartProblems;
+			int32 LayoutCorridorPartsChecked = 0;
+			SRStation::CheckCorridorParts(Layout, Generator->GetBuiltParts(), PartProblems, &LayoutCorridorPartsChecked);
+			CorridorsChecked += Layout.Corridors.Num();
+			CorridorPartsChecked += LayoutCorridorPartsChecked;
+			for (const SRStation::FViolation& Problem : PartProblems)
+			{
+				if (Problem.Kind == TEXT("corridor"))
+				{
+					++CorridorProblems;
+				}
+				if (FirstProblems.Num() < 8)
+				{
+					FirstProblems.Add(Problem.Text);
+				}
+			}
+		}
+		RoomsMin = FMath::Min(RoomsMin, Layout.Rooms.Num());
+		RoomsMax = FMath::Max(RoomsMax, Layout.Rooms.Num());
+		CoverMin = FMath::Min(CoverMin, Layout.Cover.Num());
+		CoverMax = FMath::Max(CoverMax, Layout.Cover.Num());
+		RoomsTotal += Layout.Rooms.Num();
+		CoverTotal += Layout.Cover.Num();
+
+		bool bHasAll = true;
+		for (int32 RoleIndex = 0; RoleIndex < 4; ++RoleIndex)
+		{
+			if (Layout.FindRoom(Required[RoleIndex]) != INDEX_NONE)
+			{
+				++RoleCounts[RoleIndex];
+			}
+			else
+			{
+				bHasAll = false;
+			}
+		}
+		if (bHasAll)
+		{
+			++SeedsWithBothRooms;
+		}
+		bool bHasBentT = false;
+		for (const SRStation::FCorridor& Corridor : Layout.Corridors)
+		{
+			if (Corridor.RoomC != INDEX_NONE && Corridor.CellList.Num() > 0)
+			{
+				bHasBentT = true;
+				break;
+			}
+		}
+		if (bHasBentT)
+		{
+			++SeedsWithBentT;
+		}
+		int32 CornerCells = 0;
+		int32 TCells = 0;
+		CountCorridorCellShapes(Layout, CornerCells, TCells);
+		CornerCellsTotal += CornerCells;
+		TCellsTotal += TCells;
+		CornerCellsMin = FMath::Min(CornerCellsMin, CornerCells);
+		CornerCellsMax = FMath::Max(CornerCellsMax, CornerCells);
+		TCellsMin = FMath::Min(TCellsMin, TCells);
+		TCellsMax = FMath::Max(TCellsMax, TCells);
+		if (CornerCells == 0)
+		{
+			++SeedsWithoutCorner;
+		}
+		if (TCells == 0)
+		{
+			++SeedsWithoutT;
+		}
+		FKitModulePresence Modules;
+		CountKitModulePresence(Layout, Modules);
+		ModuleSeeds[0] += Modules.Straight > 0 ? 1 : 0;
+		ModuleSeeds[1] += Modules.Corner > 0 ? 1 : 0;
+		ModuleSeeds[2] += Modules.Tee > 0 ? 1 : 0;
+		ModuleSeeds[3] += Modules.Cross > 0 ? 1 : 0;
+		ModuleSeeds[4] += Modules.Airlock > 0 ? 1 : 0;
+		ModuleSeeds[5] += Modules.CargoBay > 0 ? 1 : 0;
+		if (Modules.Cross == 0) { SeedsMissingCross.Add(Seed); }
+		if (Modules.Airlock == 0) { SeedsMissingAirlock.Add(Seed); }
+		if (Modules.CargoBay == 0) { SeedsMissingCargoBay.Add(Seed); }
+	}
+
+	// Build one kit, so the checks see the parts and not only the layout numbers.
+	int32 PartsBuilt = 0;
+	int32 WallParts = 0;
+	int32 CoverParts = 0;
+	int32 RoomCount = 0;
+	int32 CorridorCount = 0;
+	int32 DoorBlocks = 0;
+	int32 DoorGapCount = 0;
+	int32 BadDoorGaps = 0;
+	float MaxDoorGapErrorCm = 0.0f;
+	FString FirstDoorGapProblem;
+	if (Generator)
+	{
+		Generator->BuildLayout(LastLayout);
+		const TArray<SRStation::FPart>& Parts = Generator->GetBuiltParts();
+		PartsBuilt = Parts.Num();
+		RoomCount = Generator->GetRoomCount();
+		CorridorCount = Generator->GetCorridorCount();
+		for (const SRStation::FPart& Part : Parts)
+		{
+			if (Part.bWall)
+			{
+				++WallParts;
+			}
+			else if (Part.bCover)
+			{
+				++CoverParts;
+			}
+		}
+
+		// Measure the wall cube gap at every seed 100 doorway. A later wall gap must stop
+		// at centre - 168 cm and centre + 168 cm, with no wall cube inside the clear opening.
+		const float ExpectedHalf = SRStation::DoorOpeningWidthCm * 0.5f;
+		for (const SRStation::FRoom& Room : LastLayout.Rooms)
+		{
+			const FVector RoomMin = SRStation::WorldMin(Room.Cells);
+			const FVector RoomMax = SRStation::WorldMax(Room.Cells);
+			for (const SRStation::FGridRect& Door : Room.Doors)
+			{
+				++DoorGapCount;
+				const bool bVerticalWall = SRStation::DoorIsOnVerticalWall(Door, Room.Cells);
+				float WallPlane = 0.0f;
+				float DoorCenter = 0.0f;
+				float DoorAlongMin = 0.0f;
+				float DoorAlongMax = 0.0f;
+				if (bVerticalWall)
+				{
+					WallPlane = Door.Min.X == Room.Cells.Min.X ? RoomMin.X : RoomMax.X;
+					DoorAlongMin = SRStation::CellToWorld(Door.Min.Y);
+					DoorAlongMax = SRStation::CellToWorld(Door.Max.Y + 1);
+					DoorCenter = (DoorAlongMin + DoorAlongMax) * 0.5f;
+				}
+				else
+				{
+					WallPlane = Door.Min.Y == Room.Cells.Min.Y ? RoomMin.Y : RoomMax.Y;
+					DoorAlongMin = SRStation::CellToWorld(Door.Min.X);
+					DoorAlongMax = SRStation::CellToWorld(Door.Max.X + 1);
+					DoorCenter = (DoorAlongMin + DoorAlongMax) * 0.5f;
+				}
+				const FBox ClearOpening = SRStation::DoorClearBox(Door, Room.Cells).ExpandBy(-1.0f);
+				float LeftStop = -1000000.0f;
+				float RightStop = 1000000.0f;
+				bool bWallInsideOpening = false;
+				for (const SRStation::FPart& Part : Parts)
+				{
+					if (!Part.bWall)
+					{
+						continue;
+					}
+					if (bVerticalWall)
+					{
+						if (FMath::Abs((Part.Box.Min.X + Part.Box.Max.X) * 0.5f - WallPlane) > 1.0f
+							|| FMath::Abs((Part.Box.Max.X - Part.Box.Min.X) - SRStation::WallThicknessCm) > 2.0f
+							|| Part.Box.Max.Y <= DoorAlongMin + 1.0f || Part.Box.Min.Y >= DoorAlongMax - 1.0f)
+						{
+							continue;
+						}
+						if (Part.Box.Intersect(ClearOpening))
+						{
+							bWallInsideOpening = true;
+						}
+						if (Part.Box.Max.Y <= DoorCenter + 1.0f)
+						{
+							LeftStop = FMath::Max(LeftStop, static_cast<float>(Part.Box.Max.Y));
+						}
+						if (Part.Box.Min.Y >= DoorCenter - 1.0f)
+						{
+							RightStop = FMath::Min(RightStop, static_cast<float>(Part.Box.Min.Y));
+						}
+					}
+					else
+					{
+						if (FMath::Abs((Part.Box.Min.Y + Part.Box.Max.Y) * 0.5f - WallPlane) > 1.0f
+							|| FMath::Abs((Part.Box.Max.Y - Part.Box.Min.Y) - SRStation::WallThicknessCm) > 2.0f
+							|| Part.Box.Max.X <= DoorAlongMin + 1.0f || Part.Box.Min.X >= DoorAlongMax - 1.0f)
+						{
+							continue;
+						}
+						if (Part.Box.Intersect(ClearOpening))
+						{
+							bWallInsideOpening = true;
+						}
+						if (Part.Box.Max.X <= DoorCenter + 1.0f)
+						{
+							LeftStop = FMath::Max(LeftStop, static_cast<float>(Part.Box.Max.X));
+						}
+						if (Part.Box.Min.X >= DoorCenter - 1.0f)
+						{
+							RightStop = FMath::Min(RightStop, static_cast<float>(Part.Box.Min.X));
+						}
+					}
+				}
+				const bool bFoundStops = LeftStop > -999999.0f && RightStop < 999999.0f;
+				const float GapError = bFoundStops
+					? FMath::Max(FMath::Abs(LeftStop - (DoorCenter - ExpectedHalf)),
+						FMath::Abs(RightStop - (DoorCenter + ExpectedHalf))) : 0.0f;
+				if (bFoundStops)
+				{
+					MaxDoorGapErrorCm = FMath::Max(MaxDoorGapErrorCm, GapError);
+				}
+				if (!bFoundStops || bWallInsideOpening || GapError > 1.0f)
+				{
+					++BadDoorGaps;
+					if (FirstDoorGapProblem.IsEmpty())
+					{
+						FirstDoorGapProblem = FString::Printf(TEXT("%s doorway at (%.0f,%.0f): stops %.1f/%.1f, want %.1f/%.1f, wall inside %d"),
+							SRStation::RoleName(Room.Role), DoorCenter, WallPlane, LeftStop, RightStop,
+							DoorCenter - ExpectedHalf, DoorCenter + ExpectedHalf, bWallInsideOpening ? 1 : 0);
+					}
+				}
+			}
+		}
+
+		TArray<SRStation::FViolation> PartProblems;
+		SRStation::CheckParts(LastLayout, Parts, PartProblems);
+		for (const SRStation::FViolation& Problem : PartProblems)
+		{
+			if (Problem.Kind == TEXT("nav"))
+			{
+				++DoorBlocks;
+			}
+			if (FirstProblems.Num() < 8)
+			{
+				FirstProblems.Add(Problem.Text);
+			}
+		}
+	}
+
+	// Self-test: feed CheckLayout and CheckParts a deliberately broken layout, so the
+	// 100-seed clean result is backed by checks that are known to fail when a rule breaks.
+	{
+		auto MakeRoom = [](SRStation::ERoomRole RoomRole, int32 X0, int32 Y0, int32 X1, int32 Y1)
+		{
+			SRStation::FRoom Room;
+			Room.Role = RoomRole;
+			Room.Cells.Min = FIntPoint(X0, Y0);
+			Room.Cells.Max = FIntPoint(X1, Y1);
+			Room.bGuaranteed = true;
+			return Room;
+		};
+		auto AddDoor = [](SRStation::FRoom& Room, int32 X, int32 Y)
+		{
+			SRStation::FGridRect Door;
+			Door.Min = FIntPoint(X, Y);
+			Door.Max = FIntPoint(X, Y);
+			Room.Doors.Add(Door);
+		};
+		auto HasFinding = [](const TArray<SRStation::FViolation>& Findings, const TCHAR* Needle, FString& OutText)
+		{
+			for (const SRStation::FViolation& Finding : Findings)
+			{
+				if (Finding.Text.Contains(Needle))
+				{
+					OutText = Finding.Text;
+					return true;
+				}
+			}
+			OutText = Findings.Num() > 0
+				? FString::Printf(TEXT("not reported; %d findings, first: %s"), Findings.Num(), *Findings[0].Text)
+				: FString(TEXT("not reported; no findings"));
+			return false;
+		};
+
+		SRStation::FLayout Bad;
+		Bad.Seed = 9001;
+		SRStation::FRoom Bridge = MakeRoom(SRStation::ERoomRole::Bridge, 0, 0, 2, 2);
+		SRStation::FRoom Engineering = MakeRoom(SRStation::ERoomRole::Engineering, 2, 2, 4, 4);
+		SRStation::FRoom Medical = MakeRoom(SRStation::ERoomRole::Medical, 6, 2, 8, 4);
+		SRStation::FRoom Hangar = MakeRoom(SRStation::ERoomRole::Hangar, 10, 2, 12, 4);
+		AddDoor(Bridge, 2, 1);
+		AddDoor(Engineering, 4, 3);
+		AddDoor(Medical, 8, 3);
+		AddDoor(Hangar, 12, 3);
+		Bad.Rooms.Add(Bridge);
+		Bad.Rooms.Add(Engineering);
+		Bad.Rooms.Add(Medical);
+		Bad.Rooms.Add(Hangar);
+
+		// A corridor joining Bridge and Engineering that runs through Medical.
+		SRStation::FCorridor Through;
+		Through.Cells.Min = FIntPoint(5, 2);
+		Through.Cells.Max = FIntPoint(9, 3);
+		Through.RoomA = 0;
+		Through.RoomB = 1;
+		Bad.Corridors.Add(Through);
+
+		// A Y-axis corridor layout, for the Min X and Max X side wall checks.
+		SRStation::FLayout BadY = Bad;
+		BadY.Seed = 9002;
+		BadY.Corridors.Reset();
+		SRStation::FCorridor ThroughY;
+		ThroughY.Cells.Min = FIntPoint(5, 0);
+		ThroughY.Cells.Max = FIntPoint(5, 4);
+		ThroughY.RoomA = 0;
+		ThroughY.RoomB = 1;
+		BadY.Corridors.Add(ThroughY);
+
+		// A cover box centred on Medical's door opening at cell (8, 3).
+		SRStation::FCoverPiece AcrossDoor;
+		AcrossDoor.Room = 2;
+		AcrossDoor.Center = FVector(
+			(SRStation::CellToWorld(8) + SRStation::CellToWorld(9)) * 0.5f,
+			(SRStation::CellToWorld(3) + SRStation::CellToWorld(4)) * 0.5f, 55.0f);
+		AcrossDoor.Extent = FVector(60.0f, 40.0f, 55.0f);
+		Bad.Cover.Add(AcrossDoor);
+
+		TArray<SRStation::FViolation> BadLayoutFindings;
+		SRStation::CheckLayout(Bad, BadLayoutFindings);
+		FString Hit;
+		const bool bOverlap = HasFinding(BadLayoutFindings, TEXT("Bridge and Engineering overlap"), Hit);
+		Check(bOverlap, TEXT("self-test: CheckLayout reports a room overlap"), Hit);
+		const bool bCorridor = HasFinding(BadLayoutFindings, TEXT("a corridor runs through Medical"), Hit);
+		Check(bCorridor, TEXT("self-test: CheckLayout reports a corridor through a room"), Hit);
+		const bool bCoverDoor = HasFinding(BadLayoutFindings, TEXT("a cover piece in Medical blocks a door"), Hit);
+		Check(bCoverDoor, TEXT("self-test: CheckLayout reports a cover box across a door"), Hit);
+
+		// CheckParts needs built parts plus a door that a wall crosses, so the part check
+		// also shows it can fail. The wall box spans Medical's door opening.
+		if (Generator)
+		{
+			Generator->BuildLayout(Bad);
+			TArray<SRStation::FPart> BadParts = Generator->GetBuiltParts();
+			SRStation::FPart DoorWall;
+			DoorWall.Box = SRStation::DoorBox(Medical.Doors[0]).ExpandBy(10.0f);
+			DoorWall.bWall = true;
+			BadParts.Add(DoorWall);
+			TArray<SRStation::FViolation> BadPartFindings;
+			SRStation::CheckParts(Bad, BadParts, BadPartFindings);
+			const bool bWallDoor = HasFinding(BadPartFindings, TEXT("a wall blocks the door of Medical"), Hit);
+			Check(bWallDoor, TEXT("self-test: CheckParts reports a wall across a door"), Hit);
+
+			Generator->BuildLayout(Bad);
+			TArray<SRStation::FPart> MissingFloorParts = Generator->GetBuiltParts();
+			const FVector CorridorMin = SRStation::WorldMin(Through.Cells);
+			const FVector CorridorMax = SRStation::WorldMax(Through.Cells);
+			const FBox CorridorFloor(FVector(CorridorMin.X, CorridorMin.Y, -SRStation::WallThicknessCm),
+				FVector(CorridorMax.X, CorridorMax.Y, 0.0f));
+			const bool bRemovedFloor = MissingFloorParts.RemoveAll([&CorridorFloor](const SRStation::FPart& Part)
+			{
+				return !Part.bWall && !Part.bCover && Part.Box.Equals(CorridorFloor, 1.0f);
+			}) > 0;
+			TArray<SRStation::FViolation> MissingFloorFindings;
+			SRStation::CheckParts(Bad, MissingFloorParts, MissingFloorFindings);
+			const bool bMissingFloor = HasFinding(MissingFloorFindings, TEXT("has no floor"), Hit);
+			Check(bRemovedFloor && bMissingFloor,
+				TEXT("self-test: CheckParts reports a corridor with no floor"), Hit);
+
+			const FBox CorridorCeiling(FVector(CorridorMin.X, CorridorMin.Y, SRStation::RoomHeightCm),
+				FVector(CorridorMax.X, CorridorMax.Y, SRStation::RoomHeightCm + SRStation::WallThicknessCm));
+			Generator->BuildLayout(Bad);
+			TArray<SRStation::FPart> MissingCeilingParts = Generator->GetBuiltParts();
+			const bool bRemovedCeiling = MissingCeilingParts.RemoveAll([&CorridorCeiling](const SRStation::FPart& Part)
+			{
+				return !Part.bWall && !Part.bCover && Part.Box.Equals(CorridorCeiling, 1.0f);
+			}) > 0;
+			TArray<SRStation::FViolation> MissingCeilingFindings;
+			SRStation::CheckParts(Bad, MissingCeilingParts, MissingCeilingFindings);
+			const bool bMissingCeiling = HasFinding(MissingCeilingFindings, TEXT("has no ceiling"), Hit);
+			Check(bRemovedCeiling && bMissingCeiling,
+				TEXT("self-test: CheckParts reports a corridor with no ceiling"), Hit);
+
+			const float HalfThickness = SRStation::WallThicknessCm * 0.5f;
+			const FBox CorridorSideA(FVector(CorridorMin.X, CorridorMin.Y - HalfThickness, 0.0f),
+				FVector(CorridorMax.X, CorridorMin.Y + HalfThickness, SRStation::RoomHeightCm));
+			const FBox CorridorSideB(FVector(CorridorMin.X, CorridorMax.Y - HalfThickness, 0.0f),
+				FVector(CorridorMax.X, CorridorMax.Y + HalfThickness, SRStation::RoomHeightCm));
+
+			Generator->BuildLayout(Bad);
+			TArray<SRStation::FPart> MissingFirstSideParts = Generator->GetBuiltParts();
+			const bool bRemovedFirstSide = MissingFirstSideParts.RemoveAll([&CorridorSideA](const SRStation::FPart& Part)
+			{
+				return Part.bWall && Part.Box.Equals(CorridorSideA, 1.0f);
+			}) > 0;
+			TArray<SRStation::FViolation> MissingFirstSideFindings;
+			SRStation::CheckParts(Bad, MissingFirstSideParts, MissingFirstSideFindings);
+			const bool bMissingFirstSide = HasFinding(MissingFirstSideFindings, TEXT("has no side wall at Min Y"), Hit);
+			Check(bRemovedFirstSide && bMissingFirstSide,
+				TEXT("self-test: CheckParts reports a corridor with no first side wall"), Hit);
+
+			Generator->BuildLayout(Bad);
+			TArray<SRStation::FPart> MissingSecondSideParts = Generator->GetBuiltParts();
+			const bool bRemovedSecondSide = MissingSecondSideParts.RemoveAll([&CorridorSideB](const SRStation::FPart& Part)
+			{
+				return Part.bWall && Part.Box.Equals(CorridorSideB, 1.0f);
+			}) > 0;
+			TArray<SRStation::FViolation> MissingSecondSideFindings;
+			SRStation::CheckParts(Bad, MissingSecondSideParts, MissingSecondSideFindings);
+			const bool bMissingSecondSide = HasFinding(MissingSecondSideFindings, TEXT("has no side wall at Max Y"), Hit);
+			Check(bRemovedSecondSide && bMissingSecondSide,
+				TEXT("self-test: CheckParts reports a corridor with no second side wall"), Hit);
+
+			const FVector CorridorYMin = SRStation::WorldMin(ThroughY.Cells);
+			const FVector CorridorYMax = SRStation::WorldMax(ThroughY.Cells);
+			const FBox CorridorSideMinX(FVector(CorridorYMin.X - HalfThickness, CorridorYMin.Y, 0.0f),
+				FVector(CorridorYMin.X + HalfThickness, CorridorYMax.Y, SRStation::RoomHeightCm));
+			const FBox CorridorSideMaxX(FVector(CorridorYMax.X - HalfThickness, CorridorYMin.Y, 0.0f),
+				FVector(CorridorYMax.X + HalfThickness, CorridorYMax.Y, SRStation::RoomHeightCm));
+
+			Generator->BuildLayout(BadY);
+			TArray<SRStation::FPart> MissingMinXParts = Generator->GetBuiltParts();
+			const bool bRemovedMinX = MissingMinXParts.RemoveAll([&CorridorSideMinX](const SRStation::FPart& Part)
+			{
+				return Part.bWall && Part.Box.Equals(CorridorSideMinX, 1.0f);
+			}) > 0;
+			TArray<SRStation::FViolation> MissingMinXFindings;
+			SRStation::CheckParts(BadY, MissingMinXParts, MissingMinXFindings);
+			const bool bMissingMinX = HasFinding(MissingMinXFindings, TEXT("has no side wall at Min X"), Hit);
+			FString OtherHit;
+			const bool bAlsoMissingMaxX = HasFinding(MissingMinXFindings, TEXT("has no side wall at Max X"), OtherHit);
+			Check(bRemovedMinX && bMissingMinX && !bAlsoMissingMaxX,
+				TEXT("self-test: CheckParts reports a Y corridor with no Min X side wall"),
+				!bRemovedMinX ? FString(TEXT("Min X side wall part not found to remove"))
+					: (bMissingMinX ? (bAlsoMissingMaxX ? FString::Printf(TEXT("%s; Max X also reported"), *Hit) : Hit) : Hit));
+
+			Generator->BuildLayout(BadY);
+			TArray<SRStation::FPart> MissingMaxXParts = Generator->GetBuiltParts();
+			const bool bRemovedMaxX = MissingMaxXParts.RemoveAll([&CorridorSideMaxX](const SRStation::FPart& Part)
+			{
+				return Part.bWall && Part.Box.Equals(CorridorSideMaxX, 1.0f);
+			}) > 0;
+			TArray<SRStation::FViolation> MissingMaxXFindings;
+			SRStation::CheckParts(BadY, MissingMaxXParts, MissingMaxXFindings);
+			const bool bMissingMaxX = HasFinding(MissingMaxXFindings, TEXT("has no side wall at Max X"), Hit);
+			const bool bAlsoMissingMinX = HasFinding(MissingMaxXFindings, TEXT("has no side wall at Min X"), OtherHit);
+			Check(bRemovedMaxX && bMissingMaxX && !bAlsoMissingMinX,
+				TEXT("self-test: CheckParts reports a Y corridor with no Max X side wall"),
+				!bRemovedMaxX ? FString(TEXT("Max X side wall part not found to remove"))
+					: (bMissingMaxX ? (bAlsoMissingMinX ? FString::Printf(TEXT("%s; Min X also reported"), *Hit) : Hit) : Hit));
+		}
+		else
+		{
+			Check(false, TEXT("self-test: CheckParts reports a wall across a door"), TEXT("no station generator"));
+		}
+	}
+
+	// Navmesh on the built kit for one seed (100): bounds around the kit, one synchronous
+	// build, then a real path query from the Bridge to every room.
+	bool bNavBoundsPlaced = false;
+	bool bNavBuilt = false;
+	TArray<FString> NavPathLines;
+	{
+		// Build this copy of the station high above the cover-test map, so the navmesh bounds
+		// contain only the station and not the map geometry it would otherwise overlap.
+		const float NavZ = 30000.0f;
+		if (Generator)
+		{
+			Generator->SetActorLocation(FVector(0.0f, 0.0f, NavZ));
+			Generator->BuildLayout(LastLayout);
+			bNavBoundsPlaced = Generator->AddNavMeshBounds(LastLayout) != nullptr;
+			bNavBuilt = bNavBoundsPlaced && Generator->BuildNavMesh();
+		}
+		UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(GetWorld());
+		ANavigationData* NavData = (NavSys && bNavBuilt)
+			? NavSys->GetDefaultNavDataInstance(FNavigationSystem::DontCreate) : nullptr;
+		FString NavDetail = FString::Printf(TEXT("bounds volume %s, build %s, nav data %s"),
+			bNavBoundsPlaced ? TEXT("placed") : TEXT("missing"),
+			bNavBuilt ? TEXT("done") : TEXT("failed"),
+			NavData ? *NavData->GetClass()->GetName() : TEXT("none"));
+		if (NavSys)
+		{
+			NavDetail += FString::Printf(TEXT(", %d registered bounds"), NavSys->GetNavigationBounds().Num());
+		}
+		if (const ARecastNavMesh* Recast = Cast<ARecastNavMesh>(NavData))
+		{
+			NavDetail += FString::Printf(TEXT(", %d tiles, navmesh %s"), Recast->GetNavMeshTilesCount(),
+				*Recast->GetNavMeshBounds().ToCompactString());
+		}
+		Check(bNavBoundsPlaced && bNavBuilt && NavData != nullptr,
+			TEXT("navmesh bounds and build for seed 100"), NavDetail);
+
+		const int32 BridgeIndex = LastLayout.FindRoom(SRStation::ERoomRole::Bridge);
+		auto RoomPoint = [NavZ](const SRStation::FRoom& Room)
+		{
+			const FVector Min = SRStation::WorldMin(Room.Cells);
+			const FVector Max = SRStation::WorldMax(Room.Cells);
+			return FVector((Min.X + Max.X) * 0.5f, (Min.Y + Max.Y) * 0.5f, NavZ + 50.0f);
+		};
+		bool bStartOnNav = false;
+		FVector StartLoc = FVector::ZeroVector;
+		if (NavSys && NavData && LastLayout.Rooms.IsValidIndex(BridgeIndex))
+		{
+			FNavLocation StartNav;
+			bStartOnNav = NavSys->ProjectPointToNavigation(RoomPoint(LastLayout.Rooms[BridgeIndex]), StartNav,
+				FVector(250.0f, 250.0f, 250.0f), NavData);
+			if (bStartOnNav)
+			{
+				StartLoc = StartNav.Location;
+			}
+		}
+
+		for (int32 RoomIndex = 0; RoomIndex < LastLayout.Rooms.Num(); ++RoomIndex)
+		{
+			const SRStation::FRoom& Room = LastLayout.Rooms[RoomIndex];
+			const TCHAR* RoomName = SRStation::RoleName(Room.Role);
+			bool bReached = false;
+			FString Detail;
+			if (RoomIndex == BridgeIndex)
+			{
+				bReached = bStartOnNav;
+				Detail = bReached ? FString(TEXT("start room, on the navmesh")) : FString(TEXT("start room centre is not on the navmesh"));
+			}
+			else if (!bStartOnNav || !NavSys || !NavData)
+			{
+				Detail = TEXT("no navmesh start point");
+			}
+			else
+			{
+				FNavLocation EndNav;
+				if (!NavSys->ProjectPointToNavigation(RoomPoint(Room), EndNav,
+					FVector(250.0f, 250.0f, 250.0f), NavData))
+				{
+					Detail = TEXT("room centre is not on the navmesh");
+				}
+				else
+				{
+					const FPathFindingQuery Query(this, *NavData, StartLoc, EndNav.Location);
+					const FPathFindingResult Result = NavSys->FindPathSync(Query);
+					const int32 Points = Result.Path.IsValid() ? Result.Path->GetPathPoints().Num() : 0;
+					const float LengthCm = Result.Path.IsValid() ? static_cast<float>(Result.Path->GetLength()) : 0.0f;
+					const float EndGap = Points > 0 ? static_cast<float>(FVector::Dist(
+						Result.Path->GetPathPoints().Last().Location, EndNav.Location)) : -1.0f;
+					bReached = Result.IsSuccessful() && Result.Path.IsValid() && Points > 1 && EndGap <= 150.0f;
+					Detail = FString::Printf(TEXT("%s, %d points, %.0f cm, last point %.0f cm from room centre"),
+						bReached ? TEXT("reachable") : TEXT("not reachable"), Points, LengthCm, EndGap);
+				}
+			}
+			NavPathLines.Add(FString::Printf(TEXT("%s: %s"), RoomName, *Detail));
+			Check(bReached, FString::Printf(TEXT("nav path from Bridge to %s"), RoomName), Detail);
+		}
+	}
+
+	const float SeedCountF = static_cast<float>(SeedCount);
+	const float MeanRooms = static_cast<float>(RoomsTotal) / SeedCountF;
+	const float MeanCover = static_cast<float>(CoverTotal) / SeedCountF;
+
+	Check(LayoutsMade == SeedCount, TEXT("every seed makes a layout"),
+		FString::Printf(TEXT("%d of %d seeds"), LayoutsMade, SeedCount));
+	Check(SeedsWithBothRooms == SeedCount, TEXT("every seed holds the four required rooms"),
+		FString::Printf(TEXT("%d of %d seeds hold Bridge, Engineering, Medical and Hangar"),
+			SeedsWithBothRooms, SeedCount));
+	Check(SeedsWithBentT == SeedCount, TEXT("every seed holds a bent T corridor"),
+		FString::Printf(TEXT("%d of %d seeds hold a three-room bent T corridor"),
+			SeedsWithBentT, SeedCount));
+	Check(SeedsWithoutCorner == 0 && SeedsWithoutT == 0, TEXT("every seed holds a corner and a T corridor cell"),
+		FString::Printf(TEXT("%d corner cells (min %d, max %d), %d T cells (min %d, max %d); %d seeds lack a corner, %d lack a T"),
+			CornerCellsTotal, CornerCellsMin, CornerCellsMax, TCellsTotal, TCellsMin, TCellsMax,
+			SeedsWithoutCorner, SeedsWithoutT));
+	Check(NavCount == 0, TEXT("no nav violation over 100 seeds"),
+		NavCount == 0 ? TEXT("0 findings") : FString::Printf(TEXT("%d findings"), NavCount));
+	Check(CoverCount == 0, TEXT("no cover violation over 100 seeds"),
+		CoverCount == 0 ? TEXT("0 findings") : FString::Printf(TEXT("%d findings"), CoverCount));
+	Check(CorridorProblems == 0, TEXT("every corridor has its floor, ceiling and closed side walls"),
+		FString::Printf(TEXT("%d corridors, %d shell parts checked over %d seeds, %d missing"),
+			CorridorsChecked, CorridorPartsChecked, SeedCount, CorridorProblems));
+	Check(PartsBuilt > 0 && CoverParts == LastLayout.Cover.Num(),
+		TEXT("the kit builds a part for every cover piece"),
+		FString::Printf(TEXT("%d parts, %d walls, %d cover pieces of %d"),
+			PartsBuilt, WallParts, CoverParts, LastLayout.Cover.Num()));
+	Check(DoorBlocks == 0, TEXT("no wall blocks a door in the built kit"),
+		FString::Printf(TEXT("%d room doors, %d blocks"), LastLayout.Rooms.Num(), DoorBlocks));
+	Check(DoorGapCount > 0 && BadDoorGaps == 0,
+		TEXT("seed 100 doorway wall gaps are centred and 336 cm wide"),
+		FString::Printf(TEXT("%d doorways, max stop error %.2f cm, %d bad%s%s"),
+			DoorGapCount, MaxDoorGapErrorCm, BadDoorGaps,
+			FirstDoorGapProblem.IsEmpty() ? TEXT("") : TEXT(", first: "), *FirstDoorGapProblem));
+	auto MissingSeedsText = [](const TArray<int32>& MissingSeeds)
+	{
+		if (MissingSeeds.Num() == 0)
+		{
+			return FString(TEXT("none"));
+		}
+		TArray<FString> Parts;
+		for (int32 Index = 0; Index < MissingSeeds.Num() && Index < 8; ++Index)
+		{
+			Parts.Add(FString::FromInt(MissingSeeds[Index]));
+		}
+		FString Text = FString::Join(Parts, TEXT(","));
+		if (MissingSeeds.Num() > 8)
+		{
+			Text += FString::Printf(TEXT("... (%d seeds)"), MissingSeeds.Num());
+		}
+		return Text;
+	};
+	Check(ModuleSeeds[3] == SeedCount && ModuleSeeds[4] == SeedCount && ModuleSeeds[5] == SeedCount,
+		TEXT("every seed places cross, airlock and cargo bay kit modules"),
+		FString::Printf(TEXT("straight %d/%d, corner %d/%d, T %d/%d, cross %d/%d, airlock %d/%d, cargo bay %d/%d; missing cross: %s; missing airlock: %s; missing cargo bay: %s"),
+			ModuleSeeds[0], SeedCount, ModuleSeeds[1], SeedCount, ModuleSeeds[2], SeedCount,
+			ModuleSeeds[3], SeedCount, ModuleSeeds[4], SeedCount, ModuleSeeds[5], SeedCount,
+			*MissingSeedsText(SeedsMissingCross), *MissingSeedsText(SeedsMissingAirlock), *MissingSeedsText(SeedsMissingCargoBay)));
+
+	TArray<FString> Report;
+	Report.Add(FString::Printf(TEXT("STATION SEED CHECK: %d seeds (%d to %d)"),
+		SeedCount, SeedFirst, SeedFirst + SeedCount - 1));
+	Report.Add(FString::Printf(TEXT("guaranteed rooms: Bridge %d, Engineering %d, Medical %d, Hangar %d of %d seeds"),
+		RoleCounts[0], RoleCounts[1], RoleCounts[2], RoleCounts[3], SeedCount));
+	Report.Add(FString::Printf(TEXT("bent T corridors: %d of %d seeds"), SeedsWithBentT, SeedCount));
+	Report.Add(FString::Printf(TEXT("corridor cell shapes over %d seeds: corner %d (min %d, max %d), T %d (min %d, max %d); seeds lacking corner %d, T %d"),
+		SeedCount, CornerCellsTotal, CornerCellsMin, CornerCellsMax, TCellsTotal, TCellsMin, TCellsMax,
+		SeedsWithoutCorner, SeedsWithoutT));
+	Report.Add(FString::Printf(TEXT("rebuilt station kit module audit over %d seeds: straight %d, corner %d, T %d, cross %d, airlock %d, cargo bay %d"),
+		SeedCount, ModuleSeeds[0], ModuleSeeds[1], ModuleSeeds[2], ModuleSeeds[3], ModuleSeeds[4], ModuleSeeds[5]));
+	Report.Add(FString::Printf(TEXT("seeds missing kit modules: cross %d (%s), airlock %d (%s), cargo bay %d (%s)"),
+		SeedsMissingCross.Num(), *MissingSeedsText(SeedsMissingCross),
+		SeedsMissingAirlock.Num(), *MissingSeedsText(SeedsMissingAirlock),
+		SeedsMissingCargoBay.Num(), *MissingSeedsText(SeedsMissingCargoBay)));
+	Report.Add(FString::Printf(TEXT("rooms per seed: min %d, max %d, mean %.2f"), RoomsMin, RoomsMax, MeanRooms));
+	Report.Add(FString::Printf(TEXT("cover pieces per seed: min %d, max %d, mean %.2f"), CoverMin, CoverMax, MeanCover));
+	Report.Add(FString::Printf(TEXT("violations: nav %d, cover %d, corridor %d over %d seeds"),
+		NavCount, CoverCount, CorridorProblems, SeedCount));
+	Report.Add(FString::Printf(TEXT("navmesh paths from Bridge on seed %d (bounds %s, build %s):"), LastLayout.Seed,
+		bNavBoundsPlaced ? TEXT("placed") : TEXT("missing"), bNavBuilt ? TEXT("done") : TEXT("failed")));
+	for (const FString& PathLine : NavPathLines)
+	{
+		Report.Add(FString::Printf(TEXT("  %s"), *PathLine));
+	}
+	Report.Add(FString::Printf(TEXT("built kit for seed %d: %d rooms, %d corridors, %d parts (%d walls, %d cover, %d floor and ceiling)"),
+		LastLayout.Seed, RoomCount, CorridorCount, PartsBuilt, WallParts, CoverParts, PartsBuilt - WallParts - CoverParts));
+	Report.Add(FString::Printf(TEXT("corridor shell checks: %d corridors (%d floor, ceiling and closed side wall parts; cell-based corridors checked per cell) over %d seeds, %d missing"),
+		CorridorsChecked, CorridorPartsChecked, SeedCount, CorridorProblems));
+	Report.Add(FString::Printf(TEXT("layout dump for seed %d:"), LastLayout.Seed));
+	SRStation::DescribeLayout(LastLayout, Report);
+	if (FirstProblems.Num() > 0)
+	{
+		Report.Add(TEXT("first findings:"));
+		for (const FString& Problem : FirstProblems)
+		{
+			Report.Add(FString::Printf(TEXT("  %s"), *Problem));
+		}
+	}
+	Report.Append(Results);
+	Report.Add(FString::Printf(TEXT("RESULT: %s (%d checks, %d failed)"),
+		Failures == 0 ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures));
+
+	const FString ReportPath = FPaths::ProjectSavedDir() / TEXT("StationSeedReport.txt");
+	FFileHelper::SaveStringToFile(FString::Join(Report, TEXT("\n")) + TEXT("\n"), *ReportPath);
+
+	for (const FString& Line : Report)
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationSeeds] %s"), *Line);
+	}
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationSeeds] report: %s"), *ReportPath);
+}
+
+void ASRStationSeedCheck::Check(bool bCondition, const FString& Step, const FString& Detail)
+{
+	++Checks;
+	const FString Line = FString::Printf(TEXT("%s  %-46s %s"), bCondition ? TEXT("PASS") : TEXT("FAIL"), *Step, *Detail);
+	Results.Add(Line);
+	if (bCondition)
+	{
+		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[StationSeeds] %s"), *Line);
+	}
+	else
+	{
+		++Failures;
+		UE_LOG(LogAetherwakeEmpires, Error, TEXT("[StationSeeds] %s"), *Line);
+	}
+}
+
+void ASRStationSeedCheck::Finish()
+{
+	if (bFinished)
+	{
+		return;
+	}
+	bFinished = true;
+
+	const FString Summary = FString::Printf(TEXT("RESULT: %s (%d checks, %d failed)"),
+		Failures == 0 ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationSeeds] %s"), *Summary);
+
+	FPlatformMisc::RequestExit(false);
+}

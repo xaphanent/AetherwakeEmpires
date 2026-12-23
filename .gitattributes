@@ -1,0 +1,15 @@
+Content/Characters/AlienRobots/SM_Chr_AlienRobot_Boss.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Characters/AlienRobots/SM_Chr_AlienRobot_Drone.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Characters/AlienRobots/SM_Chr_AlienRobot_Heavy.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Characters/AlienRobots/SM_Chr_AlienRobot_MiniBoss.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Characters/MarineArmor/SM_Chr_Marine_Heavy.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Characters/PirateEnemies/SM_Chr_Pirate_Brute.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Environment/Cover/SM_Env_Cover_HighCargoStack.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Environment/StationBiomes/SM_Env_Biome_Barracks.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Environment/StationBiomes/SM_Env_Biome_Bridge.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Environment/StationBiomes/SM_Env_Biome_Cargo.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Environment/StationBiomes/SM_Env_Biome_Engineering.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Environment/StationBiomes/SM_Env_Biome_Galley.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Environment/StationBiomes/SM_Env_Biome_Hangar.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Environment/StationBiomes/SM_Env_Biome_Reactor.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Environment/StationKit/SM_Env_Station_ReactorRoom.uasset filter=lfs diff=lfs merge=lfs -text
