@@ -269,8 +269,10 @@ void ASRStationVisualObserver::RunLightChecks(UWorld* World)
 		return;
 	}
 	// On a lossy link the replicated host sample array arrives in pieces. Wait for the full
-	// window before the checks, or the window and lamp checks run on a partial sample set.
-	if (HostSampleTimes.Num() < ASRStationVisualTest::LightSampleCount)
+	// window with real times in it before the checks, or the window and lamp checks run on a
+	// partial sample set (a resized array can still hold a zero at its end for a moment).
+	if (HostSampleTimes.Num() < ASRStationVisualTest::LightSampleCount || HostSampleTimes[0] <= 0.0f
+		|| HostSampleTimes.Last() <= 0.0f)
 	{
 		return;
 	}

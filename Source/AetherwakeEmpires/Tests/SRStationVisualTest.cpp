@@ -110,6 +110,32 @@ TArray<FSRStationViewShot> FSRStationViewCapture::BuildViewShots(int32 Seed)
 		Shot.Fov = 88.0f;
 		Shots.Add(Shot);
 	}
+	// Airlock corridor: stand about 7 m from the blast door, looking along the corridor at
+	// the door plate. The door cell centre is the door base the generator uses.
+	const SRStation::FCorridor* AirlockCorridor = nullptr;
+	for (const SRStation::FCorridor& Corridor : Layout.Corridors)
+	{
+		if (Corridor.AirlockCells.Num() > 0)
+		{
+			AirlockCorridor = &Corridor;
+			break;
+		}
+	}
+	if (AirlockCorridor)
+	{
+		const FVector Min = SRStation::WorldMin(AirlockCorridor->Cells);
+		const FVector Max = SRStation::WorldMax(AirlockCorridor->Cells);
+		const bool bAlongX = (Max.X - Min.X) >= (Max.Y - Min.Y);
+		const FVector CellMin = SRStation::WorldMin(SRStation::CellRect(AirlockCorridor->AirlockCells[0]));
+		const FVector CellMax = SRStation::WorldMax(SRStation::CellRect(AirlockCorridor->AirlockCells[0]));
+		const FVector DoorCenter((CellMin.X + CellMax.X) * 0.5f, (CellMin.Y + CellMax.Y) * 0.5f, 0.0f);
+		FSRStationViewShot Shot;
+		Shot.Name = TEXT("AirlockDoor");
+		Shot.LocalCamera = DoorCenter + (bAlongX ? FVector(-700.0f, 0.0f, 200.0f) : FVector(0.0f, -700.0f, 200.0f));
+		Shot.LocalTarget = DoorCenter + FVector(0.0f, 0.0f, 200.0f);
+		Shot.Fov = 85.0f;
+		Shots.Add(Shot);
+	}
 	return Shots;
 }
 

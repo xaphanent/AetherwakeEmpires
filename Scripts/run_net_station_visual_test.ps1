@@ -11,9 +11,9 @@
 # lamps change brightness over time and match the host samples at the same server time, and saves
 # one station frame: Saved/StationLightsNetClient.png. With the renderer on (the default for both
 # host and client; -NullRHI gives the old headless host), the host and the client also place a
-# camera at the same three station views (Bridge room, longest X corridor, Cargo bay) and save one
-# PNG per view: Saved/StationViewHost_<View>.png and Saved/StationViewClient_<View>.png. The pawns
-# are hidden for these frames. Saves:
+# camera at the same four station views (Bridge room, longest X corridor, Cargo bay, airlock
+# blast door) and save one PNG per view: Saved/StationViewHost_<View>.png and
+# Saved/StationViewClient_<View>.png. The pawns are hidden for these frames. Saves:
 #   Saved/StationVisualSyncHostReport.txt, Saved/StationVisualSyncClientReport.txt,
 #   Saved/StationVisualCheck.txt and the two logs.
 param(
@@ -35,7 +35,7 @@ $HostReport = Join-Path $Saved "StationVisualSyncHostReport.txt"
 $ClientReport = Join-Path $Saved "StationVisualSyncClientReport.txt"
 $SummaryPath = Join-Path $Saved "StationVisualCheck.txt"
 $LightFrame = Join-Path $Saved "StationLightsNetClient.png"
-$ViewNames = @("Bridge", "CorridorX", "CargoBay")
+$ViewNames = @("Bridge", "CorridorX", "CargoBay", "AirlockDoor")
 $HostViewFiles = $ViewNames | ForEach-Object { Join-Path $Saved "StationViewHost_$_.png" }
 $ClientViewFiles = $ViewNames | ForEach-Object { Join-Path $Saved "StationViewClient_$_.png" }
 
