@@ -196,6 +196,9 @@ public:
 	/** Enterable ASRCoverActor actors spawned for the layout cover pieces. */
 	const TArray<TObjectPtr<ASRCoverActor>>& GetCoverActors() const { return CoverActors; }
 
+	/** Give a station cover actor the station tint material and cover tags for this station kind. */
+	void ApplyStationCoverLook(ASRCoverActor* Cover, bool bCorporateLook);
+
 	/** Visual-only corridor mesh components from the last BuildLayout call. */
 	const TArray<TObjectPtr<UStaticMeshComponent>>& GetVisualCorridorMeshes() const { return VisualCorridorMeshes; }
 	int32 GetVisualCorridorMeshCount() const { return VisualCorridorMeshes.Num(); }

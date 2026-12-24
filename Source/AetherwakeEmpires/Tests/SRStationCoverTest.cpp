@@ -1,0 +1,728 @@
+#include "Tests/SRStationCoverTest.h"
+
+#include "Tests/SRTestInput.h"
+
+#include "AetherwakeEmpires.h"
+#include "Animation/AnimMontage.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "Animation/AnimSequence.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Cover/SRCoverActor.h"
+#include "Cover/SRCoverComponent.h"
+#include "Cover/SRCoverTypes.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/Controller.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
+#include "InputCoreTypes.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Player/SRMarineCharacter.h"
+#include "SRTunables.h"
+#include "Station/SRStationGenerator.h"
+#include "Weapons/SRWeaponAnimComponent.h"
+#include "Weapons/SRWeaponBase.h"
+#include "UnrealClient.h"
+
+namespace
+{
+	// The walk stops this far from the cover face. The cover probe reaches 130 cm ahead of
+	// the Marine, so a stop at 112 cm is inside probe range and still leaves the snap room.
+	constexpr float StationCoverWalkStopGapCm = 112.0f;
+
+	// Watch: the low-ready crouch hold behind the wall. Each frame is taken from the side
+	// camera or from the normal play camera.
+	constexpr float StationCoverWatchSeconds = 8.6f;
+	constexpr int32 StationCoverWatchShotCount = 8;
+	const float StationCoverWatchShotTimes[StationCoverWatchShotCount] = { 0.20f, 1.25f, 2.30f, 3.35f, 4.20f, 5.40f, 6.45f, 7.50f };
+	const bool StationCoverWatchShotPlayCam[StationCoverWatchShotCount] = { false, false, false, true, false, false, true, false };
+
+	FBox StationCoverWeaponBounds(const ASRWeaponBase* Weapon)
+	{
+		FBox Bounds(ForceInit);
+		if (!Weapon)
+		{
+			return Bounds;
+		}
+		TArray<UStaticMeshComponent*> Meshes;
+		Weapon->GetComponents(Meshes);
+		for (const UStaticMeshComponent* Mesh : Meshes)
+		{
+			if (Mesh && Mesh->IsVisible() && Mesh->GetStaticMesh())
+			{
+				Bounds += Mesh->Bounds.GetBox();
+			}
+		}
+		return Bounds;
+	}
+}
+
+ASRStationCoverTest::ASRStationCoverTest()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickInterval = 0.0f;
+}
+
+APlayerController* ASRStationCoverTest::GetPC() const
+{
+	return Marine.IsValid() ? Cast<APlayerController>(Marine->GetController()) : nullptr;
+}
+
+void ASRStationCoverTest::BeginPhase(EPhase NewPhase, float Duration)
+{
+	Phase = NewPhase;
+	PhaseTime = 0.0f;
+	PhaseDuration = Duration;
+	bPhaseActed = false;
+}
+
+void ASRStationCoverTest::SetKey(const FKey& Key, bool bDown)
+{
+	if (!Key.IsValid() || bDown == DownKeys.Contains(Key))
+	{
+		return;
+	}
+	APlayerController* PC = GetPC();
+	if (!PC)
+	{
+		return;
+	}
+	SRTestInput::SendKey(PC, Key, bDown);
+	if (bDown)
+	{
+		DownKeys.Add(Key);
+	}
+	else
+	{
+		DownKeys.Remove(Key);
+	}
+}
+
+void ASRStationCoverTest::TapKey(const FKey& Key)
+{
+	SetKey(Key, true);
+	if (DownKeys.Contains(Key))
+	{
+		PendingReleaseKey = Key;
+		PendingReleaseTime = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f) + 0.08f;
+	}
+}
+
+void ASRStationCoverTest::ReleasePendingKey()
+{
+	if (PendingReleaseKey.IsValid())
+	{
+		SetKey(PendingReleaseKey, false);
+		PendingReleaseKey = FKey();
+	}
+}
+
+void ASRStationCoverTest::ReleaseAllInput()
+{
+	PendingReleaseKey = FKey();
+	TArray<FKey> Held = DownKeys;
+	DownKeys.Reset();
+	if (APlayerController* PC = GetPC())
+	{
+		for (const FKey& Key : Held)
+		{
+			SRTestInput::SendKey(PC, Key, false);
+		}
+	}
+}
+
+FString ASRStationCoverTest::ShotPath(const FString& FileName) const
+{
+	return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / FileName);
+}
+
+void ASRStationCoverTest::RequestShot(const FString& FileName)
+{
+	bShotRequested = true;
+	bShotDone = false;
+	ShotFile = FileName;
+	if (!GEngine || !GEngine->GameViewport)
+	{
+		bShotDone = true;
+		return;
+	}
+	FScreenshotRequest::RequestScreenshot(ShotPath(FileName), false, false);
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationCoverTest] frame requested to %s"), *ShotPath(FileName));
+}
+
+bool ASRStationCoverTest::ShotFinished() const
+{
+	return bShotRequested && (bShotDone || !FScreenshotRequest::IsScreenshotRequested());
+}
+
+void ASRStationCoverTest::Check(bool bCondition, const FString& Step, const FString& Detail)
+{
+	++Checks;
+	const FString Line = FString::Printf(TEXT("%s  %-58s %s"), bCondition ? TEXT("PASS") : TEXT("FAIL"), *Step, *Detail);
+	Results.Add(Line);
+	if (bCondition)
+	{
+		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[StationCoverTest] %s"), *Line);
+	}
+	else
+	{
+		++Failures;
+		UE_LOG(LogAetherwakeEmpires, Error, TEXT("[StationCoverTest] %s"), *Line);
+	}
+}
+
+void ASRStationCoverTest::LogStep(const FString& Step, const FString& Detail)
+{
+	const FString Line = FString::Printf(TEXT("STEP  %5.2fs  %-26s %s"), TotalTime, *Step, *Detail);
+	Results.Add(Line);
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationCoverTest] %s"), *Line);
+}
+
+void ASRStationCoverTest::InspectStationCovers()
+{
+	const TArray<TObjectPtr<ASRCoverActor>>& Covers = Generator->GetCoverActors();
+	int32 CoverRecords = 0;
+	for (const SRStation::FPart& Part : Generator->GetBuiltParts())
+	{
+		if (Part.bCover)
+		{
+			++CoverRecords;
+		}
+	}
+
+	const USRTunables& Settings = USRTunables::Get();
+	int32 Valid = 0;
+	int32 Registered = 0;
+	int32 WithSlots = 0;
+	int32 High = 0;
+	int32 Low = 0;
+	int32 None = 0;
+	float NearestHighDistSq = TNumericLimits<float>::Max();
+	for (ASRCoverActor* Cover : Covers)
+	{
+		if (!IsValid(Cover))
+		{
+			continue;
+		}
+		++Valid;
+		const bool bMeshLive = Cover->GetRootComponent() && Cover->GetRootComponent()->IsRegistered()
+			&& Cover->CoverMesh && Cover->CoverMesh->IsRegistered() && !Cover->CoverMesh->IsBeingDestroyed();
+		Registered += bMeshLive ? 1 : 0;
+		WithSlots += Cover->GetSlotCount() > 0 ? 1 : 0;
+		const ESRCoverType Type = Cover->GetCoverType();
+		if (Type == ESRCoverType::High)
+		{
+			++High;
+			const float DistSq = FVector::DistSquared2D(Cover->GetCoverOrigin(), SpawnLocation);
+			if (DistSq < NearestHighDistSq)
+			{
+				NearestHighDistSq = DistSq;
+				HighCover = Cover;
+			}
+		}
+		else if (Type == ESRCoverType::Low)
+		{
+			++Low;
+		}
+		else
+		{
+			++None;
+		}
+	}
+	Check(Valid > 0 && Valid == Covers.Num() && Valid == CoverRecords && Registered == Valid && WithSlots == Valid && None == 0,
+		TEXT("station cover pieces are enterable ASRCoverActor actors"),
+		FString::Printf(TEXT("coverActors=%d pieces=%d high=%d low=%d none=%d liveMesh=%d withSlots=%d"),
+			Valid, CoverRecords, High, Low, None, Registered, WithSlots));
+
+	const ASRCoverActor* HighCoverActor = HighCover.Get();
+	if (HighCoverActor)
+	{
+		const FVector Origin = HighCoverActor->GetCoverOrigin();
+		const FVector Normal = HighCoverActor->GetCoverNormal();
+		const FVector ToCover = (Origin - SpawnLocation).GetSafeNormal2D();
+		const FVector Facing = FRotator(0.0f, SpawnYaw, 0.0f).Vector();
+		const float ToSpawnDot = FVector::DotProduct(Normal, (SpawnLocation - Origin).GetSafeNormal2D());
+		const float FacingDot = FVector::DotProduct(Facing, ToCover);
+		const float Dist2D = FVector::Dist2D(Origin, SpawnLocation);
+		const bool bWallHigh = HighCoverActor->CoverHeight > Settings.LowCoverMaxHeight
+			&& HighCoverActor->CoverHeight <= Settings.HighCoverMaxHeight;
+		Check(bWallHigh && Dist2D > 150.0f && Dist2D < 900.0f && ToSpawnDot > 0.95f && FacingDot > 0.9f,
+			TEXT("high-cover piece faces the Bridge PlayerStart ahead of spawn"),
+			FString::Printf(TEXT("cover=%s type=%d height=%.0f halfWidth=%.0f depth=%.0f distance=%.0f cm faceToSpawn=%.2f facing=%.2f"),
+				*HighCoverActor->GetName(), static_cast<int32>(HighCoverActor->GetCoverType()), HighCoverActor->CoverHeight,
+				HighCoverActor->CoverHalfWidth, HighCoverActor->CoverDepth, Dist2D, ToSpawnDot, FacingDot));
+	}
+	else
+	{
+		Check(false, TEXT("high-cover piece faces the Bridge PlayerStart ahead of spawn"), TEXT("no high cover actor in the station"));
+	}
+}
+
+bool ASRStationCoverTest::IsStandingCoverBody() const
+{
+	if (!Marine.IsValid())
+	{
+		return false;
+	}
+	const USkeletalMeshComponent* Mesh = Marine->GetMesh();
+	const USkeletalMesh* SkinnedMesh = Mesh ? Mesh->GetSkeletalMeshAsset() : nullptr;
+	const UAnimMontage* Montage = Marine->GetActiveBodyAnimationMontage();
+	const UAnimSequence* Sequence = Montage ? Cast<UAnimSequence>(Montage->GetFirstAnimReference()) : nullptr;
+	const USkeleton* MeshSkeleton = SkinnedMesh ? SkinnedMesh->GetSkeleton() : nullptr;
+	return MeshSkeleton && Montage && Sequence && Montage->GetSkeleton() == MeshSkeleton
+		&& Marine->IsBodyAnimationPlaying() && Marine->GetBodyAnimationStateName() == TEXT("CoverCrouching")
+		&& Marine->GetActiveBodyAnimationName().Contains(TEXT("CoverCrouching"));
+}
+
+void ASRStationCoverTest::CheckStandingHighCover(const USRCoverComponent* CoverComp, const ASRWeaponBase* Weapon, const USRWeaponAnimComponent* Anim)
+{
+	const ASRCoverActor* High = HighCover.Get();
+	Check(bWalkReached && WalkTravel > 150.0f, TEXT("Marine walks to the high-cover piece with the real W key"),
+		FString::Printf(TEXT("walked=%.0f cm stopped %.0f cm from the cover face"), WalkTravel, WalkGap));
+
+	const bool bInHigh = CoverComp && High && CoverComp->IsInCover() && CoverComp->GetCurrentCover() == High
+		&& High->GetCoverType() == ESRCoverType::High && Marine->IsCrouchingForCover();
+	Check(bInHigh, TEXT("Space enters the wall cover on the station piece"),
+		FString::Printf(TEXT("inCover=%d state=%d cover=%s type=%d height=%.0f crouching=%d"),
+			CoverComp && CoverComp->IsInCover() ? 1 : 0, CoverComp ? static_cast<int32>(CoverComp->GetCoverState()) : -1,
+			High ? *High->GetName() : TEXT("none"), High ? static_cast<int32>(High->GetCoverType()) : -1,
+			High ? High->CoverHeight : 0.0f, Marine->IsCrouchingForCover() ? 1 : 0));
+
+	Check(IsStandingCoverBody(), TEXT("wall cover plays the low-ready crouch body animation"),
+		FString::Printf(TEXT("bodyState=%s montage=%s playing=%d pos=%.2f/%.2f"),
+			*Marine->GetBodyAnimationStateName(), *Marine->GetActiveBodyAnimationName(),
+			Marine->IsBodyAnimationPlaying() ? 1 : 0, Marine->GetBodyAnimationPosition(), Marine->GetBodyAnimationLength()));
+
+	const float CoverTop = High ? High->GetCoverOrigin().Z + High->CoverHeight : 0.0f;
+	const FBox Bounds = StationCoverWeaponBounds(Weapon);
+	// Samples run through the settle: the low-ready weapon stays under the rim the whole time.
+	const bool bUnderRim = SampledFrames > 0 && SampledTopMax <= CoverTop - 5.0f;
+	const bool bInHand = Weapon && Weapon->IsWeaponHeldInHand();
+	const bool bAttachedToMount = Weapon && Weapon->GetRootComponent() && Marine->GetMesh()
+		&& Weapon->GetRootComponent()->GetAttachParent() == Marine->GetMesh()
+		&& Weapon->GetRootComponent()->GetAttachSocketName() == Weapon->GetWeaponMountBone();
+	const float HandGap = (bInHand && Marine->GetMesh() && Marine->GetMesh()->GetBoneIndex(Weapon->GetWeaponMountBone()) != INDEX_NONE)
+		? FVector::Dist(Weapon->GetWeaponGripLocation(), Marine->GetMesh()->GetSocketLocation(Weapon->GetWeaponMountBone())) : 1000.0f;
+	// Normal play on L_Station uses the default rifle, so the hand mount is what matters here.
+	const bool bRightHand = bInHand && bAttachedToMount && HandGap < 8.0f;
+	const bool bPose = Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverCrouching;
+	Check(bUnderRim && bRightHand && bPose, TEXT("wall cover keeps the weapon under the rim in the right hand"),
+		FString::Printf(TEXT("coverTop=%.0f samples=%d loopMax=(top=%.1f centerMin=%.1f) headroom=%.1f now=(top=%.1f center=%.1f) realMesh=%d inHand=%d mount=%s attachedToHand=%d handGap=%.2f pose=%s"),
+			CoverTop, SampledFrames, SampledFrames > 0 ? SampledTopMax : -1.0f, SampledFrames > 0 ? SampledCenterMin : -1.0f,
+			SampledFrames > 0 ? SampledTopMax - CoverTop : -1.0f, Bounds.IsValid ? Bounds.Max.Z : -1.0f,
+			Bounds.IsValid ? Bounds.GetCenter().Z : -1.0f, Weapon && Weapon->IsUsingRealWeaponMesh() ? 1 : 0, bInHand ? 1 : 0,
+			Weapon ? *Weapon->GetWeaponMountBone().ToString() : TEXT("none"), bAttachedToMount ? 1 : 0, HandGap,
+			Anim ? *Anim->GetCurrentPoseName() : TEXT("none")));
+	Check(Marine->IsTallCoverFiringBlocked(), TEXT("wall cover holds fire blocked until the Marine leans out"),
+		FString::Printf(TEXT("fireBlocked=%d lean=%.2f"), Marine->IsTallCoverFiringBlocked() ? 1 : 0,
+			CoverComp ? CoverComp->GetLeanAmount() : 0.0f));
+}
+
+void ASRStationCoverTest::StartWatch()
+{
+	BeginPhase(EPhase::Watch, StationCoverWatchSeconds);
+	WatchTopMin = TNumericLimits<float>::Max();
+	WatchTopMax = -TNumericLimits<float>::Max();
+	WatchCenterMin = TNumericLimits<float>::Max();
+	WatchCenterMax = -TNumericLimits<float>::Max();
+	WatchPitchMin = TNumericLimits<float>::Max();
+	WatchPitchMax = -TNumericLimits<float>::Max();
+	WatchYawMin = TNumericLimits<float>::Max();
+	WatchYawMax = -TNumericLimits<float>::Max();
+	WatchMaxStepTop = 0.0f;
+	WatchWrapStepMax = 0.0f;
+	WatchPrevTop = 0.0f;
+	WatchPrevPos = 0.0f;
+	WatchTopDir = 0;
+	WatchTopTurns = 0;
+	WatchLoopWraps = 0;
+	WatchSamples = 0;
+	WatchShotsTaken = 0;
+	WatchShotsFailed = 0;
+	bWatchStateOk = true;
+	bWatchShotPending = false;
+	WatchShotStart = 0.0f;
+	WatchShotFile.Reset();
+	LogStep(TEXT("watch aim loop"), FString::Printf(TEXT("seconds=%.1f shots=%d"), StationCoverWatchSeconds, StationCoverWatchShotCount));
+}
+
+void ASRStationCoverTest::SetupWatchCamera(APlayerController* PC, bool bPlayCamera)
+{
+	if (!PC || !Marine.IsValid())
+	{
+		return;
+	}
+	if (bPlayCamera)
+	{
+		// Back to the normal play camera on the Marine.
+		PC->SetViewTarget(Marine.Get());
+		return;
+	}
+	if (!CaptureCamera)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		CaptureCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(),
+			Marine->GetActorTransform(), Params);
+	}
+	if (!CaptureCamera)
+	{
+		return;
+	}
+	// Side view of the rim and the raised rifle, from the Marine's right (the open side of
+	// the Bridge high-cover piece).
+	const FVector Focus = Marine->GetActorLocation() + FVector(0.0f, 0.0f, 22.0f);
+	const FVector CamPos = Focus + Marine->GetActorRightVector() * 250.0f
+		- Marine->GetActorForwardVector() * 30.0f + FVector(0.0f, 0.0f, 78.0f);
+	CaptureCamera->SetActorLocationAndRotation(CamPos, (Focus - CamPos).Rotation());
+	CaptureCamera->GetCameraComponent()->SetFieldOfView(48.0f);
+	PC->SetViewTarget(CaptureCamera);
+}
+
+void ASRStationCoverTest::TickWatch(APlayerController* PC, const USRCoverComponent* CoverComp,
+	const ASRCoverActor* High, const ASRWeaponBase* Weapon, const USRWeaponAnimComponent* Anim)
+{
+	if (!PC || !High || !Marine.IsValid() || !Weapon || !Anim)
+	{
+		return;
+	}
+	const float CoverTop = High->GetCoverOrigin().Z + High->CoverHeight;
+	const FBox Bounds = StationCoverWeaponBounds(Weapon);
+	if (!Bounds.IsValid)
+	{
+		return;
+	}
+	const float Top = Bounds.Max.Z;
+	const float Center = Bounds.GetCenter().Z;
+	const float Pos = Marine->GetBodyAnimationPosition();
+	const float Len = Marine->GetBodyAnimationLength();
+	const FRotator AimRotation = Weapon->GetActorRotation();
+
+	if (WatchSamples == 0)
+	{
+		WatchPitchMin = WatchPitchMax = AimRotation.Pitch;
+		WatchYawMin = WatchYawMax = AimRotation.Yaw;
+	}
+	else
+	{
+		const float Step = Top - WatchPrevTop;
+		WatchMaxStepTop = FMath::Max(WatchMaxStepTop, FMath::Abs(Step));
+		if (FMath::Abs(Step) > 0.02f)
+		{
+			const int32 Sign = Step > 0.0f ? 1 : -1;
+			if (WatchTopDir != 0 && Sign != WatchTopDir)
+			{
+				++WatchTopTurns;
+			}
+			WatchTopDir = Sign;
+		}
+		if (WatchPrevPos > 0.5f && Pos < WatchPrevPos - 1.0f)
+		{
+			// The loop wrapped from the end of the clip to the start.
+			++WatchLoopWraps;
+			WatchWrapStepMax = FMath::Max(WatchWrapStepMax, FMath::Abs(Step));
+		}
+	}
+	WatchPrevTop = Top;
+	WatchPrevPos = Pos;
+	WatchTopMin = FMath::Min(WatchTopMin, Top);
+	WatchTopMax = FMath::Max(WatchTopMax, Top);
+	WatchCenterMin = FMath::Min(WatchCenterMin, Center);
+	WatchCenterMax = FMath::Max(WatchCenterMax, Center);
+	WatchPitchMin = FMath::Min(WatchPitchMin, AimRotation.Pitch);
+	WatchPitchMax = FMath::Max(WatchPitchMax, AimRotation.Pitch);
+	WatchYawMin = FMath::Min(WatchYawMin, AimRotation.Yaw);
+	WatchYawMax = FMath::Max(WatchYawMax, AimRotation.Yaw);
+
+	const float HandGap = (Marine->GetMesh() && Marine->GetMesh()->GetBoneIndex(Weapon->GetWeaponMountBone()) != INDEX_NONE)
+		? FVector::Dist(Weapon->GetWeaponGripLocation(), Marine->GetMesh()->GetSocketLocation(Weapon->GetWeaponMountBone())) : 1000.0f;
+	const bool bSampleOk = IsStandingCoverBody() && Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverCrouching
+		&& CoverComp && CoverComp->IsInCover() && Marine->IsCrouchingForCover() && HandGap < 8.0f;
+	bWatchStateOk = bWatchStateOk && bSampleOk;
+	++WatchSamples;
+
+	if (bWatchShotPending)
+	{
+		if (ShotFinished())
+		{
+			bWatchShotPending = false;
+			if (IFileManager::Get().FileExists(*ShotPath(WatchShotFile)))
+			{
+				++WatchShotsTaken;
+			}
+			else
+			{
+				++WatchShotsFailed;
+				Check(false, FString::Printf(TEXT("watch frame saved %s"), *WatchShotFile), TEXT("file missing after the screenshot request"));
+			}
+		}
+		else if (PhaseTime - WatchShotStart > 2.0f)
+		{
+			bWatchShotPending = false;
+			++WatchShotsFailed;
+			Check(false, FString::Printf(TEXT("watch frame saved %s"), *WatchShotFile), TEXT("screenshot request did not finish in 2 s"));
+		}
+	}
+	if (!bWatchShotPending)
+	{
+		const int32 NextShot = WatchShotsTaken + WatchShotsFailed;
+		if (NextShot < StationCoverWatchShotCount && PhaseTime >= StationCoverWatchShotTimes[NextShot])
+		{
+			const bool bPlayCamera = StationCoverWatchShotPlayCam[NextShot];
+			SetupWatchCamera(PC, bPlayCamera);
+			WatchShotFile = FString::Printf(TEXT("StationCover_Watch_%02d_%s.png"), NextShot + 1,
+				bPlayCamera ? TEXT("Play") : TEXT("Side"));
+			bWatchShotPending = true;
+			WatchShotStart = PhaseTime;
+			RequestShot(WatchShotFile);
+			LogStep(TEXT("watch sample"), FString::Printf(TEXT("t=%.2fs %s top=%.1f center=%.1f clearTop=%.1f clearCenter=%.1f bodyPos=%.2f/%.2f pose=%s aiming=%d"),
+				PhaseTime, *WatchShotFile, Top, Center, Top - CoverTop, Center - CoverTop, Pos, Len,
+				*Anim->GetCurrentPoseName(), Marine->IsAiming() ? 1 : 0));
+		}
+	}
+	if (PhaseTime >= PhaseDuration)
+	{
+		FinishWatch();
+	}
+}
+
+void ASRStationCoverTest::FinishWatch()
+{
+	const ASRCoverActor* High = HighCover.Get();
+	const float CoverTop = High ? High->GetCoverOrigin().Z + High->CoverHeight : 0.0f;
+	const float TopRange = WatchTopMax - WatchTopMin;
+	const float CenterRange = WatchCenterMax - WatchCenterMin;
+	Check(WatchSamples > 0 && WatchTopMax <= CoverTop - 5.0f,
+		TEXT("weapon stays under the wall rim through the watch loop"),
+		FString::Printf(TEXT("coverTop=%.0f frames=%d topMin=%.1f topMax=%.1f centerMin=%.1f centerMax=%.1f headroom=(top %.1f..%.1f center %.1f..%.1f)"),
+			CoverTop, WatchSamples, WatchTopMin, WatchTopMax, WatchCenterMin, WatchCenterMax,
+			WatchTopMax - CoverTop, WatchTopMin - CoverTop, WatchCenterMax - CoverTop, WatchCenterMin - CoverTop));
+	Check(WatchSamples > 10 && TopRange >= 0.10f && WatchTopTurns >= 2,
+		TEXT("low-ready cover loop moves with the breathing crouch clip"),
+		FString::Printf(TEXT("topRange=%.2f cm centerRange=%.2f cm topTurns=%d samples=%d aimPitch=%.2f..%.2f aimYaw=%.2f..%.2f"),
+			TopRange, CenterRange, WatchTopTurns, WatchSamples,
+			WatchPitchMin, WatchPitchMax, WatchYawMin, WatchYawMax));
+	Check(WatchLoopWraps >= 1 && WatchWrapStepMax <= 1.0f && WatchMaxStepTop <= 1.0f,
+		TEXT("aim loop repeats without a jump at the loop point"),
+		FString::Printf(TEXT("wraps=%d wrapStep=%.2f cm maxStep=%.2f cm samples=%d"),
+			WatchLoopWraps, WatchWrapStepMax, WatchMaxStepTop, WatchSamples));
+	Check(bWatchStateOk, TEXT("wall cover holds the low-ready crouch through the watch loop"),
+		FString::Printf(TEXT("samples=%d bodyState=%s montage=%s pose=%s"), WatchSamples,
+			*Marine->GetBodyAnimationStateName(), *Marine->GetActiveBodyAnimationName(), TEXT("CoverCrouching")));
+	Check(WatchShotsTaken == StationCoverWatchShotCount && WatchShotsFailed == 0,
+		TEXT("aim loop frames saved across the loop"),
+		FString::Printf(TEXT("saved=%d/%d failed=%d StationCover_Watch_*.png"), WatchShotsTaken, StationCoverWatchShotCount, WatchShotsFailed));
+	Finish();
+}
+
+void ASRStationCoverTest::Finish()
+{
+	if (bFinished)
+	{
+		return;
+	}
+	bFinished = true;
+	ReleaseAllInput();
+	const FString Summary = FString::Printf(TEXT("RESULT: %s (%d checks, %d failed)"),
+		Failures == 0 ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
+	Results.Add(Summary);
+	if (Failures == 0)
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationCoverTest] %s"), *Summary);
+	}
+	else
+	{
+		UE_LOG(LogAetherwakeEmpires, Error, TEXT("[StationCoverTest] %s"), *Summary);
+	}
+	const FString ReportPath = FPaths::ProjectSavedDir() / TEXT("StationCoverReport.txt");
+	FFileHelper::SaveStringToFile(FString::Join(Results, TEXT("\n")) + TEXT("\n"), *ReportPath);
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationCoverTest] report written to %s"), *ReportPath);
+	if (APlayerController* PC = GetPC())
+	{
+		UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, false);
+	}
+}
+
+void ASRStationCoverTest::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (bFinished)
+	{
+		return;
+	}
+	TotalTime += DeltaSeconds;
+	PhaseTime += DeltaSeconds;
+
+	if (PendingReleaseKey.IsValid() && GetWorld() && GetWorld()->GetTimeSeconds() >= PendingReleaseTime)
+	{
+		ReleasePendingKey();
+	}
+
+	if (TotalTime > 50.0f)
+	{
+		Check(false, TEXT("station cover check timeout"), TEXT("the check sequence did not finish in 50 s"));
+		Finish();
+		return;
+	}
+
+	if (!Marine.IsValid())
+	{
+		Marine = Cast<ASRMarineCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
+	}
+	if (!Generator.IsValid() && GetWorld())
+	{
+		for (TActorIterator<ASRStationGenerator> It(GetWorld()); It; ++It)
+		{
+			Generator = *It;
+			break;
+		}
+	}
+	APlayerController* PC = GetPC();
+	if (!Marine.IsValid() || !Generator.IsValid() || !PC)
+	{
+		if (Phase == EPhase::WaitForWorld && PhaseTime > 15.0f)
+		{
+			Check(false, TEXT("station and Marine ready"), TEXT("no Marine, PlayerController or station generator"));
+			Finish();
+		}
+		return;
+	}
+
+	USRCoverComponent* CoverComp = Marine->GetCoverComponent();
+	const ASRWeaponBase* Weapon = Marine->GetEquippedWeapon();
+	const USRWeaponAnimComponent* Anim = Weapon ? Weapon->GetWeaponAnim() : nullptr;
+
+	switch (Phase)
+	{
+	case EPhase::WaitForWorld:
+	{
+		if (Generator->GetCoverActors().Num() == 0 || Generator->GetBuiltParts().Num() == 0)
+		{
+			if (PhaseTime > 15.0f)
+			{
+				Check(false, TEXT("station cover pieces are enterable ASRCoverActor actors"), TEXT("the station generator spawned no cover actors"));
+				Finish();
+			}
+			break;
+		}
+		if (!bWorldChecked)
+		{
+			bWorldChecked = true;
+			SpawnLocation = Marine->GetActorLocation();
+			SpawnYaw = PC->GetControlRotation().Yaw;
+			InspectStationCovers();
+			LogStep(TEXT("spawn"), FString::Printf(TEXT("PlayerStart=(%.1f, %.1f, %.1f) yaw=%.1f highCover=%s"),
+				SpawnLocation.X, SpawnLocation.Y, SpawnLocation.Z, SpawnYaw, HighCover.IsValid() ? *HighCover->GetName() : TEXT("none")));
+			BeginPhase(EPhase::IdleSettle, 0.4f);
+		}
+		break;
+	}
+
+	case EPhase::IdleSettle:
+	{
+		if (PhaseTime >= PhaseDuration)
+		{
+			BeginPhase(EPhase::WalkToCover, 4.0f);
+		}
+		break;
+	}
+
+	case EPhase::WalkToCover:
+	{
+		if (!bPhaseActed)
+		{
+			bPhaseActed = true;
+			SetKey(EKeys::W, true);
+		}
+		const ASRCoverActor* High = HighCover.Get();
+		const float FaceGap = High ? FVector::DotProduct(
+			Marine->GetActorLocation() - (High->GetCoverOrigin() + High->GetCoverNormal() * High->CoverDepth * 0.5f),
+			High->GetCoverNormal()) : 1000.0f;
+		if (FaceGap <= StationCoverWalkStopGapCm || PhaseTime >= PhaseDuration)
+		{
+			SetKey(EKeys::W, false);
+			WalkGap = FaceGap;
+			WalkTravel = FVector::Dist2D(Marine->GetActorLocation(), SpawnLocation);
+			bWalkReached = FaceGap <= StationCoverWalkStopGapCm;
+			LogStep(TEXT("walk to high cover"), FString::Printf(TEXT("walked=%.0f cm gap=%.0f cm reached=%d"), WalkTravel, WalkGap, bWalkReached ? 1 : 0));
+			BeginPhase(EPhase::PressCover, 0.9f);
+		}
+		break;
+	}
+
+	case EPhase::PressCover:
+	{
+		if (!bCoverPressed && PhaseTime >= 0.10f)
+		{
+			bCoverPressed = true;
+			LogStep(TEXT("press cover"), FString::Printf(TEXT("keys=Space gap=%.0f cm"), WalkGap));
+			TapKey(EKeys::SpaceBar);
+		}
+		if (PhaseTime >= PhaseDuration)
+		{
+			BeginPhase(EPhase::CoverSettle, 1.25f);
+		}
+		break;
+	}
+
+	case EPhase::CoverSettle:
+	{
+		const FBox SettleBounds = StationCoverWeaponBounds(Weapon);
+		if (SettleBounds.IsValid && Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverCrouching
+			&& CoverComp && CoverComp->IsInCover())
+		{
+			SampledTopMin = FMath::Min(SampledTopMin, SettleBounds.Max.Z);
+			SampledTopMax = FMath::Max(SampledTopMax, SettleBounds.Max.Z);
+			SampledCenterMin = FMath::Min(SampledCenterMin, SettleBounds.GetCenter().Z);
+			++SampledFrames;
+		}
+		if (PhaseTime >= PhaseDuration)
+		{
+			CheckStandingHighCover(CoverComp, Weapon, Anim);
+			if (bHeadless)
+			{
+				Finish();
+			}
+			else
+			{
+				RequestShot(TEXT("StationCover_WallCover.png"));
+				BeginPhase(EPhase::ShotWait, 3.0f);
+			}
+		}
+		break;
+	}
+
+	case EPhase::ShotWait:
+	{
+		if (PhaseTime >= 0.10f && ShotFinished())
+		{
+			const bool bFrame = IFileManager::Get().FileExists(*ShotPath(ShotFile));
+			Check(bFrame, TEXT("wall cover frame was saved"), ShotFile);
+			StartWatch();
+		}
+		else if (PhaseTime >= PhaseDuration)
+		{
+			Check(false, TEXT("wall cover frame was saved"), TEXT("screenshot request did not finish"));
+			StartWatch();
+		}
+		break;
+	}
+
+	case EPhase::Watch:
+	{
+		TickWatch(PC, CoverComp, HighCover.Get(), Weapon, Anim);
+		break;
+	}
+
+	case EPhase::Finished:
+	default:
+		break;
+	}
+}

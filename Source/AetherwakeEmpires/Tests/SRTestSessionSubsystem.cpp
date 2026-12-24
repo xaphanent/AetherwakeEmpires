@@ -32,6 +32,9 @@
 #include "Tests/SRStationAirlockTest.h"
 #include "Tests/SRStationVisualObserver.h"
 #include "Tests/SRStationVisualTest.h"
+#include "Tests/SRStationCoverNetObserver.h"
+#include "Tests/SRStationCoverNetTest.h"
+#include "Tests/SRStationLowCoverTest.h"
 #include "Tests/SRStationCrateObserver.h"
 #include "Tests/SRStationCrateTest.h"
 #include "Tests/SRStationDoorWalkObserver.h"
@@ -77,6 +80,7 @@ namespace
 			TEXT("SRStationLightingCapture"),
 			TEXT("SRStationWalkTest"),
 			TEXT("SRStationCoverTest"),
+			TEXT("SRStationLowCoverTest"),
 			TEXT("SRStationHandCheck"),
 			TEXT("SRCoverMotionCheck"),
 			TEXT("SRCoverStanceCheck"),
@@ -103,6 +107,8 @@ namespace
 			TEXT("SRStationDoorWalkObserver"),
 			TEXT("SRStationVisualTest"),
 			TEXT("SRStationVisualObserver"),
+			TEXT("SRStationCoverNetTest"),
+			TEXT("SRStationCoverNetObserver"),
 			TEXT("SRProjectileWeapon"),
 			TEXT("SRPlasmaWeapon"),
 			TEXT("SRUtilitySelfTest")
@@ -341,6 +347,14 @@ void USRTestSessionSubsystem::SpawnServerHarness(UWorld& World)
 	{
 		Spawn(ASRStationVisualTest::StaticClass(), TEXT("Station visual co-op net-test harness spawned."));
 	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SRStationCoverNetTest")))
+	{
+		Spawn(ASRStationCoverNetTest::StaticClass(), TEXT("Station cover co-op net-test harness spawned."));
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SRStationLowCoverTest")))
+	{
+		Spawn(ASRStationLowCoverTest::StaticClass(), TEXT("Station Bridge low-cover live check harness spawned."));
+	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRUtilitySelfTest")))
 	{
 		Spawn(ASRUtilitySelfTest::StaticClass(), TEXT("Utility Intelligence self-test harness spawned."));
@@ -364,9 +378,10 @@ void USRTestSessionSubsystem::TrySpawnObservers()
 	const bool bStationAirlockObserver = FParse::Param(FCommandLine::Get(), TEXT("SRStationAirlockObserver"));
 	const bool bStationDoorWalkObserver = FParse::Param(FCommandLine::Get(), TEXT("SRStationDoorWalkObserver"));
 	const bool bStationVisualObserver = FParse::Param(FCommandLine::Get(), TEXT("SRStationVisualObserver"));
+	const bool bStationCoverObserver = FParse::Param(FCommandLine::Get(), TEXT("SRStationCoverNetObserver"));
 	if (!bCoverObserver && !bProjectileObserver && !bActiveReloadObserver && !bCustomizationObserver && !bWeaponObserver
 		&& !bBenchObserver && !bStationCrateObserver && !bStationAirlockObserver && !bStationDoorWalkObserver
-		&& !bStationVisualObserver)
+		&& !bStationVisualObserver && !bStationCoverObserver)
 	{
 		return;
 	}
@@ -433,5 +448,10 @@ void USRTestSessionSubsystem::TrySpawnObservers()
 		ASRStationVisualObserver::StaticClass(), FTransform::Identity, SpawnParams))
 	{
 		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Station visual net observer spawned on the client."));
+	}
+	if (bStationCoverObserver && World->SpawnActor<ASRStationCoverNetObserver>(
+		ASRStationCoverNetObserver::StaticClass(), FTransform::Identity, SpawnParams))
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Station cover net observer spawned on the client."));
 	}
 }

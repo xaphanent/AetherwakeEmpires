@@ -3109,6 +3109,34 @@ void ASRStationGenerator::SpawnLootCrate(const FVector& LocalLocation, int32 Cra
 	}
 }
 
+void ASRStationGenerator::ApplyStationCoverLook(ASRCoverActor* Cover, bool bCorporateLook)
+{
+	if (!Cover || !Cover->CoverMesh)
+	{
+		return;
+	}
+	Cover->CoverMesh->ComponentTags.AddUnique(TEXT("StationCover"));
+	// Same surface tint the cover boxes used to carry.
+	if (bCorporateLook)
+	{
+		if (UMaterialInstanceDynamic* Tint = GetSurfaceTint(3))
+		{
+			Cover->CoverMesh->SetMaterial(0, Tint);
+		}
+		Cover->CoverMesh->ComponentTags.AddUnique(TEXT("CorporateSurface"));
+		Cover->CoverMesh->ComponentTags.AddUnique(TEXT("CorporateCover"));
+	}
+	else
+	{
+		if (UMaterialInstanceDynamic* RustyCover = GetDerelictSurfaceTint(3))
+		{
+			Cover->CoverMesh->SetMaterial(0, RustyCover);
+		}
+		Cover->CoverMesh->ComponentTags.AddUnique(TEXT("RustySurface"));
+		Cover->CoverMesh->ComponentTags.AddUnique(TEXT("RustyCover"));
+	}
+}
+
 void ASRStationGenerator::SpawnStationCover(const SRStation::FLayout& Layout, int32 PieceIndex)
 {
 	UWorld* World = GetWorld();
@@ -3160,26 +3188,10 @@ void ASRStationGenerator::SpawnStationCover(const SRStation::FLayout& Layout, in
 	Cover->CoverHalfWidth = FMath::Max(Piece.Extent.X, Piece.Extent.Y);
 	Cover->CoverDepth = FMath::Min(Piece.Extent.X, Piece.Extent.Y) * 2.0f;
 	Cover->RebuildCoverMesh();
-	Cover->CoverMesh->ComponentTags.Add(TEXT("StationCover"));
-	// Same surface tint the cover boxes used to carry.
-	if (bCorporate)
-	{
-		if (UMaterialInstanceDynamic* Tint = GetSurfaceTint(3))
-		{
-			Cover->CoverMesh->SetMaterial(0, Tint);
-		}
-		Cover->CoverMesh->ComponentTags.Add(TEXT("CorporateSurface"));
-		Cover->CoverMesh->ComponentTags.Add(TEXT("CorporateCover"));
-	}
-	else
-	{
-		if (UMaterialInstanceDynamic* RustyCover = GetDerelictSurfaceTint(3))
-		{
-			Cover->CoverMesh->SetMaterial(0, RustyCover);
-		}
-		Cover->CoverMesh->ComponentTags.Add(TEXT("RustySurface"));
-		Cover->CoverMesh->ComponentTags.Add(TEXT("RustyCover"));
-	}
+	// The look travels to clients on the cover actor, so the client copy gets the same tint
+	// material and tags and not the engine default material.
+	Cover->StationCoverLook = bCorporate ? ASRCoverActor::StationLookCorporate : ASRCoverActor::StationLookDerelict;
+	ApplyStationCoverLook(Cover, bCorporate);
 	CoverActors.Add(Cover);
 
 	// The kit audit counts one cover part per piece; the actor above is that part now.

@@ -31,7 +31,9 @@ inline bool SRIsNetTestSession()
 		|| FParse::Param(FCommandLine::Get(), TEXT("SRStationDoorWalkTest"))
 		|| FParse::Param(FCommandLine::Get(), TEXT("SRStationDoorWalkObserver"))
 		|| FParse::Param(FCommandLine::Get(), TEXT("SRStationVisualTest"))
-		|| FParse::Param(FCommandLine::Get(), TEXT("SRStationVisualObserver"));
+		|| FParse::Param(FCommandLine::Get(), TEXT("SRStationVisualObserver"))
+		|| FParse::Param(FCommandLine::Get(), TEXT("SRStationCoverNetTest"))
+		|| FParse::Param(FCommandLine::Get(), TEXT("SRStationCoverNetObserver"));
 }
 
 class AActor;
