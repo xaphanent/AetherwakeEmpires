@@ -148,9 +148,9 @@ namespace SRStationCoverRecord
 			Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("PrimaryColor")), Primary);
 			Mid->GetScalarParameterValue(FHashedMaterialParameterInfo(FName(TEXT("RustStrength"))), RustStrength);
 			Mid->GetScalarParameterValue(FHashedMaterialParameterInfo(FName(TEXT("RustEmissive"))), RustEmissive);
-			const FLinearColor Expected(0.32f, 0.13f, 0.05f);
-			const bool bOk = Primary.Equals(Expected, 0.02f) && FMath::IsNearlyEqual(RustStrength, 0.95f, 0.02f)
-				&& FMath::IsNearlyEqual(RustEmissive, 0.74f, 0.02f);
+			const FLinearColor Expected(0.34f, 0.36f, 0.38f);
+			const bool bOk = Primary.Equals(Expected, 0.02f) && FMath::IsNearlyEqual(RustStrength, 0.45f, 0.02f)
+				&& FMath::IsNearlyEqual(RustEmissive, 0.08f, 0.02f);
 			OutDetail = FString::Printf(TEXT("mat=%s(mid=1) primary=(%.2f,%.2f,%.2f) rust=(%.2f,%.2f) tags=%s"),
 				*BaseName, Primary.R, Primary.G, Primary.B, RustStrength, RustEmissive, *TagsText(Mesh));
 			return bOk;

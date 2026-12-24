@@ -181,6 +181,21 @@ public:
 	/** Colors of the registered point lights from the last BuildLayout call. */
 	TArray<FLinearColor> GetLightColors() const;
 
+	/** Base intensity of the registered point lights (flicker lamps report their un-flickered base). */
+	TArray<float> GetLightBaseIntensities() const;
+
+	/** Attenuation radius of the registered point lights, in cm. */
+	TArray<float> GetLightRadii() const;
+
+	/** Indices into the station light list of the flicker lamps, in flicker order. */
+	TArray<int32> GetFlickerLightIndices() const;
+
+	/** Current intensity of each flicker lamp, in flicker order. */
+	TArray<float> GetFlickerLightIntensities() const;
+
+	/** Base intensity of each flicker lamp, in flicker order. */
+	TArray<float> GetFlickerLightBaseIntensities() const;
+
 	/** Valid battery pickups left in the station. */
 	int32 GetBatteryPickupCount() const;
 
@@ -233,8 +248,9 @@ public:
 
 	/**
 	 * Deterministic summary of the visual passes: corridor kit parts, room panel instances, cargo
-	 * bay shells, alien damage meshes and a hash of their positions in generator local space.
-	 * The host and a client that rebuilt the same seed produce the same text.
+	 * bay shells, alien damage meshes, station props, blood splat meshes, grime meshes and a hash
+	 * of their positions in generator local space. The host and a client that rebuilt the same
+	 * seed produce the same text.
 	 */
 	FString GetVisualSignature() const;
 

@@ -32,6 +32,118 @@ namespace
 		ConstructorHelpers::FObjectFinder<UStaticMesh> Finder(Path);
 		return Finder.Succeeded() ? Finder.Object.Get() : nullptr;
 	}
+
+	/** Clear floor spot for the weapon bench or a loot crate in a room. The pick is added to Taken. */
+	FVector PickRoomFixtureSpot(const SRStation::FLayout& Layout, int32 RoomIndex, TArray<FVector>& Taken)
+	{
+		const SRStation::FRoom& Room = Layout.Rooms[RoomIndex];
+		const FVector Min = SRStation::WorldMin(Room.Cells);
+		const FVector Max = SRStation::WorldMax(Room.Cells);
+		const FVector Center((Min.X + Max.X) * 0.5f, (Min.Y + Max.Y) * 0.5f, 0.0f);
+		static const FVector Offsets[] = {
+			FVector(0.0f, -360.0f, 0.0f), FVector(-360.0f, 0.0f, 0.0f),
+			FVector(360.0f, 0.0f, 0.0f), FVector(0.0f, 360.0f, 0.0f),
+			FVector(-320.0f, -320.0f, 0.0f), FVector(320.0f, -320.0f, 0.0f),
+			FVector(-320.0f, 320.0f, 0.0f), FVector(320.0f, 320.0f, 0.0f)
+		};
+		for (const FVector& Offset : Offsets)
+		{
+			const FVector Spot = Center + Offset;
+			if (Spot.X < Min.X + 220.0f || Spot.X > Max.X - 220.0f
+				|| Spot.Y < Min.Y + 220.0f || Spot.Y > Max.Y - 220.0f)
+			{
+				continue;
+			}
+			bool bClear = true;
+			for (const SRStation::FCoverPiece& Piece : Layout.Cover)
+			{
+				if (Piece.Room != RoomIndex)
+				{
+					continue;
+				}
+				if (FMath::Abs(Spot.X - Piece.Center.X) < Piece.Extent.X + 170.0f
+					&& FMath::Abs(Spot.Y - Piece.Center.Y) < Piece.Extent.Y + 170.0f)
+				{
+					bClear = false;
+					break;
+				}
+			}
+			for (const FVector& Point : Taken)
+			{
+				if (FVector::DistSquared2D(Spot, Point) < FMath::Square(220.0f))
+				{
+					bClear = false;
+					break;
+				}
+			}
+			if (bClear)
+			{
+				Taken.Add(Spot);
+				return Spot;
+			}
+		}
+		const FVector Fallback = Center + FVector(-350.0f, 0.0f, 0.0f);
+		Taken.Add(Fallback);
+		return Fallback;
+	}
+
+	/** Room that gets the weapon bench: Armory, else Barracks, else Cargo, else Bridge, else room 0. */
+	int32 PickBenchRoom(const SRStation::FLayout& Layout)
+	{
+		int32 BenchRoom = Layout.FindRoom(SRStation::ERoomRole::Armory);
+		if (BenchRoom == INDEX_NONE)
+		{
+			BenchRoom = Layout.FindRoom(SRStation::ERoomRole::Barracks);
+		}
+		if (BenchRoom == INDEX_NONE)
+		{
+			BenchRoom = Layout.FindRoom(SRStation::ERoomRole::Cargo);
+		}
+		if (BenchRoom == INDEX_NONE)
+		{
+			BenchRoom = Layout.FindRoom(SRStation::ERoomRole::Bridge);
+		}
+		if (BenchRoom == INDEX_NONE && Layout.Rooms.Num() > 0)
+		{
+			BenchRoom = 0;
+		}
+		return BenchRoom;
+	}
+
+	/**
+	 * Floor spots taken by room batteries, the weapon bench and one loot crate per room, in the
+	 * order the host spawns them. The station props pass keeps clear of these spots, so the host
+	 * and the client visual rebuild must build the same list from the layout.
+	 */
+	struct FStationFixtureSpots
+	{
+		TArray<FVector> Taken;
+		int32 BenchRoom = INDEX_NONE;
+		FVector BenchSpot = FVector::ZeroVector;
+		TArray<FVector> CrateSpots;
+	};
+
+	FStationFixtureSpots BuildStationFixtureSpots(const SRStation::FLayout& Layout)
+	{
+		FStationFixtureSpots Spots;
+		Spots.Taken.Reserve(Layout.Rooms.Num() * 2 + 1);
+		for (const SRStation::FRoom& Room : Layout.Rooms)
+		{
+			const FVector Min = SRStation::WorldMin(Room.Cells);
+			const FVector Max = SRStation::WorldMax(Room.Cells);
+			Spots.Taken.Add(FVector((Min.X + Max.X) * 0.5f + 200.0f, (Min.Y + Max.Y) * 0.5f + 150.0f, 40.0f));
+		}
+		Spots.BenchRoom = PickBenchRoom(Layout);
+		if (Layout.Rooms.IsValidIndex(Spots.BenchRoom))
+		{
+			Spots.BenchSpot = PickRoomFixtureSpot(Layout, Spots.BenchRoom, Spots.Taken);
+		}
+		for (int32 RoomIndex = 0; RoomIndex < Layout.Rooms.Num(); ++RoomIndex)
+		{
+			Spots.CrateSpots.Add(PickRoomFixtureSpot(Layout, RoomIndex, Spots.Taken));
+		}
+		return Spots;
+	}
 }
 
 ASRStationGenerator::ASRStationGenerator()
@@ -1378,8 +1490,35 @@ FString ASRStationGenerator::GetVisualSignature() const
 			MixLocation(Part->GetComponentLocation());
 		}
 	}
-	return FString::Printf(TEXT("corridor=%d room=%d cargo=%d damage=%d hash=%08X"),
-		CorridorParts, RoomInstances, CargoParts, DamageParts, Hash);
+	int32 PropParts = 0;
+	int32 BloodParts = 0;
+	int32 GrimeParts = 0;
+	for (const UStaticMeshComponent* Part : StationPropMeshes)
+	{
+		if (Part)
+		{
+			++PropParts;
+			MixLocation(Part->GetComponentLocation());
+		}
+	}
+	for (const UStaticMeshComponent* Part : BloodSplats)
+	{
+		if (Part)
+		{
+			++BloodParts;
+			MixLocation(Part->GetComponentLocation());
+		}
+	}
+	for (const UStaticMeshComponent* Part : GrimeMeshes)
+	{
+		if (Part)
+		{
+			++GrimeParts;
+			MixLocation(Part->GetComponentLocation());
+		}
+	}
+	return FString::Printf(TEXT("corridor=%d room=%d cargo=%d damage=%d props=%d blood=%d grime=%d hash=%08X"),
+		CorridorParts, RoomInstances, CargoParts, DamageParts, PropParts, BloodParts, GrimeParts, Hash);
 }
 
 int32 ASRStationGenerator::GetVisualRoomInstanceCount() const
@@ -1672,11 +1811,13 @@ void ASRStationGenerator::AddAlienDamagePass(const SRStation::FLayout& Layout)
 
 UMaterialInstanceDynamic* ASRStationGenerator::GetDerelictSurfaceTint(int32 Index)
 {
+	// Derelict surfaces are bare steel with rust spots, not solid rust: the steel colour
+	// carries the surface and the rust noise lays patches over it (RustStrength 0.45).
 	static const FLinearColor SurfaceColors[] = {
-		FLinearColor(0.13f, 0.08f, 0.05f),  // dirty grey-brown floor
-		FLinearColor(0.16f, 0.10f, 0.06f),  // dirty grey-brown ceiling
-		FLinearColor(0.22f, 0.13f, 0.075f), // stained grey-brown wall
-		FLinearColor(0.32f, 0.13f, 0.05f)   // rusty cover
+		FLinearColor(0.30f, 0.32f, 0.35f),  // steel floor
+		FLinearColor(0.36f, 0.38f, 0.41f),  // steel ceiling
+		FLinearColor(0.42f, 0.44f, 0.47f),  // steel wall
+		FLinearColor(0.34f, 0.36f, 0.38f)   // steel cover
 	};
 	if (Index < 0 || Index >= UE_ARRAY_COUNT(SurfaceColors))
 	{
@@ -1688,12 +1829,12 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetDerelictSurfaceTint(int32 Inde
 	}
 	if (!DerelictSurfaceTintMaterials[Index])
 	{
-		DerelictSurfaceTintMaterials[Index] = CreateGritMaterial(SurfaceColors[Index], 0.0f, 0.95f, 1.0f, 1.0f, 0.0f);
+		// Metal (metallic 0.65, roughness 0.55) with rust spots covering about a third of
+		// the surface. The rust glow is kept low so the spots do not read as lit paint.
+		DerelictSurfaceTintMaterials[Index] = CreateGritMaterial(SurfaceColors[Index], 0.0f, 0.45f, 1.0f, 0.55f, 0.65f);
 		if (DerelictSurfaceTintMaterials[Index])
 		{
-			// The warm rust glow keeps the orange rust readable under the coloured
-			// lamps; the floor sits farthest from them, so its glow is strongest.
-			DerelictSurfaceTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), Index == 0 ? 0.86f : 0.74f);
+			DerelictSurfaceTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), 0.08f);
 		}
 		if (!DerelictSurfaceTintMaterials[Index] && TintBaseMaterial)
 		{
@@ -1818,29 +1959,29 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetGrimeKitMaterial(UMaterialInte
 	}
 	// The grime material is derived from the kit material itself, so M_SR_Surface
 	// blends the real kit atlas over PrimaryColor by BaseColorMapStrength and tints
-	// the rust colour with the atlas detail. The base colour is a dirty grey-brown
-	// and the rust noise lays orange rust over it. A warm rust glow carries the
-	// orange hue under the strongly coloured lamps; the dark pits fade that glow.
+	// the rust colour with the atlas detail. The base colour is bare steel and the
+	// rust noise lays orange rust spots over it (RustStrength 0.45 covers about a
+	// third of the surface, not the whole wall). The rust glow is kept low so the
+	// spots read as rust on metal and not as lit paint; the dark pits fade that glow.
 	// The floor atlas mix is 0 so the clean checker tile pattern never shows.
 	static const FLinearColor KitColors[] = {
-		FLinearColor(0.13f, 0.08f, 0.05f),  // grimy floor panels
-		FLinearColor(0.16f, 0.10f, 0.06f),  // dirty ceiling panels
-		FLinearColor(0.22f, 0.13f, 0.075f), // stained wall panels
-		FLinearColor(0.22f, 0.135f, 0.08f), // grimy corridor kit
-		FLinearColor(0.24f, 0.145f, 0.085f)// room shells and cargo bay
+		FLinearColor(0.30f, 0.32f, 0.35f),  // steel floor panels
+		FLinearColor(0.36f, 0.38f, 0.41f),  // steel ceiling panels
+		FLinearColor(0.42f, 0.44f, 0.47f),  // steel wall panels
+		FLinearColor(0.36f, 0.38f, 0.41f),  // steel corridor kit
+		FLinearColor(0.31f, 0.33f, 0.36f)   // steel room shells and cargo bay
 	};
 	static const float KitTextureStrength[] = { 0.0f, 0.25f, 0.25f, 0.25f, 0.25f };
-	static const float KitRustEmissive[] = { 0.84f, 0.72f, 0.74f, 0.78f, 0.74f };
+	static const float KitRustEmissive[] = { 0.08f, 0.06f, 0.06f, 0.07f, 0.06f };
 	// How much of the kit atlas artwork shows inside the rust. The floor is 0 so
 	// the clean checker tile never shows; walls and the corridor keep the panel
-	// seams at reduced strength so the mottled rust stays in front.
+	// seams at reduced strength so the rust spots sit on the panel artwork.
 	static const float KitRustDetail[] = { 0.0f, 0.45f, 0.45f, 0.60f, 0.45f };
 	const int32 RoleIndex = FMath::Clamp(SurfaceRole, 0, 4);
-	// Matte (roughness 1.0, no metallic): the rust is dirt, not polished tile. A
-	// glossy surface lets the coloured lights burn bright seams into the floor
-	// panel relief, which reads as clean tile instead of rust.
+	// Steel brushed metal: moderately metallic and not mirror smooth, so the coloured
+	// lamps light the steel and the rust spots stay matte patches on top of it.
 	UMaterialInstanceDynamic* Mid = CreateGritMaterial(KitColors[RoleIndex], KitTextureStrength[RoleIndex],
-		0.95f, 1.0f, 1.0f, 0.0f, Source);
+		0.45f, 1.0f, 0.55f, 0.65f, Source);
 	if (!Mid)
 	{
 		return nullptr;
@@ -2932,23 +3073,59 @@ void ASRStationGenerator::ClearVisualPasses()
 		}
 	}
 	DamageMeshes.Reset();
+	for (UStaticMeshComponent* PropPart : StationPropMeshes)
+	{
+		if (PropPart)
+		{
+			PropPart->DestroyComponent();
+		}
+	}
+	StationPropMeshes.Reset();
+	for (UStaticMeshComponent* BloodPart : BloodSplats)
+	{
+		if (BloodPart)
+		{
+			BloodPart->DestroyComponent();
+		}
+	}
+	BloodSplats.Reset();
+	for (UStaticMeshComponent* GrimePart : GrimeMeshes)
+	{
+		if (GrimePart)
+		{
+			GrimePart->DestroyComponent();
+		}
+	}
+	GrimeMeshes.Reset();
+	GrimeTintMaterials.Reset();
+	BloodTintMaterials.Reset();
+	GrimeKitMaterials.Reset();
+	GrimeKitSources.Reset();
 }
 
 void ASRStationGenerator::RebuildVisualPassesFromSeed()
 {
 	// A client does not get the parts, only the seed. Every visual pass is deterministic from
 	// the layout and the generator settings, so the client rebuilds the layout from the
-	// replicated seed and runs the same four visual passes as the host. The live blast doors
-	// are not made here: they come from GeometrySnapshot.AirlockDoors.
+	// replicated seed and runs the same visual passes as the host: station props, blood splats,
+	// grime, alien damage, corridor kit, room panels and cargo bay shells. The props pass keeps
+	// clear of the room battery, weapon bench and loot crate spots, so the client builds the same
+	// spot list from the layout first. The live blast doors are not made here: they come from
+	// GeometrySnapshot.AirlockDoors.
 	ClearVisualPasses();
 	const SRStation::FLayout Layout = SRStation::GenerateLayout(GeometrySnapshot.Seed);
+	const FStationFixtureSpots FixtureSpots = BuildStationFixtureSpots(Layout);
+	AddStationPropsPass(Layout, FixtureSpots.Taken);
+	AddBloodSplatsPass(Layout);
+	AddGrimePass(Layout);
 	AddAlienDamagePass(Layout);
 	AddVisualCorridorPass(Layout);
 	AddVisualRoomPass(Layout);
 	AddVisualCargoBayPass(Layout);
 	UE_LOG(LogAetherwakeEmpires, Warning,
-		TEXT("[Station] client rebuilt visual passes from seed %d: %d corridor kit parts, %d room panel instances, %d cargo bay shells, %d alien damage meshes."),
-		GeometrySnapshot.Seed, VisualCorridorMeshes.Num(), GetVisualRoomInstanceCount(), VisualCargoBayMeshes.Num(), DamageMeshes.Num());
+		TEXT("[Station] client rebuilt visual passes from seed %d: %d corridor kit parts, %d room panel instances, %d cargo bay shells, %d alien damage meshes, %d station props, %d blood splat meshes, %d grime meshes."),
+		GeometrySnapshot.Seed, VisualCorridorMeshes.Num(), GetVisualRoomInstanceCount(), VisualCargoBayMeshes.Num(), DamageMeshes.Num(),
+		StationPropMeshes.Num(), BloodSplats.Num(), GrimeMeshes.Num());
 }
 
 TArray<FVector> ASRStationGenerator::GetLightWorldLocations() const
@@ -2977,6 +3154,86 @@ TArray<FLinearColor> ASRStationGenerator::GetLightColors() const
 		}
 	}
 	return Colors;
+}
+
+TArray<float> ASRStationGenerator::GetLightBaseIntensities() const
+{
+	TArray<float> Intensities;
+	Intensities.Reserve(Lights.Num());
+	for (const UPointLightComponent* Light : Lights)
+	{
+		if (!Light || !Light->IsRegistered())
+		{
+			continue;
+		}
+		float Base = Light->Intensity;
+		for (const FFlickerLight& Flicker : FlickerLights)
+		{
+			if (Flicker.Light == Light)
+			{
+				Base = Flicker.BaseIntensity;
+				break;
+			}
+		}
+		Intensities.Add(Base);
+	}
+	return Intensities;
+}
+
+TArray<float> ASRStationGenerator::GetLightRadii() const
+{
+	TArray<float> Radii;
+	Radii.Reserve(Lights.Num());
+	for (const UPointLightComponent* Light : Lights)
+	{
+		if (Light && Light->IsRegistered())
+		{
+			Radii.Add(Light->AttenuationRadius);
+		}
+	}
+	return Radii;
+}
+
+TArray<int32> ASRStationGenerator::GetFlickerLightIndices() const
+{
+	TArray<int32> Indices;
+	Indices.Reserve(FlickerLights.Num());
+	for (const FFlickerLight& Flicker : FlickerLights)
+	{
+		int32 Index = INDEX_NONE;
+		for (int32 LightIndex = 0; LightIndex < Lights.Num(); ++LightIndex)
+		{
+			if (Lights[LightIndex] == Flicker.Light)
+			{
+				Index = LightIndex;
+				break;
+			}
+		}
+		Indices.Add(Index);
+	}
+	return Indices;
+}
+
+TArray<float> ASRStationGenerator::GetFlickerLightIntensities() const
+{
+	TArray<float> Intensities;
+	Intensities.Reserve(FlickerLights.Num());
+	for (const FFlickerLight& Flicker : FlickerLights)
+	{
+		Intensities.Add(Flicker.Light && Flicker.Light->IsRegistered() ? Flicker.Light->Intensity : 0.0f);
+	}
+	return Intensities;
+}
+
+TArray<float> ASRStationGenerator::GetFlickerLightBaseIntensities() const
+{
+	TArray<float> Intensities;
+	Intensities.Reserve(FlickerLights.Num());
+	for (const FFlickerLight& Flicker : FlickerLights)
+	{
+		Intensities.Add(Flicker.BaseIntensity);
+	}
+	return Intensities;
 }
 
 int32 ASRStationGenerator::GetBatteryPickupCount() const
@@ -3495,86 +3752,11 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 	}
 
 	// Weapon bench and loot crates stand in clear floor spots away from cover and batteries.
-	TArray<FVector> Taken;
-	for (const SRStation::FRoom& Room : Layout.Rooms)
+	// The client visual rebuild builds the same spot list from the layout for the props pass.
+	const FStationFixtureSpots FixtureSpots = BuildStationFixtureSpots(Layout);
+	if (Layout.Rooms.IsValidIndex(FixtureSpots.BenchRoom))
 	{
-		const FVector Min = SRStation::WorldMin(Room.Cells);
-		const FVector Max = SRStation::WorldMax(Room.Cells);
-		Taken.Add(FVector((Min.X + Max.X) * 0.5f + 200.0f, (Min.Y + Max.Y) * 0.5f + 150.0f, 40.0f));
-	}
-	auto PickFixtureSpot = [&Layout, &Taken](int32 RoomIndex) -> FVector
-	{
-		const SRStation::FRoom& Room = Layout.Rooms[RoomIndex];
-		const FVector Min = SRStation::WorldMin(Room.Cells);
-		const FVector Max = SRStation::WorldMax(Room.Cells);
-		const FVector Center((Min.X + Max.X) * 0.5f, (Min.Y + Max.Y) * 0.5f, 0.0f);
-		static const FVector Offsets[] = {
-			FVector(0.0f, -360.0f, 0.0f), FVector(-360.0f, 0.0f, 0.0f),
-			FVector(360.0f, 0.0f, 0.0f), FVector(0.0f, 360.0f, 0.0f),
-			FVector(-320.0f, -320.0f, 0.0f), FVector(320.0f, -320.0f, 0.0f),
-			FVector(-320.0f, 320.0f, 0.0f), FVector(320.0f, 320.0f, 0.0f)
-		};
-		for (const FVector& Offset : Offsets)
-		{
-			const FVector Spot = Center + Offset;
-			if (Spot.X < Min.X + 220.0f || Spot.X > Max.X - 220.0f
-				|| Spot.Y < Min.Y + 220.0f || Spot.Y > Max.Y - 220.0f)
-			{
-				continue;
-			}
-			bool bClear = true;
-			for (const SRStation::FCoverPiece& Piece : Layout.Cover)
-			{
-				if (Piece.Room != RoomIndex)
-				{
-					continue;
-				}
-				if (FMath::Abs(Spot.X - Piece.Center.X) < Piece.Extent.X + 170.0f
-					&& FMath::Abs(Spot.Y - Piece.Center.Y) < Piece.Extent.Y + 170.0f)
-				{
-					bClear = false;
-					break;
-				}
-			}
-			for (const FVector& Point : Taken)
-			{
-				if (FVector::DistSquared2D(Spot, Point) < FMath::Square(220.0f))
-				{
-					bClear = false;
-					break;
-				}
-			}
-			if (bClear)
-			{
-				Taken.Add(Spot);
-				return Spot;
-			}
-		}
-		const FVector Fallback = Center + FVector(-350.0f, 0.0f, 0.0f);
-		Taken.Add(Fallback);
-		return Fallback;
-	};
-
-	int32 BenchRoom = Layout.FindRoom(SRStation::ERoomRole::Armory);
-	if (BenchRoom == INDEX_NONE)
-	{
-		BenchRoom = Layout.FindRoom(SRStation::ERoomRole::Barracks);
-	}
-	if (BenchRoom == INDEX_NONE)
-	{
-		BenchRoom = Layout.FindRoom(SRStation::ERoomRole::Cargo);
-	}
-	if (BenchRoom == INDEX_NONE)
-	{
-		BenchRoom = Layout.FindRoom(SRStation::ERoomRole::Bridge);
-	}
-	if (BenchRoom == INDEX_NONE && Layout.Rooms.Num() > 0)
-	{
-		BenchRoom = 0;
-	}
-	if (Layout.Rooms.IsValidIndex(BenchRoom))
-	{
-		SpawnWeaponBench(PickFixtureSpot(BenchRoom));
+		SpawnWeaponBench(FixtureSpots.BenchSpot);
 	}
 	for (int32 RoomIndex = 0; RoomIndex < Layout.Rooms.Num(); ++RoomIndex)
 	{
@@ -3590,10 +3772,10 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 		default: break;
 		}
 		const FString Label = FString::Printf(TEXT("%s %s"), SRStation::RoleName(RoomRole), Suffix);
-		SpawnLootCrate(PickFixtureSpot(RoomIndex), LootCrates.Num(), Label);
+		SpawnLootCrate(FixtureSpots.CrateSpots[RoomIndex], LootCrates.Num(), Label);
 	}
 
-	AddStationPropsPass(Layout, Taken);
+	AddStationPropsPass(Layout, FixtureSpots.Taken);
 	AddBloodSplatsPass(Layout);
 	AddGrimePass(Layout);
 	AddAlienDamagePass(Layout);
