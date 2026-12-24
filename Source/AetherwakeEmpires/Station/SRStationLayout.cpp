@@ -697,6 +697,46 @@ namespace SRStation
 				const float HalfWidth = 60.0f;
 				const float HalfHeight = 55.0f;
 
+				// One high-cover piece in every station: a chest-high barrier across the middle of
+				// the Bridge, a short walk ahead of the PlayerStart, so standing high cover works
+				// from the first room. It is placed before the random low pieces, which keep
+				// clear of it through their overlap check. Height 150 cm is High cover, not a tall
+				// wall, so the Marine stands and aims over the rim instead of crouching low-ready,
+				// and the raised rifle keeps at least 12 cm over the rim as on the firing range.
+				if (Room.Role == ERoomRole::Bridge)
+				{
+					const float HighHalfHeight = 75.0f;
+					const FVector HighCentre((Min.X + Max.X) * 0.5f, (Min.Y + Max.Y) * 0.5f + HighCoverAheadOfStartCm, HighHalfHeight);
+					const FVector HighExtent(HalfWidth * 2.0f, HalfDepth, HighHalfHeight);
+					const FBox HighBox(HighCentre - HighExtent, HighCentre + HighExtent);
+					bool bHighClear = HighBox.Min.X >= Min.X && HighBox.Max.X <= Max.X
+						&& HighBox.Min.Y >= Min.Y && HighBox.Max.Y <= Max.Y;
+					for (const FGridRect& Door : Room.Doors)
+					{
+						if (HighBox.Intersect(DoorBox(Door).ExpandBy(DoorClearanceCm + WallThicknessCm)))
+						{
+							bHighClear = false;
+							break;
+						}
+					}
+					for (const FCoverPiece& Other : Layout.Cover)
+					{
+						if (Other.Room == RoomIndex
+							&& HighBox.ExpandBy(20.0f).Intersect(FBox(Other.Center - Other.Extent, Other.Center + Other.Extent)))
+						{
+							bHighClear = false;
+							break;
+						}
+					}
+					if (bHighClear)
+					{
+						FCoverPiece& High = Layout.Cover.AddDefaulted_GetRef();
+						High.Room = RoomIndex;
+						High.Center = HighCentre;
+						High.Extent = HighExtent;
+					}
+				}
+
 				TArray<FCandidate> Candidates;
 				for (float X = Min.X + 350.0f; X <= Max.X - 350.0f; X += 250.0f)
 				{
