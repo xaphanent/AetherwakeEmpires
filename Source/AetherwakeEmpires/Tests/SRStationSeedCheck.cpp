@@ -1,5 +1,7 @@
 #include "Tests/SRStationSeedCheck.h"
 
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "HAL/PlatformMisc.h"
 #include "Misc/FileHelper.h"
@@ -156,6 +158,117 @@ namespace
 			}
 		}
 	}
+
+	/** Result of the CargoBay mesh placement audit for one layout. */
+	struct FCargoPlacementAudit
+	{
+		int32 Rooms = 0;
+		int32 OptionalRooms = 0;
+		int32 Problems = 0;
+		float MaxCenterErrorCm = 0.0f;
+		FString FirstProblem;
+	};
+
+	/**
+	 * Every Cargo room, including optional rooms converted to Cargo after placement, must
+	 * have one live CargoBay mesh at the centre of its room cells. A destroyed or
+	 * unregistered component counts as a bad placement, not as a mesh at its last spot.
+	 */
+	void AuditCargoBayPlacement(const SRStation::FLayout& Layout, const ASRStationGenerator* Generator,
+		FCargoPlacementAudit& Out)
+	{
+		Out = FCargoPlacementAudit();
+		if (!Generator)
+		{
+			return;
+		}
+		TArray<FVector> ExpectedCargoCenters;
+		for (const SRStation::FRoom& Room : Layout.Rooms)
+		{
+			if (Room.Role != SRStation::ERoomRole::Cargo)
+			{
+				continue;
+			}
+			++Out.Rooms;
+			if (!Room.bGuaranteed)
+			{
+				++Out.OptionalRooms;
+			}
+			const float MinX = SRStation::CellToWorld(Room.Cells.Min.X);
+			const float MaxX = SRStation::CellToWorld(Room.Cells.Max.X + 1);
+			const float MinY = SRStation::CellToWorld(Room.Cells.Min.Y);
+			const float MaxY = SRStation::CellToWorld(Room.Cells.Max.Y + 1);
+			ExpectedCargoCenters.Add(FVector((MinX + MaxX) * 0.5f, (MinY + MaxY) * 0.5f, -15.0f));
+		}
+		if (ExpectedCargoCenters.Num() == 0)
+		{
+			return;
+		}
+		const TArray<TObjectPtr<UStaticMeshComponent>>& CargoMeshes = Generator->GetVisualCargoBayMeshes();
+		TArray<bool> MatchedCargoCenters;
+		MatchedCargoCenters.Init(false, ExpectedCargoCenters.Num());
+		const FTransform GeneratorTransform = Generator->GetActorTransform();
+		for (const UStaticMeshComponent* Comp : CargoMeshes)
+		{
+			const bool bLive = Comp && Comp->IsRegistered() && !Comp->IsBeingDestroyed();
+			const FString MeshName = Comp && Comp->GetStaticMesh()
+				? Comp->GetStaticMesh()->GetName() : FString(TEXT("None"));
+			const FVector Local = Comp
+				? GeneratorTransform.InverseTransformPosition(Comp->GetComponentLocation()) : FVector::ZeroVector;
+			int32 MatchIndex = INDEX_NONE;
+			float BestError = TNumericLimits<float>::Max();
+			for (int32 Candidate = 0; Candidate < ExpectedCargoCenters.Num(); ++Candidate)
+			{
+				if (MatchedCargoCenters[Candidate])
+				{
+					continue;
+				}
+				const FVector Delta = Local - ExpectedCargoCenters[Candidate];
+				const float Error = FVector2D(Delta.X, Delta.Y).Size();
+				if (Error < BestError)
+				{
+					BestError = Error;
+					MatchIndex = Candidate;
+				}
+			}
+			const bool bCenterOk = bLive && MatchIndex != INDEX_NONE && BestError <= 1.0f;
+			const bool bHeightOk = bLive && MatchIndex != INDEX_NONE
+				&& FMath::Abs(Local.Z - ExpectedCargoCenters[MatchIndex].Z) <= 1.0f;
+			const bool bMeshOk = bLive && MeshName == TEXT("SM_Env_Station_CargoBay");
+			if (bCenterOk)
+			{
+				MatchedCargoCenters[MatchIndex] = true;
+				Out.MaxCenterErrorCm = FMath::Max(Out.MaxCenterErrorCm, BestError);
+			}
+			if (!bLive || !bCenterOk || !bHeightOk || !bMeshOk)
+			{
+				++Out.Problems;
+				if (Out.FirstProblem.IsEmpty())
+				{
+					const FVector Expected = MatchIndex != INDEX_NONE
+						? ExpectedCargoCenters[MatchIndex] : FVector(-99999.0f);
+					Out.FirstProblem = FString::Printf(
+						TEXT("seed %d: cargo mesh %s at (%.1f,%.1f,%.1f), expected (%.1f,%.1f,%.1f), error %.2f%s"),
+						Layout.Seed, *MeshName, Local.X, Local.Y, Local.Z, Expected.X, Expected.Y, Expected.Z, BestError,
+						bLive ? TEXT("") : TEXT(", not registered"));
+				}
+			}
+		}
+		for (int32 Candidate = 0; Candidate < ExpectedCargoCenters.Num(); ++Candidate)
+		{
+			if (!MatchedCargoCenters[Candidate])
+			{
+				++Out.Problems;
+				if (Out.FirstProblem.IsEmpty())
+				{
+					Out.FirstProblem = FString::Printf(
+						TEXT("seed %d: no cargo mesh at room centre (%.1f,%.1f,%.1f)"), Layout.Seed,
+						ExpectedCargoCenters[Candidate].X, ExpectedCargoCenters[Candidate].Y,
+						ExpectedCargoCenters[Candidate].Z);
+				}
+			}
+		}
+	}
 }
 
 ASRStationSeedCheck::ASRStationSeedCheck()
@@ -224,6 +337,12 @@ void ASRStationSeedCheck::Run()
 	TArray<int32> SeedsMissingCross;
 	TArray<int32> SeedsMissingAirlock;
 	TArray<int32> SeedsMissingCargoBay;
+	int32 CargoRoomSeeds = 0;
+	int32 CargoRoomsChecked = 0;
+	int32 OptionalCargoRooms = 0;
+	int32 CargoBayProblems = 0;
+	float MaxCargoCenterErrorCm = 0.0f;
+	FString FirstCargoBayProblem;
 	int32 RoleCounts[4] = { 0, 0, 0, 0 };
 	const SRStation::ERoomRole Required[4] = { SRStation::ERoomRole::Bridge, SRStation::ERoomRole::Engineering,
 		SRStation::ERoomRole::Medical, SRStation::ERoomRole::Hangar };
@@ -275,6 +394,23 @@ void ASRStationSeedCheck::Run()
 				{
 					FirstProblems.Add(Problem.Text);
 				}
+			}
+
+			// Every Cargo room, including optional rooms converted to Cargo after placement,
+			// must have one live CargoBay mesh at the centre of its room cells.
+			FCargoPlacementAudit CargoAudit;
+			AuditCargoBayPlacement(Layout, Generator, CargoAudit);
+			if (CargoAudit.Rooms > 0)
+			{
+				++CargoRoomSeeds;
+			}
+			CargoRoomsChecked += CargoAudit.Rooms;
+			OptionalCargoRooms += CargoAudit.OptionalRooms;
+			CargoBayProblems += CargoAudit.Problems;
+			MaxCargoCenterErrorCm = FMath::Max(MaxCargoCenterErrorCm, CargoAudit.MaxCenterErrorCm);
+			if (FirstCargoBayProblem.IsEmpty())
+			{
+				FirstCargoBayProblem = CargoAudit.FirstProblem;
 			}
 		}
 		RoomsMin = FMath::Min(RoomsMin, Layout.Rooms.Num());
@@ -354,6 +490,10 @@ void ASRStationSeedCheck::Run()
 	int32 BadDoorGaps = 0;
 	float MaxDoorGapErrorCm = 0.0f;
 	FString FirstDoorGapProblem;
+	int32 DoorHeaderCount = 0;
+	int32 BadDoorHeaders = 0;
+	float MaxDoorHeaderErrorCm = 0.0f;
+	FString FirstDoorHeaderProblem;
 	if (Generator)
 	{
 		Generator->BuildLayout(LastLayout);
@@ -471,6 +611,68 @@ void ASRStationSeedCheck::Run()
 						FirstDoorGapProblem = FString::Printf(TEXT("%s doorway at (%.0f,%.0f): stops %.1f/%.1f, want %.1f/%.1f, wall inside %d"),
 							SRStation::RoleName(Room.Role), DoorCenter, WallPlane, LeftStop, RightStop,
 							DoorCenter - ExpectedHalf, DoorCenter + ExpectedHalf, bWallInsideOpening ? 1 : 0);
+					}
+				}
+
+				// Measure the header cube above the same doorway. It must span the 336 cm
+				// opening and start at the 450 cm clear height.
+				++DoorHeaderCount;
+				bool bFoundHeader = false;
+				float HeaderBottom = 1000000.0f;
+				float HeaderTop = -1000000.0f;
+				float HeaderAlongMin = 1000000.0f;
+				float HeaderAlongMax = -1000000.0f;
+				for (const SRStation::FPart& Part : Parts)
+				{
+					if (!Part.bWall || Part.Box.Min.Z <= 1.0f)
+					{
+						continue;
+					}
+					if (bVerticalWall)
+					{
+						if (FMath::Abs((Part.Box.Min.X + Part.Box.Max.X) * 0.5f - WallPlane) > 1.0f
+							|| FMath::Abs((Part.Box.Max.X - Part.Box.Min.X) - SRStation::WallThicknessCm) > 2.0f
+							|| Part.Box.Max.Y < DoorCenter + 1.0f || Part.Box.Min.Y > DoorCenter - 1.0f)
+						{
+							continue;
+						}
+						HeaderAlongMin = FMath::Min(HeaderAlongMin, static_cast<float>(Part.Box.Min.Y));
+						HeaderAlongMax = FMath::Max(HeaderAlongMax, static_cast<float>(Part.Box.Max.Y));
+					}
+					else
+					{
+						if (FMath::Abs((Part.Box.Min.Y + Part.Box.Max.Y) * 0.5f - WallPlane) > 1.0f
+							|| FMath::Abs((Part.Box.Max.Y - Part.Box.Min.Y) - SRStation::WallThicknessCm) > 2.0f
+							|| Part.Box.Max.X < DoorCenter + 1.0f || Part.Box.Min.X > DoorCenter - 1.0f)
+						{
+							continue;
+						}
+						HeaderAlongMin = FMath::Min(HeaderAlongMin, static_cast<float>(Part.Box.Min.X));
+						HeaderAlongMax = FMath::Max(HeaderAlongMax, static_cast<float>(Part.Box.Max.X));
+					}
+					bFoundHeader = true;
+					HeaderBottom = FMath::Min(HeaderBottom, static_cast<float>(Part.Box.Min.Z));
+					HeaderTop = FMath::Max(HeaderTop, static_cast<float>(Part.Box.Max.Z));
+				}
+				float HeaderError = 1000000.0f;
+				if (bFoundHeader)
+				{
+					HeaderError = FMath::Max(FMath::Abs(HeaderBottom - SRStation::DoorOpeningHeightCm),
+						FMath::Abs(HeaderTop - SRStation::RoomHeightCm));
+					HeaderError = FMath::Max(HeaderError, FMath::Abs(HeaderAlongMin - (DoorCenter - ExpectedHalf)));
+					HeaderError = FMath::Max(HeaderError, FMath::Abs(HeaderAlongMax - (DoorCenter + ExpectedHalf)));
+					MaxDoorHeaderErrorCm = FMath::Max(MaxDoorHeaderErrorCm, HeaderError);
+				}
+				if (!bFoundHeader || HeaderError > 1.0f)
+				{
+					++BadDoorHeaders;
+					if (FirstDoorHeaderProblem.IsEmpty())
+					{
+						FirstDoorHeaderProblem = FString::Printf(
+							TEXT("%s doorway at (%.0f,%.0f): header bottom %.1f top %.1f, span %.1f..%.1f, want bottom %.1f top %.1f span %.1f..%.1f"),
+							SRStation::RoleName(Room.Role), DoorCenter, WallPlane, HeaderBottom, HeaderTop,
+							HeaderAlongMin, HeaderAlongMax, SRStation::DoorOpeningHeightCm, SRStation::RoomHeightCm,
+							DoorCenter - ExpectedHalf, DoorCenter + ExpectedHalf);
 					}
 				}
 			}
@@ -592,7 +794,23 @@ void ASRStationSeedCheck::Run()
 			TArray<SRStation::FViolation> BadPartFindings;
 			SRStation::CheckParts(Bad, BadParts, BadPartFindings);
 			const bool bWallDoor = HasFinding(BadPartFindings, TEXT("a wall blocks the door of Medical"), Hit);
-			Check(bWallDoor, TEXT("self-test: CheckParts reports a wall across a door"), Hit);
+			Check(bWallDoor, TEXT("self-test: CheckParts reports a wall across a vertical door"), Hit);
+
+			// A second bad-wall case crosses a horizontal doorway, so both wall
+			// orientations are covered by the check.
+			SRStation::FLayout BadHorizontal = Bad;
+			BadHorizontal.Seed = 9003;
+			AddDoor(BadHorizontal.Rooms[0], 1, 0);
+			Generator->BuildLayout(BadHorizontal);
+			TArray<SRStation::FPart> HorizontalParts = Generator->GetBuiltParts();
+			SRStation::FPart HorizontalDoorWall;
+			HorizontalDoorWall.Box = SRStation::DoorBox(BadHorizontal.Rooms[0].Doors.Last()).ExpandBy(10.0f);
+			HorizontalDoorWall.bWall = true;
+			HorizontalParts.Add(HorizontalDoorWall);
+			TArray<SRStation::FViolation> HorizontalFindings;
+			SRStation::CheckParts(BadHorizontal, HorizontalParts, HorizontalFindings);
+			const bool bHorizontalWallDoor = HasFinding(HorizontalFindings, TEXT("a wall blocks the door of Bridge"), Hit);
+			Check(bHorizontalWallDoor, TEXT("self-test: CheckParts reports a wall across a horizontal door"), Hit);
 
 			Generator->BuildLayout(Bad);
 			TArray<SRStation::FPart> MissingFloorParts = Generator->GetBuiltParts();
@@ -694,8 +912,63 @@ void ASRStationSeedCheck::Run()
 		}
 		else
 		{
-			Check(false, TEXT("self-test: CheckParts reports a wall across a door"), TEXT("no station generator"));
+			Check(false, TEXT("self-test: CheckParts reports a wall across a vertical door"), TEXT("no station generator"));
+			Check(false, TEXT("self-test: CheckParts reports a wall across a horizontal door"), TEXT("no station generator"));
 		}
+	}
+
+	// Self-test: move one CargoBay mesh off its room centre, then remove it, so the clean
+	// 100-seed placement result is backed by an audit that is known to fail when the mesh
+	// is not where it belongs. The kit is rebuilt with seed 100 at the end.
+	if (Generator)
+	{
+		Generator->BuildLayout(LastLayout);
+		FCargoPlacementAudit CleanAudit;
+		AuditCargoBayPlacement(LastLayout, Generator, CleanAudit);
+		Check(CleanAudit.Rooms > 0 && CleanAudit.Problems == 0,
+			TEXT("self-test: CargoBay placement audit passes on the seed 100 kit"),
+			FString::Printf(TEXT("seed %d: %d Cargo rooms (%d optional), %d bad placements, max centre error %.2f cm"),
+				LastLayout.Seed, CleanAudit.Rooms, CleanAudit.OptionalRooms, CleanAudit.Problems, CleanAudit.MaxCenterErrorCm));
+		const TArray<TObjectPtr<UStaticMeshComponent>>& CargoMeshes = Generator->GetVisualCargoBayMeshes();
+		UStaticMeshComponent* CargoMesh = CargoMeshes.Num() > 0 ? CargoMeshes[0].Get() : nullptr;
+		if (CargoMesh)
+		{
+			const FVector Original = CargoMesh->GetComponentLocation();
+			CargoMesh->SetWorldLocation(Original + FVector(150.0f, 0.0f, 0.0f));
+			FCargoPlacementAudit MovedAudit;
+			AuditCargoBayPlacement(LastLayout, Generator, MovedAudit);
+			const bool bMovedReported = MovedAudit.Problems > 0
+				&& MovedAudit.FirstProblem.Contains(TEXT("cargo mesh"))
+				&& MovedAudit.FirstProblem.Contains(TEXT("error 150"));
+			Check(bMovedReported, TEXT("self-test: CargoBay placement audit fails on a moved mesh"),
+				FString::Printf(TEXT("%d bad placements after moving one mesh 150 cm%s%s"),
+					MovedAudit.Problems, MovedAudit.FirstProblem.IsEmpty() ? TEXT("") : TEXT(", first: "), *MovedAudit.FirstProblem));
+			CargoMesh->SetWorldLocation(Original);
+			FCargoPlacementAudit RestoredAudit;
+			AuditCargoBayPlacement(LastLayout, Generator, RestoredAudit);
+			Check(RestoredAudit.Problems == 0, TEXT("self-test: CargoBay placement audit passes after the mesh is put back"),
+				FString::Printf(TEXT("%d bad placements after restoring the mesh"), RestoredAudit.Problems));
+			CargoMesh->DestroyComponent();
+			FCargoPlacementAudit RemovedAudit;
+			AuditCargoBayPlacement(LastLayout, Generator, RemovedAudit);
+			const bool bRemovedReported = RemovedAudit.Problems > 0
+				&& (RemovedAudit.FirstProblem.Contains(TEXT("cargo mesh"))
+					|| RemovedAudit.FirstProblem.Contains(TEXT("no cargo mesh at room centre")));
+			Check(bRemovedReported, TEXT("self-test: CargoBay placement audit fails on a removed mesh"),
+				FString::Printf(TEXT("%d bad placements after removing one mesh%s%s"),
+					RemovedAudit.Problems, RemovedAudit.FirstProblem.IsEmpty() ? TEXT("") : TEXT(", first: "), *RemovedAudit.FirstProblem));
+		}
+		else
+		{
+			Check(false, TEXT("self-test: CargoBay placement audit fails on a moved mesh"), TEXT("no CargoBay mesh in the seed 100 kit"));
+			Check(false, TEXT("self-test: CargoBay placement audit fails on a removed mesh"), TEXT("no CargoBay mesh in the seed 100 kit"));
+		}
+		Generator->BuildLayout(LastLayout);
+	}
+	else
+	{
+		Check(false, TEXT("self-test: CargoBay placement audit fails on a moved mesh"), TEXT("no station generator"));
+		Check(false, TEXT("self-test: CargoBay placement audit fails on a removed mesh"), TEXT("no station generator"));
 	}
 
 	// Navmesh on the built kit for one seed (100): bounds around the kit, one synchronous
@@ -828,6 +1101,11 @@ void ASRStationSeedCheck::Run()
 		FString::Printf(TEXT("%d doorways, max stop error %.2f cm, %d bad%s%s"),
 			DoorGapCount, MaxDoorGapErrorCm, BadDoorGaps,
 			FirstDoorGapProblem.IsEmpty() ? TEXT("") : TEXT(", first: "), *FirstDoorGapProblem));
+	Check(DoorHeaderCount > 0 && BadDoorHeaders == 0,
+		TEXT("seed 100 doorway headers sit at 450 cm clear height"),
+		FString::Printf(TEXT("%d doorways, max header error %.2f cm, %d bad%s%s"),
+			DoorHeaderCount, MaxDoorHeaderErrorCm, BadDoorHeaders,
+			FirstDoorHeaderProblem.IsEmpty() ? TEXT("") : TEXT(", first: "), *FirstDoorHeaderProblem));
 	auto MissingSeedsText = [](const TArray<int32>& MissingSeeds)
 	{
 		if (MissingSeeds.Num() == 0)
@@ -852,6 +1130,11 @@ void ASRStationSeedCheck::Run()
 			ModuleSeeds[0], SeedCount, ModuleSeeds[1], SeedCount, ModuleSeeds[2], SeedCount,
 			ModuleSeeds[3], SeedCount, ModuleSeeds[4], SeedCount, ModuleSeeds[5], SeedCount,
 			*MissingSeedsText(SeedsMissingCross), *MissingSeedsText(SeedsMissingAirlock), *MissingSeedsText(SeedsMissingCargoBay)));
+	Check(CargoRoomsChecked > 0 && CargoBayProblems == 0,
+		TEXT("every Cargo room places the CargoBay mesh at its room centre"),
+		FString::Printf(TEXT("%d seeds, %d Cargo rooms (%d optional), %d bad placements, max centre error %.2f cm%s%s"),
+			CargoRoomSeeds, CargoRoomsChecked, OptionalCargoRooms, CargoBayProblems, MaxCargoCenterErrorCm,
+			FirstCargoBayProblem.IsEmpty() ? TEXT("") : TEXT(", first: "), *FirstCargoBayProblem));
 
 	TArray<FString> Report;
 	Report.Add(FString::Printf(TEXT("STATION SEED CHECK: %d seeds (%d to %d)"),
@@ -868,6 +1151,8 @@ void ASRStationSeedCheck::Run()
 		SeedsMissingCross.Num(), *MissingSeedsText(SeedsMissingCross),
 		SeedsMissingAirlock.Num(), *MissingSeedsText(SeedsMissingAirlock),
 		SeedsMissingCargoBay.Num(), *MissingSeedsText(SeedsMissingCargoBay)));
+	Report.Add(FString::Printf(TEXT("cargo bay mesh placement: %d seeds, %d Cargo rooms (%d optional), %d bad placements, max centre error %.2f cm"),
+		CargoRoomSeeds, CargoRoomsChecked, OptionalCargoRooms, CargoBayProblems, MaxCargoCenterErrorCm));
 	Report.Add(FString::Printf(TEXT("rooms per seed: min %d, max %d, mean %.2f"), RoomsMin, RoomsMax, MeanRooms));
 	Report.Add(FString::Printf(TEXT("cover pieces per seed: min %d, max %d, mean %.2f"), CoverMin, CoverMax, MeanCover));
 	Report.Add(FString::Printf(TEXT("violations: nav %d, cover %d, corridor %d over %d seeds"),

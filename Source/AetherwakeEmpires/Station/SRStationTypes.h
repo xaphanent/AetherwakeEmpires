@@ -17,6 +17,8 @@ namespace SRStation
 	constexpr int32 GridCells = 40;
 	/** Cover keeps this distance from a door opening, in cm. */
 	constexpr float DoorClearanceCm = 120.0f;
+	/** The Bridge high-cover piece stands this far ahead of the room centre (the PlayerStart) on +Y. */
+	constexpr float HighCoverAheadOfStartCm = 520.0f;
 
 	enum class ERoomRole : uint8
 	{
@@ -84,6 +86,7 @@ namespace SRStation
 	}
 
 	constexpr float DoorOpeningWidthCm = 336.0f;
+	constexpr float DoorOpeningHeightCm = 450.0f;
 
 	/**
 	 * World box of a door opening: the strip cells at full room height, with no extra thickness.
@@ -106,15 +109,16 @@ namespace SRStation
 	}
 
 	/**
-	 * World box of the clear door opening: the door cell strip over room height, narrowed to
-	 * the centred 336 cm visible frame opening. The thickness axis keeps the full cell depth.
+	 * World box of the clear door opening: the door cell strip, narrowed to the centred
+	 * 336 cm wide visible frame opening and capped at the 450 cm clear height. The
+	 * thickness axis keeps the full cell depth.
 	 */
 	inline FBox DoorClearBox(const FGridRect& Door, bool bVerticalWall)
 	{
 		const FVector Min = WorldMin(Door);
 		const FVector Max = WorldMax(Door);
 		FVector ClearMin(Min.X, Min.Y, 0.0f);
-		FVector ClearMax(Max.X, Max.Y, RoomHeightCm);
+		FVector ClearMax(Max.X, Max.Y, DoorOpeningHeightCm);
 		const float HalfOpening = DoorOpeningWidthCm * 0.5f;
 		if (bVerticalWall)
 		{

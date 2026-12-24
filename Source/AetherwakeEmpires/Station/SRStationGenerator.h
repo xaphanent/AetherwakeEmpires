@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Station/SRStationTypes.h"
+#include "Station/SRStationAudioComponent.h"
 #include "SRStationGenerator.generated.h"
 
 class UStaticMesh;
@@ -17,6 +18,8 @@ class APointLight;
 class ASRBatteryPickup;
 class ASRLootCrate;
 class ASRWeaponBench;
+class ASRCoverActor;
+class UMeshComponent;
 
 /** One collision part (floor, wall, ceiling or cover box) sent to clients. */
 USTRUCT()
@@ -35,6 +38,42 @@ struct FSRStationPartSnapshot
 
 	UPROPERTY()
 	bool bCover = false;
+};
+
+/** Closed position and yaw of one blast door, sent to clients with the station geometry. */
+USTRUCT()
+struct FSRStationAirlockDoorSnapshot
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FVector BaseLocation = FVector::ZeroVector;
+
+	UPROPERTY()
+	float Yaw = 0.0f;
+};
+
+/** One station point light, sent to clients with the station geometry. */
+USTRUCT()
+struct FSRStationLightSnapshot
+{
+	GENERATED_BODY()
+
+	/** Light position in the generator actor space. */
+	UPROPERTY()
+	FVector Center = FVector::ZeroVector;
+
+	UPROPERTY()
+	float Intensity = 0.0f;
+
+	UPROPERTY()
+	float Radius = 0.0f;
+
+	UPROPERTY()
+	FLinearColor Color = FLinearColor::White;
+
+	UPROPERTY()
+	bool bFlicker = false;
 };
 
 /** Complete station collision geometry, replicated from the host to every client. */
@@ -57,6 +96,12 @@ struct FSRStationGeometrySnapshot
 
 	UPROPERTY()
 	TArray<FSRStationPartSnapshot> Parts;
+
+	UPROPERTY()
+	TArray<FSRStationAirlockDoorSnapshot> AirlockDoors;
+
+	UPROPERTY()
+	TArray<FSRStationLightSnapshot> StationLights;
 };
 
 /**
@@ -148,6 +193,9 @@ public:
 	int32 GetLootCrateCount() const;
 	TArray<FVector> GetLootCrateWorldLocations() const;
 
+	/** Enterable ASRCoverActor actors spawned for the layout cover pieces. */
+	const TArray<TObjectPtr<ASRCoverActor>>& GetCoverActors() const { return CoverActors; }
+
 	/** Visual-only corridor mesh components from the last BuildLayout call. */
 	const TArray<TObjectPtr<UStaticMeshComponent>>& GetVisualCorridorMeshes() const { return VisualCorridorMeshes; }
 	int32 GetVisualCorridorMeshCount() const { return VisualCorridorMeshes.Num(); }
@@ -160,8 +208,8 @@ public:
 	int32 GetAirlockDoorCount() const { return AirlockDoors.Num(); }
 	/** Open fraction of one blast door: 0 is closed, 1 is fully raised. */
 	float GetAirlockDoorOpenAlpha(int32 Index = 0) const;
-	/** Force every blast door open or return it to automatic proximity control. */
-	void SetAirlockDoorsOpen(bool bOpen, bool bInstant = false);
+	/** Audio component that plays station sound cues. */
+	USRStationAudioComponent* GetStationAudio() const { return StationAudio; }
 
 	/** Closed blast door review components staged with the kit review chain. */
 	const TArray<TObjectPtr<UStaticMeshComponent>>& GetKitReviewDoorMeshes() const { return KitReviewDoorMeshes; }
@@ -180,6 +228,25 @@ public:
 	const TArray<TObjectPtr<UStaticMeshComponent>>& GetDamageMeshes() const { return DamageMeshes; }
 	int32 GetDamageMeshCount() const { return DamageMeshes.Num(); }
 
+	/**
+	 * Deterministic summary of the visual passes: corridor kit parts, room panel instances, cargo
+	 * bay shells, alien damage meshes and a hash of their positions in generator local space.
+	 * The host and a client that rebuilt the same seed produce the same text.
+	 */
+	FString GetVisualSignature() const;
+
+	/** Blood splats on walls, drips and pools in the last BuildLayout call. */
+	const TArray<TObjectPtr<UStaticMeshComponent>>& GetBloodSplatMeshes() const { return BloodSplats; }
+	int32 GetBloodSplatCount() const { return BloodSplats.Num(); }
+
+	/** Rust and grime decal components in the last BuildLayout call (derelict stations only). */
+	const TArray<TObjectPtr<UStaticMeshComponent>>& GetGrimeMeshes() const { return GrimeMeshes; }
+	int32 GetGrimeMeshCount() const { return GrimeMeshes.Num(); }
+
+	/** Station furniture components (lockers, crates, terminals, tables, chairs and more). */
+	const TArray<TObjectPtr<UStaticMeshComponent>>& GetStationPropMeshes() const { return StationPropMeshes; }
+	int32 GetStationPropCount() const { return StationPropMeshes.Num(); }
+
 	/** World positions of the valid battery pickups from the last BuildLayout call. */
 	TArray<FVector> GetBatteryPickupWorldLocations() const;
 
@@ -192,7 +259,14 @@ public:
 protected:
 	UFUNCTION()
 	void OnRep_GeometrySnapshot();
+	UFUNCTION()
+	void OnRep_AirlockDoorAlphas();
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastPlayAirlockDoorCue(ESRStationSoundEvent Event);
 	void RebuildPartsFromGeometrySnapshot();
+	void RebuildLightsFromGeometrySnapshot();
+	void RebuildVisualPassesFromSeed();
+	void ClearVisualPasses();
 	void ClearParts();
 	void AddBox(const FVector& Center, const FVector& Extent, bool bWall, bool bCover);
 	void AddVisualCorridorPass(const SRStation::FLayout& Layout);
@@ -208,9 +282,53 @@ protected:
 	void AddAlienBlob(const FVector& Center, const FVector& Scale, float Yaw, int32 ColorIndex, const FName& Tag);
 	void AddAlienSlash(const FVector& Center, float Yaw, float Length, float Width);
 	void AddLight(const FVector& Center, float Intensity, float Radius, const FLinearColor& Color);
+	UPointLightComponent* SpawnStationLight(const FVector& Center, float Intensity, float Radius, const FLinearColor& Color, bool bFlicker);
 	void SpawnBatteryPickup(const FVector& LocalLocation);
 	void SpawnWeaponBench(const FVector& LocalLocation);
 	void SpawnLootCrate(const FVector& LocalLocation, int32 CrateIndex, const FString& Label);
+	void SpawnStationCover(const SRStation::FLayout& Layout, int32 PieceIndex);
+	void AddBloodSplatsPass(const SRStation::FLayout& Layout);
+	void AddGrimePass(const SRStation::FLayout& Layout);
+	void AddStationPropsPass(const SRStation::FLayout& Layout, const TArray<FVector>& Taken);
+	UMaterialInstanceDynamic* GetDerelictSurfaceTint(int32 Index);
+	UMaterialInstanceDynamic* GetGrimeTint(int32 Index);
+	UMaterialInstanceDynamic* GetBloodTint(int32 Index);
+	UMaterialInstanceDynamic* GetGrimeKitMaterial(UMaterialInterface* Source, int32 SurfaceRole);
+	UMaterialInstanceDynamic* CreateGritMaterial(const FLinearColor& BaseColor, float TextureStrength, float RustStrength,
+		float WearStrength, float Roughness, float Metallic, UMaterialInterface* SourceMaterial = nullptr);
+	void ApplyDerelictKitSurface(UMeshComponent* Comp, int32 SurfaceRole, const FName& KitTag);
+	UStaticMeshComponent* AddBloodBlob(const FVector& Center, const FVector& Scale, float Yaw, int32 ColorIndex, const FName& Tag);
+	void AddBloodStreak(const FVector& Center, bool bWallNormalX, float Length, float Width, int32 ColorIndex);
+	UStaticMeshComponent* AddGrimeBlob(const FVector& Center, const FVector& Scale, float Yaw, int32 ColorIndex, const FName& Tag);
+	void AddGrimeStreak(const FVector& Center, bool bWallNormalX, float Length, float Width, int32 ColorIndex);
+	UStaticMeshComponent* SpawnStationProp(UStaticMesh* Mesh, const FVector& LocalLocation, float Yaw, const FName& PropTag);
+
+	enum class EStationProp : uint8
+	{
+		Locker,
+		Crate,
+		CargoContainer,
+		Terminal,
+		ConsoleDesk,
+		Table,
+		Chair,
+		Workbench,
+		Shelf,
+		Bunk,
+		MedCabinet,
+		GalleyCounter,
+		ServerRack,
+		Barrel,
+		AmmoCrate,
+		Medkit,
+		FloorLamp,
+		PipeBundle,
+		WallTerminal
+	};
+	UStaticMesh* GetStationPropMesh(EStationProp Prop) const;
+	static FVector StationPropSize(EStationProp Prop);
+	static const TCHAR* StationPropName(EStationProp Prop);
+	void PlaceRoomProps(const SRStation::FLayout& Layout, int32 RoomIndex, TArray<FVector>& PropSpots, const TArray<FVector>& Taken);
 
 	UPROPERTY(ReplicatedUsing = OnRep_GeometrySnapshot)
 	FSRStationGeometrySnapshot GeometrySnapshot;
@@ -259,6 +377,8 @@ protected:
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> TintBaseMaterial;
+	/** Project surface material (M_SR_Surface) used for mottled rust on derelict kit, covers and stains. */
+	TObjectPtr<UMaterialInterface> GritBaseMaterial;
 
 	UPROPERTY()
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> SurfaceTintMaterials;
@@ -279,14 +399,18 @@ protected:
 	TArray<TObjectPtr<APointLight>> KitReviewLights;
 
 	UPROPERTY()
+	TObjectPtr<USRStationAudioComponent> StationAudio;
+
+	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> AirlockDoors;
 
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> KitReviewDoorMeshes;
 
 	TArray<FVector> AirlockDoorClosedLocations;
+	/** Open fraction of each blast door: 0 is closed, 1 is fully raised. Replicated to clients. */
+	UPROPERTY(ReplicatedUsing = OnRep_AirlockDoorAlphas)
 	TArray<float> AirlockDoorAlphas;
-	bool bAirlockDoorsForcedOpen = false;
 
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> VisualCargoBayMeshes;
@@ -296,6 +420,86 @@ protected:
 
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> DamageMeshes;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> BloodSplats;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> GrimeMeshes;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> StationPropMeshes;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropLockerMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropCrateMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropCargoContainerMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropTerminalMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropConsoleDeskMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropTableMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropChairMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropWorkbenchMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropShelfMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropBunkMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropMedCabinetMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropGalleyCounterMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropServerRackMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropBarrelMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropAmmoCrateMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropMedkitMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropFloorLampMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropPipeBundleMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PropWallTerminalMesh;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> DerelictSurfaceTintMaterials;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> GrimeTintMaterials;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> BloodTintMaterials;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> GrimeKitMaterials;
+
+	TArray<FName> GrimeKitSources;
 
 	UPROPERTY()
 	TArray<TObjectPtr<UPointLightComponent>> Lights;
@@ -308,6 +512,9 @@ protected:
 
 	UPROPERTY()
 	TArray<TObjectPtr<ASRLootCrate>> LootCrates;
+
+	UPROPERTY()
+	TArray<TObjectPtr<ASRCoverActor>> CoverActors;
 
 	UPROPERTY()
 	TObjectPtr<ANavMeshBoundsVolume> NavBoundsVolume;

@@ -2,6 +2,7 @@
 
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/MeshComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Engine/StaticMesh.h"
@@ -18,9 +19,20 @@
 #include "Game/SRBatteryPickup.h"
 #include "Station/SRLootCrate.h"
 #include "Station/SRWeaponBench.h"
+#include "Station/SRStationAudioComponent.h"
+#include "Cover/SRCoverActor.h"
 #include "AetherwakeEmpires.h"
 #include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
+
+namespace
+{
+	UStaticMesh* FindStationMeshAsset(const TCHAR* Path)
+	{
+		ConstructorHelpers::FObjectFinder<UStaticMesh> Finder(Path);
+		return Finder.Succeeded() ? Finder.Object.Get() : nullptr;
+	}
+}
 
 ASRStationGenerator::ASRStationGenerator()
 {
@@ -30,6 +42,8 @@ ASRStationGenerator::ASRStationGenerator()
 
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	RootComponent = Root;
+
+	StationAudio = CreateDefaultSubobject<USRStationAudioComponent>(TEXT("StationAudio"));
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (Cube.Succeeded())
@@ -102,6 +116,26 @@ ASRStationGenerator::ASRStationGenerator()
 	{
 		VisualDoorFrameMesh = DoorFrame.Object;
 	}
+	PropLockerMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Locker.SM_Env_Prop_Locker"));
+	PropCrateMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Crate.SM_Env_Prop_Crate"));
+	PropCargoContainerMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_CargoContainer.SM_Env_Prop_CargoContainer"));
+	PropTerminalMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Terminal.SM_Env_Prop_Terminal"));
+	PropConsoleDeskMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_ConsoleDesk.SM_Env_Prop_ConsoleDesk"));
+	PropTableMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Table.SM_Env_Prop_Table"));
+	PropChairMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Chair.SM_Env_Prop_Chair"));
+	PropWorkbenchMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Workbench.SM_Env_Prop_Workbench"));
+	PropShelfMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Shelf.SM_Env_Prop_Shelf"));
+	PropBunkMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Bunk.SM_Env_Prop_Bunk"));
+	PropMedCabinetMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_MedCabinet.SM_Env_Prop_MedCabinet"));
+	PropGalleyCounterMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_GalleyCounter.SM_Env_Prop_GalleyCounter"));
+	PropServerRackMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_ServerRack.SM_Env_Prop_ServerRack"));
+	PropBarrelMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Barrel.SM_Env_Prop_Barrel"));
+	PropAmmoCrateMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_AmmoCrate.SM_Env_Prop_AmmoCrate"));
+	PropMedkitMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Medkit.SM_Env_Prop_Medkit"));
+	PropFloorLampMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_FloorLamp.SM_Env_Prop_FloorLamp"));
+	PropPipeBundleMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_PipeBundle.SM_Env_Prop_PipeBundle"));
+	PropWallTerminalMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_WallTerminal.SM_Env_Prop_WallTerminal"));
+
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	if (Sphere.Succeeded())
 	{
@@ -113,12 +147,19 @@ ASRStationGenerator::ASRStationGenerator()
 	{
 		TintBaseMaterial = TintBase.Object;
 	}
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> GritBase(
+		TEXT("/Game/Materials/M_SR_Surface.M_SR_Surface"));
+	if (GritBase.Succeeded())
+	{
+		GritBaseMaterial = GritBase.Object;
+	}
 }
 
 void ASRStationGenerator::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ASRStationGenerator, GeometrySnapshot);
+	DOREPLIFETIME(ASRStationGenerator, AirlockDoorAlphas);
 }
 
 void ASRStationGenerator::BeginPlay()
@@ -146,6 +187,26 @@ void ASRStationGenerator::OnRep_GeometrySnapshot()
 	}
 }
 
+void ASRStationGenerator::OnRep_AirlockDoorAlphas()
+{
+	for (int32 Index = 0; Index < AirlockDoors.Num(); ++Index)
+	{
+		if (AirlockDoors[Index] && AirlockDoorClosedLocations.IsValidIndex(Index)
+			&& AirlockDoorAlphas.IsValidIndex(Index))
+		{
+			ApplyAirlockDoorPose(AirlockDoors[Index], AirlockDoorClosedLocations[Index], AirlockDoorAlphas[Index]);
+		}
+	}
+}
+
+void ASRStationGenerator::MulticastPlayAirlockDoorCue_Implementation(ESRStationSoundEvent Event)
+{
+	if (StationAudio)
+	{
+		StationAudio->PlayEvent(Event);
+	}
+}
+
 void ASRStationGenerator::RebuildPartsFromGeometrySnapshot()
 {
 	for (UStaticMeshComponent* Part : Parts)
@@ -160,6 +221,9 @@ void ASRStationGenerator::RebuildPartsFromGeometrySnapshot()
 	BuiltSeed = GeometrySnapshot.Seed;
 	RoomCount = GeometrySnapshot.Rooms;
 	CorridorCount = GeometrySnapshot.Corridors;
+	bCorporate = GeometrySnapshot.bCorporate;
+	RebuildLightsFromGeometrySnapshot();
+	RebuildVisualPassesFromSeed();
 	if (!CubeMesh)
 	{
 		return;
@@ -197,6 +261,25 @@ void ASRStationGenerator::RebuildPartsFromGeometrySnapshot()
 			};
 			Part->ComponentTags.Add(SurfaceTags[SurfaceIndex]);
 		}
+		else
+		{
+			// Derelict collision boxes show through the kit at the floor and at door
+			// openings. A part with no material falls back to the engine grid material,
+			// which reads as a clean surface under the coloured lamps, so give every
+			// derelict part the rusty grime material for its role.
+			const int32 SurfaceIndex = SnapshotPart.bCover ? 3
+				: (SnapshotPart.bWall ? 2 : (SnapshotPart.Center.Z < 0.0f ? 0 : 1));
+			if (UMaterialInstanceDynamic* RustySurface = GetDerelictSurfaceTint(SurfaceIndex))
+			{
+				Part->SetMaterial(0, RustySurface);
+			}
+			Part->ComponentTags.Add(TEXT("RustySurface"));
+			static const FName RustyTags[] = {
+				FName(TEXT("RustyFloor")), FName(TEXT("RustyCeiling")),
+				FName(TEXT("RustyWall")), FName(TEXT("RustyCover"))
+			};
+			Part->ComponentTags.Add(RustyTags[SurfaceIndex]);
+		}
 		Part->RegisterComponent();
 		Part->SetWorldLocation(GetActorTransform().TransformPosition(SnapshotPart.Center));
 		Part->SetWorldScale3D(SnapshotPart.Extent * 2.0f / 100.0f);
@@ -208,9 +291,34 @@ void ASRStationGenerator::RebuildPartsFromGeometrySnapshot()
 		Record.bWall = SnapshotPart.bWall;
 		Record.bCover = SnapshotPart.bCover;
 	}
+	// Rebuild the blast doors at their replicated closed positions and pose them from the
+	// replicated open fraction. The host keeps the door state and all audio cues.
+	const TArray<float> CurrentAlphas = AirlockDoorAlphas;
+	for (UStaticMeshComponent* DoorPart : AirlockDoors)
+	{
+		if (DoorPart)
+		{
+			DoorPart->DestroyComponent();
+		}
+	}
+	AirlockDoors.Reset();
+	AirlockDoorClosedLocations.Reset();
+	AirlockDoorAlphas.Reset();
+	for (const FSRStationAirlockDoorSnapshot& SnapshotDoor : GeometrySnapshot.AirlockDoors)
+	{
+		if (UStaticMeshComponent* Door = SpawnAirlockDoor(SnapshotDoor.BaseLocation, SnapshotDoor.Yaw, false))
+		{
+			const int32 DoorIndex = AirlockDoors.Num();
+			const float Alpha = CurrentAlphas.IsValidIndex(DoorIndex) ? CurrentAlphas[DoorIndex] : 0.0f;
+			AirlockDoors.Add(Door);
+			AirlockDoorClosedLocations.Add(SnapshotDoor.BaseLocation);
+			AirlockDoorAlphas.Add(Alpha);
+			ApplyAirlockDoorPose(Door, SnapshotDoor.BaseLocation, Alpha);
+		}
+	}
 	UE_LOG(LogAetherwakeEmpires, Warning,
-		TEXT("[Station] client rebuilt %d collision parts from replicated geometry (seed %d, %d rooms, %d corridors)."),
-		Parts.Num(), BuiltSeed, RoomCount, CorridorCount);
+		TEXT("[Station] client rebuilt %d collision parts from replicated geometry (seed %d, %d rooms, %d corridors), %d blast doors."),
+		Parts.Num(), BuiltSeed, RoomCount, CorridorCount, AirlockDoors.Num());
 }
 
 void ASRStationGenerator::Tick(float DeltaSeconds)
@@ -282,7 +390,6 @@ void ASRStationGenerator::ClearParts()
 	AirlockDoors.Reset();
 	AirlockDoorClosedLocations.Reset();
 	AirlockDoorAlphas.Reset();
-	bAirlockDoorsForcedOpen = false;
 	for (UStaticMeshComponent* DoorPart : KitReviewDoorMeshes)
 	{
 		if (DoorPart)
@@ -315,8 +422,37 @@ void ASRStationGenerator::ClearParts()
 		}
 	}
 	DamageMeshes.Reset();
+	for (UStaticMeshComponent* BloodPart : BloodSplats)
+	{
+		if (BloodPart)
+		{
+			BloodPart->DestroyComponent();
+		}
+	}
+	BloodSplats.Reset();
+	for (UStaticMeshComponent* GrimePart : GrimeMeshes)
+	{
+		if (GrimePart)
+		{
+			GrimePart->DestroyComponent();
+		}
+	}
+	GrimeMeshes.Reset();
+	for (UStaticMeshComponent* PropPart : StationPropMeshes)
+	{
+		if (PropPart)
+		{
+			PropPart->DestroyComponent();
+		}
+	}
+	StationPropMeshes.Reset();
 	SurfaceTintMaterials.Reset();
 	DamageTintMaterials.Reset();
+	DerelictSurfaceTintMaterials.Reset();
+	GrimeTintMaterials.Reset();
+	BloodTintMaterials.Reset();
+	GrimeKitMaterials.Reset();
+	GrimeKitSources.Reset();
 	for (UPointLightComponent* Light : Lights)
 	{
 		if (Light)
@@ -350,6 +486,14 @@ void ASRStationGenerator::ClearParts()
 		}
 	}
 	LootCrates.Reset();
+	for (ASRCoverActor* CoverActor : CoverActors)
+	{
+		if (CoverActor)
+		{
+			CoverActor->Destroy();
+		}
+	}
+	CoverActors.Reset();
 	BuiltParts.Reset();
 	if (NavBoundsVolume)
 	{
@@ -506,6 +650,23 @@ void ASRStationGenerator::AddBox(const FVector& Center, const FVector& Extent, b
 		};
 		Part->ComponentTags.Add(SurfaceTags[SurfaceIndex]);
 	}
+	else
+	{
+		// Derelict collision boxes show through the kit at the floor and at door
+		// openings. Give every derelict part the rusty grime material for its role
+		// instead of the engine grid material.
+		const int32 SurfaceIndex = bCover ? 3 : (bWall ? 2 : (Center.Z < 0.0f ? 0 : 1));
+		if (UMaterialInstanceDynamic* RustySurface = GetDerelictSurfaceTint(SurfaceIndex))
+		{
+			Part->SetMaterial(0, RustySurface);
+		}
+		Part->ComponentTags.Add(TEXT("RustySurface"));
+		static const FName RustyTags[] = {
+			FName(TEXT("RustyFloor")), FName(TEXT("RustyCeiling")),
+			FName(TEXT("RustyWall")), FName(TEXT("RustyCover"))
+		};
+		Part->ComponentTags.Add(RustyTags[SurfaceIndex]);
+	}
 	Part->RegisterComponent();
 	Part->SetWorldLocation(GetActorTransform().TransformPosition(Center));
 	Part->SetWorldScale3D(Extent * 2.0f / 100.0f);
@@ -652,6 +813,10 @@ void ASRStationGenerator::AddVisualCorridorPass(const SRStation::FLayout& Layout
 			VisualPart->ComponentTags.Add(TEXT("CorporateSurface"));
 			VisualPart->ComponentTags.Add(TEXT("CorporateCorridorKit"));
 		}
+		else
+		{
+			ApplyDerelictKitSurface(VisualPart, 3, FName(TEXT("GrimeCorridorKit")));
+		}
 		VisualPart->SetCollisionProfileName(TEXT("NoCollision"));
 		VisualPart->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		VisualPart->SetGenerateOverlapEvents(false);
@@ -664,7 +829,9 @@ void ASRStationGenerator::AddVisualCorridorPass(const SRStation::FLayout& Layout
 			GetActorRotation() + FRotator(0.0f, Yaw, 0.0f));
 		VisualPart->SetWorldScale3D(FVector(VisualScale));
 		VisualCorridorMeshes.Add(VisualPart);
-		if (Mesh == VisualAirlockMesh && VisualAirlockDoorMesh)
+		// Only the host makes the live blast door. A client makes its live doors from the
+		// replicated door snapshot, so the visual pass must not add a second door there.
+		if (Mesh == VisualAirlockMesh && VisualAirlockDoorMesh && HasAuthority())
 		{
 			const FVector DoorBase = GetActorTransform().TransformPosition(
 				FVector(Center.X, Center.Y, AirlockDoorFloorOffsetCm));
@@ -714,8 +881,26 @@ UStaticMeshComponent* ASRStationGenerator::SpawnAirlockDoor(const FVector& World
 		Door->ComponentTags.Add(TEXT("CorporateSurface"));
 		Door->ComponentTags.Add(TEXT("CorporateCorridorKit"));
 	}
-	Door->SetCollisionProfileName(TEXT("NoCollision"));
-	Door->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	else
+	{
+		ApplyDerelictKitSurface(Door, 3, FName(TEXT("GrimeCorridorKit")));
+	}
+	if (bReview)
+	{
+		Door->SetCollisionProfileName(TEXT("NoCollision"));
+		Door->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	else
+	{
+		// The live blast door blocks pawns, projectiles and aim traces while closed.
+		// Its collision turns off when it is fully raised.
+		Door->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		Door->SetCollisionObjectType(ECC_WorldStatic);
+		Door->SetCollisionResponseToAllChannels(ECR_Ignore);
+		Door->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+		Door->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
+		Door->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	}
 	Door->SetGenerateOverlapEvents(false);
 	Door->SetCanEverAffectNavigation(false);
 	Door->ComponentTags.Add(FName(TEXT("VisualAirlockDoor")));
@@ -736,6 +921,23 @@ void ASRStationGenerator::ApplyAirlockDoorPose(UStaticMeshComponent* Door, const
 	{
 		return;
 	}
+	if (Door->ComponentTags.Contains(FName(TEXT("AirlockBlastDoor"))))
+	{
+		const bool bOpen = Alpha >= 0.99f;
+		const bool bHasCollision = Door->GetCollisionEnabled() != ECollisionEnabled::NoCollision;
+		if (bOpen && bHasCollision)
+		{
+			Door->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		}
+		else if (!bOpen && !bHasCollision)
+		{
+			Door->SetCollisionResponseToAllChannels(ECR_Ignore);
+			Door->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+			Door->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
+			Door->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+			Door->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		}
+	}
 	Door->SetWorldLocation(BaseLocation + FVector(0.0f, 0.0f, AirlockDoorSlideCm * Alpha));
 }
 
@@ -744,41 +946,28 @@ float ASRStationGenerator::GetAirlockDoorOpenAlpha(int32 Index) const
 	return AirlockDoorAlphas.IsValidIndex(Index) ? AirlockDoorAlphas[Index] : 0.0f;
 }
 
-void ASRStationGenerator::SetAirlockDoorsOpen(bool bOpen, bool bInstant)
-{
-	bAirlockDoorsForcedOpen = bOpen;
-	if (bInstant)
-	{
-		const float Alpha = bOpen ? 1.0f : 0.0f;
-		for (int32 Index = 0; Index < AirlockDoors.Num(); ++Index)
-		{
-			if (AirlockDoorAlphas.IsValidIndex(Index))
-			{
-				AirlockDoorAlphas[Index] = Alpha;
-			}
-			if (AirlockDoorClosedLocations.IsValidIndex(Index))
-			{
-				ApplyAirlockDoorPose(AirlockDoors[Index], AirlockDoorClosedLocations[Index], Alpha);
-			}
-		}
-	}
-}
-
 void ASRStationGenerator::UpdateAirlockDoors(float DeltaSeconds)
 {
-	if (AirlockDoors.Num() == 0)
+	if (AirlockDoors.Num() == 0 || !HasAuthority())
 	{
 		return;
 	}
-	APawn* Pawn = nullptr;
-	if (UWorld* World = GetWorld())
+	UWorld* World = GetWorld();
+	if (!World)
 	{
-		if (APlayerController* PC = World->GetFirstPlayerController())
+		return;
+	}
+	// Check every player pawn, not only the first one: the host's local Marine and each
+	// co-op client's Marine copy on the server can open a door.
+	TArray<APawn*, TInlineAllocator<4>> Pawns;
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APlayerController* PC = It->Get();
+		if (APawn* Pawn = PC ? PC->GetPawn() : nullptr)
 		{
-			Pawn = PC->GetPawn();
+			Pawns.Add(Pawn);
 		}
 	}
-	const FVector PawnLocation = Pawn ? Pawn->GetActorLocation() : FVector(1.0e9f, 1.0e9f, 1.0e9f);
 	const float Step = AirlockDoorSpeedAlpha * DeltaSeconds;
 	for (int32 Index = 0; Index < AirlockDoors.Num(); ++Index)
 	{
@@ -788,10 +977,25 @@ void ASRStationGenerator::UpdateAirlockDoors(float DeltaSeconds)
 			continue;
 		}
 		const FVector& Base = AirlockDoorClosedLocations[Index];
-		const bool bNear = bAirlockDoorsForcedOpen
-			|| (Pawn && FVector::Dist2D(PawnLocation, Base) <= AirlockDoorOpenDistanceCm);
+		bool bNear = false;
+		for (const APawn* Pawn : Pawns)
+		{
+			if (Pawn && FVector::Dist2D(Pawn->GetActorLocation(), Base) <= AirlockDoorOpenDistanceCm)
+			{
+				bNear = true;
+				break;
+			}
+		}
 		const float Target = bNear ? 1.0f : 0.0f;
 		float& Alpha = AirlockDoorAlphas[Index];
+		if (Target > 0.5f && Alpha <= 0.0f)
+		{
+			MulticastPlayAirlockDoorCue(ESRStationSoundEvent::AirlockDoorOpen);
+		}
+		else if (Target < 0.5f && Alpha >= 1.0f)
+		{
+			MulticastPlayAirlockDoorCue(ESRStationSoundEvent::AirlockDoorClose);
+		}
 		if (Alpha < Target)
 		{
 			Alpha = FMath::Min(Target, Alpha + Step);
@@ -854,6 +1058,10 @@ void ASRStationGenerator::AddKitReviewPass()
 			}
 			ReviewPart->ComponentTags.Add(TEXT("CorporateSurface"));
 			ReviewPart->ComponentTags.Add(TEXT("CorporateKitReview"));
+		}
+		else
+		{
+			ApplyDerelictKitSurface(ReviewPart, 2, FName(TEXT("GrimeKitReview")));
 		}
 		ReviewPart->SetCollisionProfileName(TEXT("NoCollision"));
 		ReviewPart->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -922,7 +1130,7 @@ void ASRStationGenerator::AddVisualRoomPass(const SRStation::FLayout& Layout)
 
 	// One instanced component per panel mesh keeps the room shell at four visual
 	// components instead of one component for every 500 cm tile.
-	auto CreatePanelGroup = [this](UStaticMesh* Mesh, const FName& PanelTag) -> UInstancedStaticMeshComponent*
+	auto CreatePanelGroup = [this](UStaticMesh* Mesh, const FName& PanelTag, int32 SurfaceRole) -> UInstancedStaticMeshComponent*
 	{
 		if (!Mesh)
 		{
@@ -948,6 +1156,10 @@ void ASRStationGenerator::AddVisualRoomPass(const SRStation::FLayout& Layout)
 			Group->ComponentTags.Add(TEXT("CorporateSurface"));
 			Group->ComponentTags.Add(TEXT("CorporateRoomKit"));
 		}
+		else
+		{
+			ApplyDerelictKitSurface(Group, SurfaceRole, FName(TEXT("GrimeRoomKit")));
+		}
 		Group->SetCollisionProfileName(TEXT("NoCollision"));
 		Group->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Group->SetGenerateOverlapEvents(false);
@@ -960,13 +1172,13 @@ void ASRStationGenerator::AddVisualRoomPass(const SRStation::FLayout& Layout)
 	};
 
 	UInstancedStaticMeshComponent* FloorPanels = CreatePanelGroup(
-		VisualFloorPanelMesh.Get(), FName(TEXT("RoomPanelFloor")));
+		VisualFloorPanelMesh.Get(), FName(TEXT("RoomPanelFloor")), 0);
 	UInstancedStaticMeshComponent* CeilingPanels = CreatePanelGroup(
-		VisualCeilingPanelMesh.Get(), FName(TEXT("RoomPanelCeiling")));
+		VisualCeilingPanelMesh.Get(), FName(TEXT("RoomPanelCeiling")), 1);
 	UInstancedStaticMeshComponent* WallPanels = CreatePanelGroup(
-		VisualWallPanelMesh.Get(), FName(TEXT("RoomPanelWall")));
+		VisualWallPanelMesh.Get(), FName(TEXT("RoomPanelWall")), 2);
 	UInstancedStaticMeshComponent* DoorPanels = CreatePanelGroup(
-		VisualDoorFrameMesh.Get(), FName(TEXT("RoomPanelDoorFrame")));
+		VisualDoorFrameMesh.Get(), FName(TEXT("RoomPanelDoorFrame")), 2);
 
 	auto AddPanel = [](UInstancedStaticMeshComponent* Group, const FVector& LocalLocation, float Yaw)
 	{
@@ -1086,6 +1298,10 @@ void ASRStationGenerator::AddVisualCargoBayPass(const SRStation::FLayout& Layout
 			CargoPart->ComponentTags.Add(TEXT("CorporateSurface"));
 			CargoPart->ComponentTags.Add(TEXT("CorporateCargoBayKit"));
 		}
+		else
+		{
+			ApplyDerelictKitSurface(CargoPart, 4, FName(TEXT("GrimeCargoBayKit")));
+		}
 		CargoPart->SetCollisionProfileName(TEXT("BlockAll"));
 		CargoPart->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 		CargoPart->SetGenerateOverlapEvents(false);
@@ -1099,6 +1315,71 @@ void ASRStationGenerator::AddVisualCargoBayPass(const SRStation::FLayout& Layout
 		CargoPart->SetWorldScale3D(FVector(1.0f));
 		VisualCargoBayMeshes.Add(CargoPart);
 	}
+}
+
+FString ASRStationGenerator::GetVisualSignature() const
+{
+	const FTransform ToActor = GetActorTransform().Inverse();
+	uint32 Hash = 2166136261u;
+	auto MixLocation = [&Hash, &ToActor](const FVector& WorldLocation)
+	{
+		const FVector Local = ToActor.TransformPosition(WorldLocation);
+		// Round to whole centimetres so tiny floating point noise cannot change the hash.
+		const int32 X = FMath::RoundToInt(Local.X);
+		const int32 Y = FMath::RoundToInt(Local.Y);
+		const int32 Z = FMath::RoundToInt(Local.Z);
+		uint32 Value = static_cast<uint32>(X) * 73856093u;
+		Value ^= static_cast<uint32>(Y) * 19349663u;
+		Value ^= static_cast<uint32>(Z) * 83492791u;
+		Hash = (Hash ^ Value) * 16777619u;
+	};
+	int32 CorridorParts = 0;
+	int32 RoomInstances = 0;
+	int32 CargoParts = 0;
+	int32 DamageParts = 0;
+	for (const UStaticMeshComponent* Part : VisualCorridorMeshes)
+	{
+		if (Part)
+		{
+			++CorridorParts;
+			MixLocation(Part->GetComponentLocation());
+		}
+	}
+	for (const UInstancedStaticMeshComponent* Group : VisualRoomMeshes)
+	{
+		if (!Group)
+		{
+			continue;
+		}
+		const int32 InstanceCount = Group->GetInstanceCount();
+		for (int32 Index = 0; Index < InstanceCount; ++Index)
+		{
+			FTransform Instance;
+			if (Group->GetInstanceTransform(Index, Instance, true))
+			{
+				++RoomInstances;
+				MixLocation(Instance.GetLocation());
+			}
+		}
+	}
+	for (const UStaticMeshComponent* Part : VisualCargoBayMeshes)
+	{
+		if (Part)
+		{
+			++CargoParts;
+			MixLocation(Part->GetComponentLocation());
+		}
+	}
+	for (const UStaticMeshComponent* Part : DamageMeshes)
+	{
+		if (Part)
+		{
+			++DamageParts;
+			MixLocation(Part->GetComponentLocation());
+		}
+	}
+	return FString::Printf(TEXT("corridor=%d room=%d cargo=%d damage=%d hash=%08X"),
+		CorridorParts, RoomInstances, CargoParts, DamageParts, Hash);
 }
 
 int32 ASRStationGenerator::GetVisualRoomInstanceCount() const
@@ -1389,9 +1670,1170 @@ void ASRStationGenerator::AddAlienDamagePass(const SRStation::FLayout& Layout)
 	}
 }
 
-void ASRStationGenerator::AddLight(const FVector& Center, float Intensity, float Radius, const FLinearColor& Color)
+UMaterialInstanceDynamic* ASRStationGenerator::GetDerelictSurfaceTint(int32 Index)
+{
+	static const FLinearColor SurfaceColors[] = {
+		FLinearColor(0.17f, 0.11f, 0.075f), // dirty grey-brown floor
+		FLinearColor(0.21f, 0.14f, 0.09f),  // dirty grey-brown ceiling
+		FLinearColor(0.28f, 0.17f, 0.10f),  // stained grey-brown wall
+		FLinearColor(0.36f, 0.15f, 0.06f)   // rusty cover
+	};
+	if (Index < 0 || Index >= UE_ARRAY_COUNT(SurfaceColors))
+	{
+		return nullptr;
+	}
+	if (!DerelictSurfaceTintMaterials.IsValidIndex(Index))
+	{
+		DerelictSurfaceTintMaterials.SetNumZeroed(UE_ARRAY_COUNT(SurfaceColors));
+	}
+	if (!DerelictSurfaceTintMaterials[Index])
+	{
+		DerelictSurfaceTintMaterials[Index] = CreateGritMaterial(SurfaceColors[Index], 0.0f, 0.95f, 1.0f, 0.94f, 0.08f);
+		if (DerelictSurfaceTintMaterials[Index])
+		{
+			// The warm rust glow keeps the orange rust readable under the coloured
+			// lamps; the floor sits farthest from them, so its glow is strongest.
+			DerelictSurfaceTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), Index == 0 ? 0.38f : 0.32f);
+		}
+		if (!DerelictSurfaceTintMaterials[Index] && TintBaseMaterial)
+		{
+			DerelictSurfaceTintMaterials[Index] = UMaterialInstanceDynamic::Create(TintBaseMaterial, this);
+			if (DerelictSurfaceTintMaterials[Index])
+			{
+				DerelictSurfaceTintMaterials[Index]->SetVectorParameterValue(TEXT("Color"), SurfaceColors[Index]);
+			}
+		}
+	}
+	return DerelictSurfaceTintMaterials[Index];
+}
+
+UMaterialInstanceDynamic* ASRStationGenerator::GetGrimeTint(int32 Index)
+{
+	static const FLinearColor GrimeColors[] = {
+		FLinearColor(0.62f, 0.24f, 0.045f), // rust orange-brown
+		FLinearColor(0.34f, 0.11f, 0.025f), // dark rust
+		FLinearColor(0.12f, 0.085f, 0.045f), // dark grime
+		FLinearColor(0.035f, 0.028f, 0.02f), // oil stain
+		FLinearColor(0.50f, 0.42f, 0.30f)   // pale dust
+	};
+	if (Index < 0 || Index >= UE_ARRAY_COUNT(GrimeColors))
+	{
+		return nullptr;
+	}
+	if (!GrimeTintMaterials.IsValidIndex(Index))
+	{
+		GrimeTintMaterials.SetNumZeroed(UE_ARRAY_COUNT(GrimeColors));
+	}
+	if (!GrimeTintMaterials[Index])
+	{
+		GrimeTintMaterials[Index] = CreateGritMaterial(GrimeColors[Index], 0.0f, 0.95f, 1.0f, 0.95f, 0.0f);
+		if (GrimeTintMaterials[Index] && Index <= 1)
+		{
+			// Rust stains glow faintly like the rust on the kit walls.
+			GrimeTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), 0.28f);
+		}
+		if (!GrimeTintMaterials[Index] && TintBaseMaterial)
+		{
+			GrimeTintMaterials[Index] = UMaterialInstanceDynamic::Create(TintBaseMaterial, this);
+			if (GrimeTintMaterials[Index])
+			{
+				GrimeTintMaterials[Index]->SetVectorParameterValue(TEXT("Color"), GrimeColors[Index]);
+			}
+		}
+	}
+	return GrimeTintMaterials[Index];
+}
+
+UMaterialInstanceDynamic* ASRStationGenerator::CreateGritMaterial(const FLinearColor& BaseColor, float TextureStrength,
+	float RustStrength, float WearStrength, float Roughness, float Metallic, UMaterialInterface* SourceMaterial)
+{
+	// Derive the surface from the source material when one is given, so the kit
+	// atlas texture and its slot setup carry into the grime material.
+	UMaterialInterface* BaseMaterial = SourceMaterial ? SourceMaterial : GritBaseMaterial.Get();
+	if (!BaseMaterial)
+	{
+		return nullptr;
+	}
+	UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+	if (!Mid)
+	{
+		return nullptr;
+	}
+	// M_SR_Surface blends the kit atlas over PrimaryColor (BaseColorMapStrength)
+	// and tints the rust colour with the atlas detail, then breaks the surface
+	// into world-space rust blotches (RustStrength), sparse pitted grime speckle
+	// (WearStrength) and a warm rust glow (RustEmissive). The glow keeps the
+	// orange rust hue readable under the green, red, yellow and violet lamps.
+	Mid->SetVectorParameterValue(TEXT("PrimaryColor"), BaseColor);
+	Mid->SetScalarParameterValue(TEXT("BaseColorMapStrength"), TextureStrength);
+	Mid->SetScalarParameterValue(TEXT("Roughness"), Roughness);
+	Mid->SetScalarParameterValue(TEXT("Metallic"), Metallic);
+	Mid->SetVectorParameterValue(TEXT("RustColor"), FLinearColor(0.55f, 0.11f, 0.018f));
+	Mid->SetScalarParameterValue(TEXT("RustStrength"), RustStrength);
+	Mid->SetScalarParameterValue(TEXT("WearStrength"), WearStrength);
+	Mid->SetScalarParameterValue(TEXT("RustEmissive"), 0.07f);
+	return Mid;
+}
+
+UMaterialInstanceDynamic* ASRStationGenerator::GetBloodTint(int32 Index)
+{
+	static const FLinearColor BloodColors[] = {
+		FLinearColor(0.36f, 0.015f, 0.02f), // fresh crimson
+		FLinearColor(0.15f, 0.008f, 0.012f), // dried dark blood
+		FLinearColor(0.52f, 0.03f, 0.03f)   // bright wet blood
+	};
+	if (Index < 0 || Index >= UE_ARRAY_COUNT(BloodColors) || !TintBaseMaterial)
+	{
+		return nullptr;
+	}
+	if (!BloodTintMaterials.IsValidIndex(Index))
+	{
+		BloodTintMaterials.SetNumZeroed(UE_ARRAY_COUNT(BloodColors));
+	}
+	if (!BloodTintMaterials[Index])
+	{
+		BloodTintMaterials[Index] = UMaterialInstanceDynamic::Create(TintBaseMaterial, this);
+		if (BloodTintMaterials[Index])
+		{
+			BloodTintMaterials[Index]->SetVectorParameterValue(TEXT("Color"), BloodColors[Index]);
+		}
+	}
+	return BloodTintMaterials[Index];
+}
+
+UMaterialInstanceDynamic* ASRStationGenerator::GetGrimeKitMaterial(UMaterialInterface* Source, int32 SurfaceRole)
+{
+	if (!Source)
+	{
+		return nullptr;
+	}
+	const FName Key(*FString::Printf(TEXT("%s_%d"), *Source->GetPathName(), SurfaceRole));
+	for (int32 Index = 0; Index < GrimeKitSources.Num(); ++Index)
+	{
+		if (GrimeKitSources[Index] == Key && GrimeKitMaterials.IsValidIndex(Index) && GrimeKitMaterials[Index])
+		{
+			return GrimeKitMaterials[Index];
+		}
+	}
+	// The grime material is derived from the kit material itself, so M_SR_Surface
+	// blends the real kit atlas over PrimaryColor by BaseColorMapStrength and tints
+	// the rust colour with the atlas detail. The base colour is a dirty grey-brown
+	// and the rust noise lays orange rust over it. A warm rust glow carries the
+	// orange hue under the strongly coloured lamps; the dark pits fade that glow.
+	// The floor atlas mix is 0 so the clean checker tile pattern never shows.
+	static const FLinearColor KitColors[] = {
+		FLinearColor(0.17f, 0.11f, 0.075f), // grimy floor panels
+		FLinearColor(0.21f, 0.14f, 0.09f),  // dirty ceiling panels
+		FLinearColor(0.28f, 0.17f, 0.10f),  // stained wall panels
+		FLinearColor(0.28f, 0.175f, 0.10f), // grimy corridor kit
+		FLinearColor(0.30f, 0.185f, 0.105f)// room shells and cargo bay
+	};
+	static const float KitTextureStrength[] = { 0.0f, 0.25f, 0.25f, 0.25f, 0.25f };
+	static const float KitRustEmissive[] = { 0.38f, 0.32f, 0.36f, 0.36f, 0.36f };
+	const int32 RoleIndex = FMath::Clamp(SurfaceRole, 0, 4);
+	UMaterialInstanceDynamic* Mid = CreateGritMaterial(KitColors[RoleIndex], KitTextureStrength[RoleIndex],
+		0.95f, 1.0f, 0.94f, 0.08f, Source);
+	if (!Mid)
+	{
+		return nullptr;
+	}
+	Mid->SetScalarParameterValue(TEXT("RustEmissive"), KitRustEmissive[RoleIndex]);
+	GrimeKitSources.Add(Key);
+	GrimeKitMaterials.Add(Mid);
+	return Mid;
+}
+
+void ASRStationGenerator::ApplyDerelictKitSurface(UMeshComponent* Comp, int32 SurfaceRole, const FName& KitTag)
+{
+	if (!Comp || bCorporate)
+	{
+		return;
+	}
+	static const FName RoleTags[] = {
+		FName(TEXT("GrimeFloor")), FName(TEXT("GrimeCeiling")), FName(TEXT("GrimeWall")),
+		FName(TEXT("GrimeCorridor")), FName(TEXT("GrimeShell"))
+	};
+	// An instanced component that is not registered yet reports no material
+	// slots, so take the slot count from the mesh as well. Every slot gets the
+	// grime material, including any clean tile or trim slot, so no clean atlas
+	// pattern shows through the kit.
+	int32 MaterialCount = Comp->GetNumMaterials();
+	if (const UStaticMeshComponent* MeshComp = Cast<UStaticMeshComponent>(Comp))
+	{
+		if (const UStaticMesh* Mesh = MeshComp->GetStaticMesh())
+		{
+			MaterialCount = FMath::Max(MaterialCount, Mesh->GetStaticMaterials().Num());
+		}
+	}
+	MaterialCount = FMath::Max(1, MaterialCount);
+	for (int32 Slot = 0; Slot < MaterialCount; ++Slot)
+	{
+		UMaterialInterface* Source = Comp->GetMaterial(Slot);
+		if (UMaterialInstanceDynamic* Grime = GetGrimeKitMaterial(Source, SurfaceRole))
+		{
+			Comp->SetMaterial(Slot, Grime);
+		}
+	}
+	Comp->ComponentTags.Add(TEXT("GrimeSurface"));
+	Comp->ComponentTags.Add(KitTag);
+	Comp->ComponentTags.Add(RoleTags[FMath::Clamp(SurfaceRole, 0, 4)]);
+}
+
+UStaticMeshComponent* ASRStationGenerator::AddBloodBlob(const FVector& Center, const FVector& Scale, float Yaw, int32 ColorIndex, const FName& Tag)
+{
+	if (!SphereMesh)
+	{
+		return nullptr;
+	}
+	UStaticMeshComponent* Blob = NewObject<UStaticMeshComponent>(this);
+	if (!Blob)
+	{
+		return nullptr;
+	}
+	Blob->SetupAttachment(Root);
+	Blob->SetStaticMesh(SphereMesh);
+	Blob->SetCollisionProfileName(TEXT("NoCollision"));
+	Blob->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Blob->SetGenerateOverlapEvents(false);
+	Blob->SetCanEverAffectNavigation(false);
+	Blob->SetCastShadow(false);
+	if (UMaterialInstanceDynamic* Material = GetBloodTint(ColorIndex))
+	{
+		Blob->SetMaterial(0, Material);
+	}
+	Blob->ComponentTags.Add(TEXT("BloodSplat"));
+	Blob->ComponentTags.Add(Tag);
+	Blob->RegisterComponent();
+	Blob->SetWorldLocationAndRotation(
+		GetActorTransform().TransformPosition(Center),
+		GetActorRotation() + FRotator(0.0f, Yaw, 0.0f));
+	Blob->SetWorldScale3D(Scale);
+	BloodSplats.Add(Blob);
+	return Blob;
+}
+
+void ASRStationGenerator::AddBloodStreak(const FVector& Center, bool bWallNormalX, float Length, float Width, int32 ColorIndex)
+{
+	if (!CubeMesh)
+	{
+		return;
+	}
+	UStaticMeshComponent* Streak = NewObject<UStaticMeshComponent>(this);
+	if (!Streak)
+	{
+		return;
+	}
+	Streak->SetupAttachment(Root);
+	Streak->SetStaticMesh(CubeMesh);
+	Streak->SetCollisionProfileName(TEXT("NoCollision"));
+	Streak->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Streak->SetGenerateOverlapEvents(false);
+	Streak->SetCanEverAffectNavigation(false);
+	Streak->SetCastShadow(false);
+	if (UMaterialInstanceDynamic* Material = GetBloodTint(ColorIndex))
+	{
+		Streak->SetMaterial(0, Material);
+	}
+	Streak->ComponentTags.Add(TEXT("BloodSplat"));
+	Streak->ComponentTags.Add(TEXT("BloodDrip"));
+	Streak->RegisterComponent();
+	Streak->SetWorldLocationAndRotation(GetActorTransform().TransformPosition(Center), GetActorRotation());
+	Streak->SetWorldScale3D(bWallNormalX
+		? FVector(2.0f / 100.0f, Width / 100.0f, Length / 100.0f)
+		: FVector(Width / 100.0f, 2.0f / 100.0f, Length / 100.0f));
+	BloodSplats.Add(Streak);
+}
+
+UStaticMeshComponent* ASRStationGenerator::AddGrimeBlob(const FVector& Center, const FVector& Scale, float Yaw, int32 ColorIndex, const FName& Tag)
+{
+	if (!SphereMesh)
+	{
+		return nullptr;
+	}
+	UStaticMeshComponent* Blob = NewObject<UStaticMeshComponent>(this);
+	if (!Blob)
+	{
+		return nullptr;
+	}
+	Blob->SetupAttachment(Root);
+	Blob->SetStaticMesh(SphereMesh);
+	Blob->SetCollisionProfileName(TEXT("NoCollision"));
+	Blob->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Blob->SetGenerateOverlapEvents(false);
+	Blob->SetCanEverAffectNavigation(false);
+	Blob->SetCastShadow(false);
+	if (UMaterialInstanceDynamic* Material = GetGrimeTint(ColorIndex))
+	{
+		Blob->SetMaterial(0, Material);
+	}
+	Blob->ComponentTags.Add(TEXT("GrimeDecal"));
+	Blob->ComponentTags.Add(Tag);
+	Blob->RegisterComponent();
+	Blob->SetWorldLocationAndRotation(
+		GetActorTransform().TransformPosition(Center),
+		GetActorRotation() + FRotator(0.0f, Yaw, 0.0f));
+	Blob->SetWorldScale3D(Scale);
+	GrimeMeshes.Add(Blob);
+	return Blob;
+}
+
+void ASRStationGenerator::AddGrimeStreak(const FVector& Center, bool bWallNormalX, float Length, float Width, int32 ColorIndex)
+{
+	if (!CubeMesh)
+	{
+		return;
+	}
+	UStaticMeshComponent* Streak = NewObject<UStaticMeshComponent>(this);
+	if (!Streak)
+	{
+		return;
+	}
+	Streak->SetupAttachment(Root);
+	Streak->SetStaticMesh(CubeMesh);
+	Streak->SetCollisionProfileName(TEXT("NoCollision"));
+	Streak->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Streak->SetGenerateOverlapEvents(false);
+	Streak->SetCanEverAffectNavigation(false);
+	Streak->SetCastShadow(false);
+	if (UMaterialInstanceDynamic* Material = GetGrimeTint(ColorIndex))
+	{
+		Streak->SetMaterial(0, Material);
+	}
+	Streak->ComponentTags.Add(TEXT("GrimeDecal"));
+	Streak->ComponentTags.Add(TEXT("GrimeStreak"));
+	Streak->RegisterComponent();
+	Streak->SetWorldLocationAndRotation(GetActorTransform().TransformPosition(Center), GetActorRotation());
+	Streak->SetWorldScale3D(bWallNormalX
+		? FVector(2.2f / 100.0f, Width / 100.0f, Length / 100.0f)
+		: FVector(Width / 100.0f, 2.2f / 100.0f, Length / 100.0f));
+	GrimeMeshes.Add(Streak);
+}
+
+void ASRStationGenerator::AddBloodSplatsPass(const SRStation::FLayout& Layout)
+{
+	if (!SphereMesh || !CubeMesh)
+	{
+		return;
+	}
+	FRandomStream Stream(Layout.Seed * 7919 + 5151);
+	const float HalfDoor = SRStation::DoorOpeningWidthCm * 0.5f;
+	auto AddWallSplat = [this, &Stream](const FVector& WallFace, const FVector& Normal, float Size)
+	{
+		const bool bWallNormalX = FMath::Abs(Normal.X) > 0.5f;
+		const FVector Tangent(-Normal.Y, Normal.X, 0.0f);
+		const float Height = Size * Stream.FRandRange(0.85f, 1.45f);
+		const float Yaw = Stream.FRandRange(-18.0f, 18.0f);
+		const FVector Body = WallFace + Normal * 0.8f;
+		AddBloodBlob(Body, bWallNormalX
+			? FVector(0.045f, Size / 100.0f, Height / 100.0f)
+			: FVector(Size / 100.0f, 0.045f, Height / 100.0f), Yaw, 0, FName(TEXT("BloodOnWall")));
+		AddBloodBlob(Body + FVector(0.0f, 0.0f, Stream.FRandRange(-Height * 0.18f, Height * 0.18f)) + Normal * 0.8f,
+			bWallNormalX ? FVector(0.06f, Size * 0.52f / 100.0f, Height * 0.52f / 100.0f)
+			: FVector(Size * 0.52f / 100.0f, 0.06f, Height * 0.52f / 100.0f), Yaw, 1, FName(TEXT("BloodOnWall")));
+		const int32 Droplets = Stream.RandRange(3, 5);
+		for (int32 Drop = 0; Drop < Droplets; ++Drop)
+		{
+			const float Along = Stream.FRandRange(-Size * 0.8f, Size * 0.8f);
+			const float Up = Stream.FRandRange(-Height * 0.7f, Height * 0.7f);
+			const float DropSize = Stream.FRandRange(5.0f, 14.0f);
+			const FVector Center = WallFace + Normal * 1.0f + Tangent * Along + FVector(0.0f, 0.0f, Up);
+			AddBloodBlob(Center, bWallNormalX
+				? FVector(0.035f, DropSize / 100.0f, DropSize * 1.15f / 100.0f)
+				: FVector(DropSize / 100.0f, 0.035f, DropSize * 1.15f / 100.0f), Yaw, 2, FName(TEXT("BloodDroplet")));
+		}
+		const int32 Drips = Stream.RandRange(1, 3);
+		for (int32 Drip = 0; Drip < Drips; ++Drip)
+		{
+			const float Along = Stream.FRandRange(-Size * 35.0f, Size * 35.0f) / 100.0f;
+			const float Length = Stream.FRandRange(22.0f, 70.0f);
+			const float Width = Stream.FRandRange(3.0f, 6.0f);
+			const float CenterZ = WallFace.Z - Height * 0.42f - Length * 0.5f + 3.0f;
+			if (CenterZ - Length * 0.5f < 8.0f)
+			{
+				continue;
+			}
+			const FVector Center = WallFace + Normal * 1.2f + Tangent * Along + FVector(0.0f, 0.0f, CenterZ - WallFace.Z);
+			AddBloodStreak(Center, bWallNormalX, Length, Width, 1);
+		}
+		const float PoolSize = Stream.FRandRange(45.0f, 85.0f);
+		const FVector PoolCenter = FVector(WallFace.X, WallFace.Y, 0.7f) + Normal * (PoolSize * 0.42f);
+		AddBloodBlob(PoolCenter, FVector(PoolSize / 100.0f, PoolSize * 0.72f / 100.0f, 0.014f),
+			Stream.FRandRange(0.0f, 360.0f), 1, FName(TEXT("BloodFloor")));
+	};
+
+	for (const SRStation::FRoom& Room : Layout.Rooms)
+	{
+		const FVector Min = SRStation::WorldMin(Room.Cells);
+		const FVector Max = SRStation::WorldMax(Room.Cells);
+		// Cargo rooms are lined with the 800 cm cargo bay shell, so their visible wall
+		// face sits further inside the room than the collision wall line.
+		const float WallOffset = Room.Role == SRStation::ERoomRole::Cargo ? FMath::Max(0.0f, (FMath::Min(Max.X - Min.X, Max.Y - Min.Y) - 800.0f) * 0.5f + 12.0f) : 10.0f;
+		auto BlockedByDoor = [&Room, HalfDoor](int32 Side, float Along, float Margin)
+		{
+			for (const SRStation::FGridRect& Door : Room.Doors)
+			{
+				if (Side < 2)
+				{
+					if (!SRStation::DoorIsOnVerticalWall(Door, Room.Cells)) continue;
+					if ((Side == 0 && Door.Min.X != Room.Cells.Min.X) || (Side == 1 && Door.Min.X != Room.Cells.Max.X)) continue;
+					const float Center = (SRStation::CellToWorld(Door.Min.Y) + SRStation::CellToWorld(Door.Max.Y + 1)) * 0.5f;
+					if (FMath::Abs(Along - Center) <= HalfDoor + Margin) return true;
+				}
+				else
+				{
+					if (SRStation::DoorIsOnVerticalWall(Door, Room.Cells)) continue;
+					if ((Side == 2 && Door.Min.Y != Room.Cells.Min.Y) || (Side == 3 && Door.Min.Y != Room.Cells.Max.Y)) continue;
+					const float Center = (SRStation::CellToWorld(Door.Min.X) + SRStation::CellToWorld(Door.Max.X + 1)) * 0.5f;
+					if (FMath::Abs(Along - Center) <= HalfDoor + Margin) return true;
+				}
+			}
+			return false;
+		};
+		const int32 Splats = 2 + Stream.RandRange(0, 1);
+		for (int32 Splat = 0; Splat < Splats; ++Splat)
+		{
+			const int32 Side = Stream.RandRange(0, 3);
+			const float Z = Stream.FRandRange(95.0f, 185.0f);
+			for (int32 Try = 0; Try < 5; ++Try)
+			{
+				const float Along = Side < 2
+					? Stream.FRandRange(Min.Y + 150.0f, Max.Y - 150.0f)
+					: Stream.FRandRange(Min.X + 150.0f, Max.X - 150.0f);
+				if (BlockedByDoor(Side, Along, 90.0f)) continue;
+				FVector WallFace;
+				FVector Normal;
+				switch (Side)
+				{
+				case 0: WallFace = FVector(Min.X + WallOffset, Along, Z); Normal = FVector(1.0f, 0.0f, 0.0f); break;
+				case 1: WallFace = FVector(Max.X - WallOffset, Along, Z); Normal = FVector(-1.0f, 0.0f, 0.0f); break;
+				case 2: WallFace = FVector(Along, Min.Y + WallOffset, Z); Normal = FVector(0.0f, 1.0f, 0.0f); break;
+				default: WallFace = FVector(Along, Max.Y - WallOffset, Z); Normal = FVector(0.0f, -1.0f, 0.0f); break;
+				}
+				AddWallSplat(WallFace, Normal, Stream.FRandRange(42.0f, 78.0f));
+				break;
+			}
+		}
+	}
+
+	for (const SRStation::FCorridor& Corridor : Layout.Corridors)
+	{
+		if (Corridor.CellList.Num() > 0)
+		{
+			const TSet<FIntPoint> CellSet(Corridor.CellList);
+			const TSet<FIntPoint> AirlockSet(Corridor.AirlockCells);
+			static const FIntPoint Deltas[] = { FIntPoint(0, 1), FIntPoint(1, 0), FIntPoint(0, -1), FIntPoint(-1, 0) };
+			for (const FIntPoint& Cell : Corridor.CellList)
+			{
+				if (AirlockSet.Contains(Cell)) continue;
+				const FVector Min = SRStation::WorldMin(SRStation::CellRect(Cell));
+				const FVector Max = SRStation::WorldMax(SRStation::CellRect(Cell));
+				const float CenterX = (Min.X + Max.X) * 0.5f;
+				const float CenterY = (Min.Y + Max.Y) * 0.5f;
+				for (int32 Step = 0; Step < 4; ++Step)
+				{
+					const FIntPoint Delta = Deltas[(Stream.RandRange(0, 3) + Step) % 4];
+					const FIntPoint Neighbor = Cell + Delta;
+					if (CellSet.Contains(Neighbor) || SRStation::IsLayoutDoorCell(Layout.Rooms, Neighbor)
+						|| SRStation::IsLayoutRoomCell(Layout.Rooms, Neighbor))
+					{
+						continue;
+					}
+					const float Z = Stream.FRandRange(100.0f, 175.0f);
+					FVector WallFace;
+					FVector Normal;
+					if (Delta.X > 0) { WallFace = FVector(Max.X - 10.0f, CenterY, Z); Normal = FVector(-1.0f, 0.0f, 0.0f); }
+					else if (Delta.X < 0) { WallFace = FVector(Min.X + 10.0f, CenterY, Z); Normal = FVector(1.0f, 0.0f, 0.0f); }
+					else if (Delta.Y > 0) { WallFace = FVector(CenterX, Max.Y - 10.0f, Z); Normal = FVector(0.0f, -1.0f, 0.0f); }
+					else { WallFace = FVector(CenterX, Min.Y + 10.0f, Z); Normal = FVector(0.0f, 1.0f, 0.0f); }
+					AddWallSplat(WallFace, Normal, Stream.FRandRange(34.0f, 58.0f));
+					break;
+				}
+			}
+			continue;
+		}
+		if (Corridor.AirlockCells.Num() > 0)
+		{
+			continue;
+		}
+		const FVector Min = SRStation::WorldMin(Corridor.Cells);
+		const FVector Max = SRStation::WorldMax(Corridor.Cells);
+		const bool bAlongX = (Max.X - Min.X) >= (Max.Y - Min.Y);
+		const float Z = Stream.FRandRange(100.0f, 175.0f);
+		const bool bPlusSide = Stream.RandRange(0, 1) != 0;
+		FVector WallFace;
+		FVector Normal;
+		if (bAlongX)
+		{
+			const float Along = Stream.FRandRange(Min.X + 180.0f, Max.X - 180.0f);
+			if (bPlusSide) { WallFace = FVector(Along, Max.Y - 10.0f, Z); Normal = FVector(0.0f, -1.0f, 0.0f); }
+			else { WallFace = FVector(Along, Min.Y + 10.0f, Z); Normal = FVector(0.0f, 1.0f, 0.0f); }
+		}
+		else
+		{
+			const float Along = Stream.FRandRange(Min.Y + 180.0f, Max.Y - 180.0f);
+			if (bPlusSide) { WallFace = FVector(Max.X - 10.0f, Along, Z); Normal = FVector(-1.0f, 0.0f, 0.0f); }
+			else { WallFace = FVector(Min.X + 10.0f, Along, Z); Normal = FVector(1.0f, 0.0f, 0.0f); }
+		}
+		AddWallSplat(WallFace, Normal, Stream.FRandRange(36.0f, 60.0f));
+	}
+}
+
+void ASRStationGenerator::AddGrimePass(const SRStation::FLayout& Layout)
+{
+	if (bCorporate || !SphereMesh || !CubeMesh)
+	{
+		return;
+	}
+	FRandomStream Stream(Layout.Seed * 7919 + 8181);
+	const float HalfDoor = SRStation::DoorOpeningWidthCm * 0.5f;
+	auto AddWallGrime = [this, &Stream](const FVector& WallFace, const FVector& Normal)
+	{
+		const bool bWallNormalX = FMath::Abs(Normal.X) > 0.5f;
+		const FVector Tangent(-Normal.Y, Normal.X, 0.0f);
+		const float Width = Stream.FRandRange(90.0f, 210.0f);
+		const float Height = Stream.FRandRange(70.0f, 170.0f);
+		const int32 ColorIndex = Stream.RandRange(0, 2) == 0 ? 0 : (Stream.RandRange(0, 1) == 0 ? 2 : 3);
+		AddGrimeBlob(WallFace + Normal * 0.6f, bWallNormalX
+			? FVector(0.035f, Width / 100.0f, Height / 100.0f)
+			: FVector(Width / 100.0f, 0.035f, Height / 100.0f), Stream.FRandRange(-25.0f, 25.0f), ColorIndex, FName(TEXT("RustStain")));
+		AddGrimeBlob(WallFace + Normal * 1.0f + FVector(0.0f, 0.0f, Stream.FRandRange(-Height * 0.2f, Height * 0.2f)),
+			bWallNormalX ? FVector(0.05f, Width * 0.48f / 100.0f, Height * 0.48f / 100.0f)
+			: FVector(Width * 0.48f / 100.0f, 0.05f, Height * 0.48f / 100.0f), Stream.FRandRange(-25.0f, 25.0f),
+			ColorIndex == 0 ? 1 : 0, FName(TEXT("RustStain")));
+		const int32 Streaks = Stream.RandRange(2, 3);
+		for (int32 Streak = 0; Streak < Streaks; ++Streak)
+		{
+			const float Along = Stream.FRandRange(-Width * 0.36f, Width * 0.36f);
+			const float Length = Stream.FRandRange(35.0f, 110.0f);
+			const float CenterZ = WallFace.Z - Height * 0.40f - Length * 0.5f + 4.0f;
+			if (CenterZ - Length * 0.5f < 10.0f) continue;
+			AddGrimeStreak(WallFace + Normal * 1.2f + Tangent * Along + FVector(0.0f, 0.0f, CenterZ - WallFace.Z),
+				bWallNormalX, Length, Stream.FRandRange(4.0f, 9.0f), 1);
+		}
+	};
+	auto AddFloorGrime = [this, &Stream](const FVector& Center, float Size)
+	{
+		AddGrimeBlob(FVector(Center.X, Center.Y, 0.7f),
+			FVector(Size / 100.0f, Size * Stream.FRandRange(0.6f, 0.85f) / 100.0f, 0.014f),
+			Stream.FRandRange(0.0f, 360.0f), Stream.RandRange(2, 3), FName(TEXT("GrimeFloorPatch")));
+	};
+
+	for (const SRStation::FRoom& Room : Layout.Rooms)
+	{
+		const FVector Min = SRStation::WorldMin(Room.Cells);
+		const FVector Max = SRStation::WorldMax(Room.Cells);
+		// Cargo rooms are lined with the 800 cm cargo bay shell, so their visible wall
+		// face sits further inside the room than the collision wall line.
+		const float WallOffset = Room.Role == SRStation::ERoomRole::Cargo ? FMath::Max(0.0f, (FMath::Min(Max.X - Min.X, Max.Y - Min.Y) - 800.0f) * 0.5f + 12.0f) : 10.0f;
+		auto BlockedByDoor = [&Room, HalfDoor](int32 Side, float Along, float Margin)
+		{
+			for (const SRStation::FGridRect& Door : Room.Doors)
+			{
+				if (Side < 2)
+				{
+					if (!SRStation::DoorIsOnVerticalWall(Door, Room.Cells)) continue;
+					if ((Side == 0 && Door.Min.X != Room.Cells.Min.X) || (Side == 1 && Door.Min.X != Room.Cells.Max.X)) continue;
+					const float Center = (SRStation::CellToWorld(Door.Min.Y) + SRStation::CellToWorld(Door.Max.Y + 1)) * 0.5f;
+					if (FMath::Abs(Along - Center) <= HalfDoor + Margin) return true;
+				}
+				else
+				{
+					if (SRStation::DoorIsOnVerticalWall(Door, Room.Cells)) continue;
+					if ((Side == 2 && Door.Min.Y != Room.Cells.Min.Y) || (Side == 3 && Door.Min.Y != Room.Cells.Max.Y)) continue;
+					const float Center = (SRStation::CellToWorld(Door.Min.X) + SRStation::CellToWorld(Door.Max.X + 1)) * 0.5f;
+					if (FMath::Abs(Along - Center) <= HalfDoor + Margin) return true;
+				}
+			}
+			return false;
+		};
+		const int32 Stains = 2 + Stream.RandRange(0, 1);
+		for (int32 Stain = 0; Stain < Stains; ++Stain)
+		{
+			const int32 Side = Stream.RandRange(0, 3);
+			const float Z = Stream.FRandRange(90.0f, 230.0f);
+			for (int32 Try = 0; Try < 5; ++Try)
+			{
+				const float Along = Side < 2
+					? Stream.FRandRange(Min.Y + 140.0f, Max.Y - 140.0f)
+					: Stream.FRandRange(Min.X + 140.0f, Max.X - 140.0f);
+				if (BlockedByDoor(Side, Along, 80.0f)) continue;
+				if (Side == 0) AddWallGrime(FVector(Min.X + WallOffset, Along, Z), FVector(1.0f, 0.0f, 0.0f));
+				else if (Side == 1) AddWallGrime(FVector(Max.X - WallOffset, Along, Z), FVector(-1.0f, 0.0f, 0.0f));
+				else if (Side == 2) AddWallGrime(FVector(Along, Min.Y + WallOffset, Z), FVector(0.0f, 1.0f, 0.0f));
+				else AddWallGrime(FVector(Along, Max.Y - WallOffset, Z), FVector(0.0f, -1.0f, 0.0f));
+				break;
+			}
+		}
+		const int32 Patches = 2 + Stream.RandRange(0, 1);
+		for (int32 Patch = 0; Patch < Patches; ++Patch)
+		{
+			AddFloorGrime(FVector(Stream.FRandRange(Min.X + 240.0f, Max.X - 240.0f),
+				Stream.FRandRange(Min.Y + 240.0f, Max.Y - 240.0f), 0.0f), Stream.FRandRange(110.0f, 230.0f));
+		}
+	}
+
+	for (const SRStation::FCorridor& Corridor : Layout.Corridors)
+	{
+		if (Corridor.CellList.Num() > 0)
+		{
+			const TSet<FIntPoint> CellSet(Corridor.CellList);
+			static const FIntPoint Deltas[] = { FIntPoint(0, 1), FIntPoint(1, 0), FIntPoint(0, -1), FIntPoint(-1, 0) };
+			for (const FIntPoint& Cell : Corridor.CellList)
+			{
+				const FVector Min = SRStation::WorldMin(SRStation::CellRect(Cell));
+				const FVector Max = SRStation::WorldMax(SRStation::CellRect(Cell));
+				const float CenterX = (Min.X + Max.X) * 0.5f;
+				const float CenterY = (Min.Y + Max.Y) * 0.5f;
+				AddFloorGrime(FVector(CenterX + Stream.FRandRange(-90.0f, 90.0f), CenterY + Stream.FRandRange(-90.0f, 90.0f), 0.0f),
+					Stream.FRandRange(70.0f, 130.0f));
+				for (int32 Step = 0; Step < 4; ++Step)
+				{
+					const FIntPoint Delta = Deltas[(Stream.RandRange(0, 3) + Step) % 4];
+					const FIntPoint Neighbor = Cell + Delta;
+					if (CellSet.Contains(Neighbor) || SRStation::IsLayoutDoorCell(Layout.Rooms, Neighbor)
+						|| SRStation::IsLayoutRoomCell(Layout.Rooms, Neighbor))
+					{
+						continue;
+					}
+					const float Z = Stream.FRandRange(100.0f, 200.0f);
+					if (Delta.X > 0) AddWallGrime(FVector(Max.X - 10.0f, CenterY, Z), FVector(-1.0f, 0.0f, 0.0f));
+					else if (Delta.X < 0) AddWallGrime(FVector(Min.X + 10.0f, CenterY, Z), FVector(1.0f, 0.0f, 0.0f));
+					else if (Delta.Y > 0) AddWallGrime(FVector(CenterX, Max.Y - 10.0f, Z), FVector(0.0f, -1.0f, 0.0f));
+					else AddWallGrime(FVector(CenterX, Min.Y + 10.0f, Z), FVector(0.0f, 1.0f, 0.0f));
+					break;
+				}
+			}
+			continue;
+		}
+		const FVector Min = SRStation::WorldMin(Corridor.Cells);
+		const FVector Max = SRStation::WorldMax(Corridor.Cells);
+		const bool bAlongX = (Max.X - Min.X) >= (Max.Y - Min.Y);
+		const bool bPlusSide = Stream.RandRange(0, 1) != 0;
+		const float Z = Stream.FRandRange(100.0f, 200.0f);
+		if (bAlongX)
+		{
+			const float Along = Stream.FRandRange(Min.X + 180.0f, Max.X - 180.0f);
+			AddWallGrime(bPlusSide ? FVector(Along, Max.Y - 10.0f, Z) : FVector(Along, Min.Y + 10.0f, Z),
+				FVector(0.0f, bPlusSide ? -1.0f : 1.0f, 0.0f));
+			AddFloorGrime(FVector(Stream.FRandRange(Min.X + 160.0f, Max.X - 160.0f),
+				Stream.FRandRange(Min.Y + 80.0f, Max.Y - 80.0f), 0.0f), Stream.FRandRange(90.0f, 160.0f));
+		}
+		else
+		{
+			const float Along = Stream.FRandRange(Min.Y + 180.0f, Max.Y - 180.0f);
+			AddWallGrime(bPlusSide ? FVector(Max.X - 10.0f, Along, Z) : FVector(Min.X + 10.0f, Along, Z),
+				FVector(bPlusSide ? -1.0f : 1.0f, 0.0f, 0.0f));
+			AddFloorGrime(FVector(Stream.FRandRange(Min.X + 80.0f, Max.X - 80.0f),
+				Stream.FRandRange(Min.Y + 160.0f, Max.Y - 160.0f), 0.0f), Stream.FRandRange(90.0f, 160.0f));
+		}
+	}
+}
+
+UStaticMesh* ASRStationGenerator::GetStationPropMesh(EStationProp Prop) const
+{
+	switch (Prop)
+	{
+	case EStationProp::Locker: return PropLockerMesh;
+	case EStationProp::Crate: return PropCrateMesh;
+	case EStationProp::CargoContainer: return PropCargoContainerMesh;
+	case EStationProp::Terminal: return PropTerminalMesh;
+	case EStationProp::ConsoleDesk: return PropConsoleDeskMesh;
+	case EStationProp::Table: return PropTableMesh;
+	case EStationProp::Chair: return PropChairMesh;
+	case EStationProp::Workbench: return PropWorkbenchMesh;
+	case EStationProp::Shelf: return PropShelfMesh;
+	case EStationProp::Bunk: return PropBunkMesh;
+	case EStationProp::MedCabinet: return PropMedCabinetMesh;
+	case EStationProp::GalleyCounter: return PropGalleyCounterMesh;
+	case EStationProp::ServerRack: return PropServerRackMesh;
+	case EStationProp::Barrel: return PropBarrelMesh;
+	case EStationProp::AmmoCrate: return PropAmmoCrateMesh;
+	case EStationProp::Medkit: return PropMedkitMesh;
+	case EStationProp::FloorLamp: return PropFloorLampMesh;
+	case EStationProp::PipeBundle: return PropPipeBundleMesh;
+	case EStationProp::WallTerminal: return PropWallTerminalMesh;
+	default: return nullptr;
+	}
+}
+
+const TCHAR* ASRStationGenerator::StationPropName(EStationProp Prop)
+{
+	switch (Prop)
+	{
+	case EStationProp::Locker: return TEXT("Locker");
+	case EStationProp::Crate: return TEXT("Crate");
+	case EStationProp::CargoContainer: return TEXT("CargoContainer");
+	case EStationProp::Terminal: return TEXT("Terminal");
+	case EStationProp::ConsoleDesk: return TEXT("ConsoleDesk");
+	case EStationProp::Table: return TEXT("Table");
+	case EStationProp::Chair: return TEXT("Chair");
+	case EStationProp::Workbench: return TEXT("Workbench");
+	case EStationProp::Shelf: return TEXT("Shelf");
+	case EStationProp::Bunk: return TEXT("Bunk");
+	case EStationProp::MedCabinet: return TEXT("MedCabinet");
+	case EStationProp::GalleyCounter: return TEXT("GalleyCounter");
+	case EStationProp::ServerRack: return TEXT("ServerRack");
+	case EStationProp::Barrel: return TEXT("Barrel");
+	case EStationProp::AmmoCrate: return TEXT("AmmoCrate");
+	case EStationProp::Medkit: return TEXT("Medkit");
+	case EStationProp::FloorLamp: return TEXT("FloorLamp");
+	case EStationProp::PipeBundle: return TEXT("PipeBundle");
+	case EStationProp::WallTerminal: return TEXT("WallTerminal");
+	default: return TEXT("Prop");
+	}
+}
+
+FVector ASRStationGenerator::StationPropSize(EStationProp Prop)
+{
+	// X = depth (front to back), Y = width along the wall, Z = height, in cm.
+	switch (Prop)
+	{
+	case EStationProp::Locker: return FVector(50.0f, 60.0f, 196.0f);
+	case EStationProp::Crate: return FVector(62.0f, 90.0f, 66.0f);
+	case EStationProp::CargoContainer: return FVector(104.0f, 161.0f, 105.0f);
+	case EStationProp::Terminal: return FVector(58.0f, 64.0f, 150.0f);
+	case EStationProp::ConsoleDesk: return FVector(74.0f, 180.0f, 152.0f);
+	case EStationProp::Table: return FVector(81.0f, 160.0f, 78.0f);
+	case EStationProp::Chair: return FVector(51.0f, 56.0f, 95.0f);
+	case EStationProp::Workbench: return FVector(82.0f, 180.0f, 144.0f);
+	case EStationProp::Shelf: return FVector(49.0f, 120.0f, 186.0f);
+	case EStationProp::Bunk: return FVector(97.0f, 210.0f, 186.0f);
+	case EStationProp::MedCabinet: return FVector(43.0f, 80.0f, 163.0f);
+	case EStationProp::GalleyCounter: return FVector(68.0f, 180.0f, 172.0f);
+	case EStationProp::ServerRack: return FVector(58.0f, 69.0f, 190.0f);
+	case EStationProp::Barrel: return FVector(46.0f, 46.0f, 75.0f);
+	case EStationProp::AmmoCrate: return FVector(44.0f, 75.0f, 49.0f);
+	case EStationProp::Medkit: return FVector(37.0f, 75.0f, 61.0f);
+	case EStationProp::FloorLamp: return FVector(37.0f, 48.0f, 76.0f);
+	case EStationProp::PipeBundle: return FVector(11.0f, 75.0f, 22.0f);
+	case EStationProp::WallTerminal: return FVector(31.0f, 28.0f, 75.0f);
+	default: return FVector(60.0f, 60.0f, 80.0f);
+	}
+}
+
+UStaticMeshComponent* ASRStationGenerator::SpawnStationProp(UStaticMesh* Mesh, const FVector& LocalLocation, float Yaw, const FName& PropTag)
+{
+	if (!Mesh)
+	{
+		return nullptr;
+	}
+	UStaticMeshComponent* Prop = NewObject<UStaticMeshComponent>(this);
+	if (!Prop)
+	{
+		return nullptr;
+	}
+	Prop->SetupAttachment(Root);
+	Prop->SetStaticMesh(Mesh);
+	Prop->SetCollisionProfileName(TEXT("NoCollision"));
+	Prop->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Prop->SetGenerateOverlapEvents(false);
+	Prop->SetCanEverAffectNavigation(false);
+	Prop->ComponentTags.Add(TEXT("StationProp"));
+	Prop->ComponentTags.Add(PropTag);
+	Prop->RegisterComponent();
+	Prop->SetWorldLocationAndRotation(
+		GetActorTransform().TransformPosition(LocalLocation),
+		GetActorRotation() + FRotator(0.0f, Yaw, 0.0f));
+	Prop->SetWorldScale3D(FVector(1.0f));
+	StationPropMeshes.Add(Prop);
+	return Prop;
+}
+
+void ASRStationGenerator::PlaceRoomProps(const SRStation::FLayout& Layout, int32 RoomIndex, TArray<FVector>& PropSpots, const TArray<FVector>& Taken)
+{
+	if (!Layout.Rooms.IsValidIndex(RoomIndex))
+	{
+		return;
+	}
+	const SRStation::FRoom& Room = Layout.Rooms[RoomIndex];
+	const FVector Min = SRStation::WorldMin(Room.Cells);
+	const FVector Max = SRStation::WorldMax(Room.Cells);
+	const float HalfDoor = SRStation::DoorOpeningWidthCm * 0.5f;
+	// Room wall bulkheads are 18 cm thick and centred on the room boundary, so the
+	// inner wall face is 9 cm inside the boundary. Wall props keep their back face at
+	// boundary + 12 cm, a 3 cm gap to the wall, in every room role. In a Cargo room
+	// the 800 cm bay shell sits in the middle of the room, so the wall props stand on
+	// the outer room walls and stay clear of the shell.
+	const float WallInset = 10.0f;
+	const float RoomCenterX = (Min.X + Max.X) * 0.5f;
+	const float RoomCenterY = (Min.Y + Max.Y) * 0.5f;
+	FRandomStream Stream(Layout.Seed * 7919 + 131 + RoomIndex * 37);
+
+	auto MakePropTag = [](EStationProp Prop)
+	{
+		return FName(*FString::Printf(TEXT("StationProp_%s"), StationPropName(Prop)));
+	};
+	auto IsDoorGap = [&Room, HalfDoor](int32 Side, float Along, float Margin)
+	{
+		for (const SRStation::FGridRect& Door : Room.Doors)
+		{
+			if (Side < 2)
+			{
+				if (!SRStation::DoorIsOnVerticalWall(Door, Room.Cells)) continue;
+				if ((Side == 0 && Door.Min.X != Room.Cells.Min.X) || (Side == 1 && Door.Min.X != Room.Cells.Max.X)) continue;
+				const float Center = (SRStation::CellToWorld(Door.Min.Y) + SRStation::CellToWorld(Door.Max.Y + 1)) * 0.5f;
+				if (FMath::Abs(Along - Center) <= HalfDoor + Margin) return true;
+			}
+			else
+			{
+				if (SRStation::DoorIsOnVerticalWall(Door, Room.Cells)) continue;
+				if ((Side == 2 && Door.Min.Y != Room.Cells.Min.Y) || (Side == 3 && Door.Min.Y != Room.Cells.Max.Y)) continue;
+				const float Center = (SRStation::CellToWorld(Door.Min.X) + SRStation::CellToWorld(Door.Max.X + 1)) * 0.5f;
+				if (FMath::Abs(Along - Center) <= HalfDoor + Margin) return true;
+			}
+		}
+		return false;
+	};
+	auto FloorSpotClear = [&](float X, float Y, float Radius)
+	{
+		for (const SRStation::FCoverPiece& Piece : Layout.Cover)
+		{
+			if (Piece.Room != RoomIndex) continue;
+			if (FMath::Abs(X - Piece.Center.X) < Piece.Extent.X + Radius + 45.0f
+				&& FMath::Abs(Y - Piece.Center.Y) < Piece.Extent.Y + Radius + 45.0f)
+			{
+				return false;
+			}
+		}
+		for (const FVector& Point : Taken)
+		{
+			if (FVector::DistSquared2D(FVector(X, Y, 0.0f), Point) < FMath::Square(Radius + 120.0f)) return false;
+		}
+		for (const FVector& Spot : PropSpots)
+		{
+			if (FVector2D::Distance(FVector2D(X, Y), FVector2D(Spot.X, Spot.Y)) < Radius + Spot.Z + 20.0f) return false;
+		}
+		// Keep floor props out of the door openings and the floor space in front of them.
+		for (const SRStation::FGridRect& Door : Room.Doors)
+		{
+			const FVector DMin = SRStation::WorldMin(Door);
+			const FVector DMax = SRStation::WorldMax(Door);
+			const float NearX = FMath::Clamp(X, static_cast<float>(DMin.X) - 35.0f, static_cast<float>(DMax.X) + 35.0f);
+			const float NearY = FMath::Clamp(Y, static_cast<float>(DMin.Y) - 35.0f, static_cast<float>(DMax.Y) + 35.0f);
+			if (FVector2D::Distance(FVector2D(X, Y), FVector2D(NearX, NearY)) < Radius) return false;
+		}
+		if (Room.Role == SRStation::ERoomRole::Cargo)
+		{
+			// The 800 cm cargo bay shell sits in the room centre. Floor props stay in the
+			// ring around it, clear of the shell walls.
+			if (FMath::Abs(X - RoomCenterX) < 400.0f + 25.0f + Radius
+				&& FMath::Abs(Y - RoomCenterY) < 400.0f + 25.0f + Radius) return false;
+		}
+		return true;
+	};
+	auto TryFloorProp = [&](EStationProp Prop, FVector* OutSpot, FVector2D Near, float NearRadius) -> bool
+	{
+		const FVector Size = StationPropSize(Prop);
+		const float Radius = FMath::Max(Size.X, Size.Y) * 0.5f;
+		for (int32 Attempt = 0; Attempt < 18; ++Attempt)
+		{
+			float X;
+			float Y;
+			if (NearRadius > 0.0f && Attempt < 6)
+			{
+				const float Angle = Stream.FRandRange(0.0f, 360.0f) * PI / 180.0f;
+				X = Near.X + FMath::Cos(Angle) * NearRadius;
+				Y = Near.Y + FMath::Sin(Angle) * NearRadius;
+			}
+			else
+			{
+				X = Stream.FRandRange(Min.X + 130.0f + Radius, Max.X - 130.0f - Radius);
+				Y = Stream.FRandRange(Min.Y + 130.0f + Radius, Max.Y - 130.0f - Radius);
+			}
+			if (X < Min.X + 110.0f + Radius || X > Max.X - 110.0f - Radius
+				|| Y < Min.Y + 110.0f + Radius || Y > Max.Y - 110.0f - Radius)
+			{
+				continue;
+			}
+			if (FVector2D::Distance(FVector2D(X, Y), FVector2D(RoomCenterX, RoomCenterY)) < 190.0f) continue;
+			if (!FloorSpotClear(X, Y, Radius)) continue;
+			// Tables keep their long axis on Y (yaw 0 or 180) so the two chairs placed
+			// later sit on the long sides and face the table.
+			const float Yaw = Prop == EStationProp::Table
+				? static_cast<float>(Stream.RandRange(0, 1) * 180)
+				: static_cast<float>(Stream.RandRange(0, 3) * 90);
+			if (SpawnStationProp(GetStationPropMesh(Prop), FVector(X, Y, 0.0f), Yaw, MakePropTag(Prop)))
+			{
+				PropSpots.Add(FVector(X, Y, Radius + 25.0f));
+				if (OutSpot) *OutSpot = FVector(X, Y, 0.0f);
+				return true;
+			}
+		}
+		return false;
+	};
+	auto TryWallProp = [&](EStationProp Prop)
+	{
+		const FVector Size = StationPropSize(Prop);
+		const float HalfD = Size.X * 0.5f;
+		const float HalfW = Size.Y * 0.5f;
+		const float MountZ = Prop == EStationProp::WallTerminal ? 108.0f : 0.0f;
+		const int32 FirstSide = Stream.RandRange(0, 3);
+		for (int32 Attempt = 0; Attempt < 4; ++Attempt)
+		{
+			const int32 Side = (FirstSide + Attempt) % 4;
+			const bool bVerticalWall = Side < 2;
+			const float AlongMin = (bVerticalWall ? Min.Y : Min.X) + 120.0f + HalfW;
+			const float AlongMax = (bVerticalWall ? Max.Y : Max.X) - 120.0f - HalfW;
+			if (AlongMax < AlongMin) continue;
+			const int32 Slots = FMath::Max(1, FMath::FloorToInt((AlongMax - AlongMin) / (Size.Y + 90.0f)) + 1);
+			const int32 StartSlot = Stream.RandRange(0, Slots - 1);
+			for (int32 Step = 0; Step < Slots; ++Step)
+			{
+				const int32 Slot = (StartSlot + Step) % Slots;
+				const float Along = Slots == 1 ? (AlongMin + AlongMax) * 0.5f
+					: FMath::Lerp(AlongMin, AlongMax, static_cast<float>(Slot) / static_cast<float>(Slots - 1));
+				if (IsDoorGap(Side, Along, HalfW + 55.0f)) continue;
+				FVector Spot;
+				float Yaw = 0.0f;
+				switch (Side)
+				{
+				case 0: Spot = FVector(Min.X + WallInset + HalfD + 2.0f, Along, MountZ); Yaw = 0.0f; break;
+				case 1: Spot = FVector(Max.X - WallInset - HalfD - 2.0f, Along, MountZ); Yaw = 180.0f; break;
+				case 2: Spot = FVector(Along, Min.Y + WallInset + HalfD + 2.0f, MountZ); Yaw = 90.0f; break;
+				default: Spot = FVector(Along, Max.Y - WallInset - HalfD - 2.0f, MountZ); Yaw = 270.0f; break;
+				}
+				bool bClear = true;
+				const float ExtX = bVerticalWall ? HalfD : HalfW;
+				const float ExtY = bVerticalWall ? HalfW : HalfD;
+				for (const SRStation::FCoverPiece& Piece : Layout.Cover)
+				{
+					if (Piece.Room != RoomIndex) continue;
+					if (FMath::Abs(Spot.X - Piece.Center.X) < Piece.Extent.X + ExtX + 35.0f
+						&& FMath::Abs(Spot.Y - Piece.Center.Y) < Piece.Extent.Y + ExtY + 35.0f)
+					{
+						bClear = false;
+						break;
+					}
+				}
+				const float Radius = FMath::Max(HalfD, HalfW) + 25.0f;
+				for (int32 Index = 0; bClear && Index < Taken.Num(); ++Index)
+				{
+					if (FVector::DistSquared2D(FVector(Spot.X, Spot.Y, 0.0f), Taken[Index]) < FMath::Square(Radius + 110.0f)) bClear = false;
+				}
+				for (int32 Index = 0; bClear && Index < PropSpots.Num(); ++Index)
+				{
+					if (FVector2D::Distance(FVector2D(Spot.X, Spot.Y), FVector2D(PropSpots[Index].X, PropSpots[Index].Y)) < Radius + PropSpots[Index].Z + 20.0f) bClear = false;
+				}
+				if (bClear && Room.Role == SRStation::ERoomRole::Cargo)
+				{
+					// Keep wall props clear of the 800 cm cargo bay shell in the room centre.
+					if (FMath::Abs(Spot.X - RoomCenterX) < 400.0f + ExtX + 15.0f
+						&& FMath::Abs(Spot.Y - RoomCenterY) < 400.0f + ExtY + 15.0f) bClear = false;
+				}
+				if (!bClear) continue;
+				if (SpawnStationProp(GetStationPropMesh(Prop), Spot, Yaw, MakePropTag(Prop)))
+				{
+					PropSpots.Add(FVector(Spot.X, Spot.Y, Radius));
+					return;
+				}
+			}
+		}
+	};
+
+	struct FPropNeed
+	{
+		EStationProp Prop;
+		int32 Count;
+	};
+	TArray<FPropNeed> WallNeeds;
+	TArray<FPropNeed> FloorNeeds;
+	switch (Room.Role)
+	{
+	case SRStation::ERoomRole::Bridge:
+		WallNeeds = { {EStationProp::ConsoleDesk, 1}, {EStationProp::Terminal, 2}, {EStationProp::ServerRack, 1}, {EStationProp::Locker, 1}, {EStationProp::WallTerminal, 1} };
+		// The table seats two chairs on its long sides below.
+		FloorNeeds = { {EStationProp::Table, 1}, {EStationProp::Crate, 1} };
+		break;
+	case SRStation::ERoomRole::Engineering:
+		WallNeeds = { {EStationProp::Workbench, 1}, {EStationProp::ServerRack, 1}, {EStationProp::Terminal, 1}, {EStationProp::Shelf, 1}, {EStationProp::Locker, 1}, {EStationProp::WallTerminal, 1} };
+		FloorNeeds = { {EStationProp::Crate, 2}, {EStationProp::Barrel, 1} };
+		break;
+	case SRStation::ERoomRole::Medical:
+		WallNeeds = { {EStationProp::MedCabinet, 2}, {EStationProp::Terminal, 1}, {EStationProp::Shelf, 1}, {EStationProp::Locker, 1}, {EStationProp::WallTerminal, 1} };
+		FloorNeeds = { {EStationProp::Table, 1}, {EStationProp::Medkit, 1}, {EStationProp::Crate, 1} };
+		break;
+	case SRStation::ERoomRole::Hangar:
+		WallNeeds = { {EStationProp::Locker, 1}, {EStationProp::Workbench, 1}, {EStationProp::Shelf, 1}, {EStationProp::Terminal, 1} };
+		FloorNeeds = { {EStationProp::CargoContainer, 1}, {EStationProp::Crate, 2}, {EStationProp::Barrel, 2}, {EStationProp::FloorLamp, 1}, {EStationProp::PipeBundle, 1} };
+		break;
+	case SRStation::ERoomRole::Barracks:
+		WallNeeds = { {EStationProp::Bunk, 2}, {EStationProp::Locker, 2}, {EStationProp::Shelf, 1}, {EStationProp::Terminal, 1} };
+		FloorNeeds = { {EStationProp::Table, 1}, {EStationProp::Crate, 1} };
+		break;
+	case SRStation::ERoomRole::Cargo:
+		WallNeeds = { {EStationProp::Shelf, 1}, {EStationProp::Locker, 1}, {EStationProp::Terminal, 1} };
+		FloorNeeds = { {EStationProp::CargoContainer, 2}, {EStationProp::Crate, 2}, {EStationProp::Barrel, 2}, {EStationProp::AmmoCrate, 1} };
+		break;
+	case SRStation::ERoomRole::Armory:
+		WallNeeds = { {EStationProp::Locker, 2}, {EStationProp::Workbench, 1}, {EStationProp::Terminal, 1}, {EStationProp::Shelf, 1} };
+		FloorNeeds = { {EStationProp::Crate, 2}, {EStationProp::AmmoCrate, 2}, {EStationProp::Table, 1} };
+		break;
+	case SRStation::ERoomRole::Galley:
+		WallNeeds = { {EStationProp::GalleyCounter, 1}, {EStationProp::Shelf, 1}, {EStationProp::Locker, 1}, {EStationProp::Terminal, 1} };
+		FloorNeeds = { {EStationProp::Table, 2}, {EStationProp::Crate, 1} };
+		break;
+	case SRStation::ERoomRole::Reactor:
+		WallNeeds = { {EStationProp::ServerRack, 2}, {EStationProp::ConsoleDesk, 1}, {EStationProp::Terminal, 1}, {EStationProp::Locker, 1}, {EStationProp::WallTerminal, 1} };
+		FloorNeeds = { {EStationProp::Crate, 1}, {EStationProp::Barrel, 1}, {EStationProp::PipeBundle, 1}, {EStationProp::FloorLamp, 1} };
+		break;
+	default:
+		break;
+	}
+
+	for (const FPropNeed& Need : WallNeeds)
+	{
+		for (int32 Index = 0; Index < Need.Count; ++Index)
+		{
+			TryWallProp(Need.Prop);
+		}
+	}
+	for (const FPropNeed& Need : FloorNeeds)
+	{
+		for (int32 Index = 0; Index < Need.Count; ++Index)
+		{
+			FVector Placed = FVector::ZeroVector;
+			if (Need.Prop == EStationProp::Table && TryFloorProp(Need.Prop, &Placed, FVector2D::ZeroVector, 0.0f))
+			{
+				// Seat chairs on the two long sides of the table, facing it. Set the table
+				// spot aside first so its spacing check does not reject the chairs that
+				// belong at the table edge; put it back after the chairs are placed.
+				const FVector TableSpot = PropSpots.Pop();
+				// Seat chairs on the two long sides of the table, facing it.
+				const float ChairRadius = FMath::Max(StationPropSize(EStationProp::Chair).X, StationPropSize(EStationProp::Chair).Y) * 0.5f;
+				const float Offset = StationPropSize(EStationProp::Table).Y * 0.5f + ChairRadius + 14.0f;
+				for (int32 Side = 0; Side < 2; ++Side)
+				{
+					const float X = Placed.X;
+					const float Y = Placed.Y + (Side == 0 ? Offset : -Offset);
+					if (X < Min.X + 110.0f + ChairRadius || X > Max.X - 110.0f - ChairRadius
+						|| Y < Min.Y + 110.0f + ChairRadius || Y > Max.Y - 110.0f - ChairRadius)
+					{
+						continue;
+					}
+					if (!FloorSpotClear(X, Y, ChairRadius)) continue;
+					const float Yaw = Side == 0 ? 270.0f : 90.0f;
+					if (SpawnStationProp(GetStationPropMesh(EStationProp::Chair), FVector(X, Y, 0.0f), Yaw, MakePropTag(EStationProp::Chair)))
+					{
+						PropSpots.Add(FVector(X, Y, ChairRadius + 25.0f));
+					}
+				}
+				PropSpots.Add(TableSpot);
+				continue;
+			}
+			TryFloorProp(Need.Prop, nullptr, FVector2D::ZeroVector, 0.0f);
+		}
+	}
+}
+
+void ASRStationGenerator::AddStationPropsPass(const SRStation::FLayout& Layout, const TArray<FVector>& Taken)
+{
+	if (!SphereMesh)
+	{
+		return;
+	}
+	TArray<FVector> PropSpots;
+	for (int32 RoomIndex = 0; RoomIndex < Layout.Rooms.Num(); ++RoomIndex)
+	{
+		PlaceRoomProps(Layout, RoomIndex, PropSpots, Taken);
+	}
+
+	FRandomStream Stream(Layout.Seed * 7919 + 313);
+	static const EStationProp CorridorProps[] = {
+		EStationProp::Crate, EStationProp::Barrel, EStationProp::PipeBundle, EStationProp::FloorLamp
+	};
+	auto TryCorridorProp = [&](const FVector& Min, const FVector& Max, bool bAlongX, bool bPlusSide, float Along)
+	{
+		const EStationProp Prop = CorridorProps[Stream.RandRange(0, 3)];
+		const UStaticMesh* MeshCheck = GetStationPropMesh(Prop);
+		if (!MeshCheck)
+		{
+			return;
+		}
+		const FVector Size = StationPropSize(Prop);
+		const float HalfD = Size.X * 0.5f;
+		const float HalfW = Size.Y * 0.5f;
+		FVector Spot;
+		float Yaw = 0.0f;
+		// Corridor kit side walls are 15 cm thick (block half 250 cm minus 15 cm shell),
+		// so the inner wall face is 15 cm from the cell edge. Keep a 2 cm gap.
+		const float Inset = 17.0f + HalfD;
+		if (bAlongX)
+		{
+			Spot = bPlusSide ? FVector(Along, Max.Y - Inset, 0.0f) : FVector(Along, Min.Y + Inset, 0.0f);
+			Yaw = bPlusSide ? 270.0f : 90.0f;
+		}
+		else
+		{
+			Spot = bPlusSide ? FVector(Max.X - Inset, Along, 0.0f) : FVector(Min.X + Inset, Along, 0.0f);
+			Yaw = bPlusSide ? 180.0f : 0.0f;
+		}
+		const float Radius = FMath::Max(HalfD, HalfW) + 25.0f;
+		for (const FVector& SpotTaken : Taken)
+		{
+			if (FVector::DistSquared2D(Spot, SpotTaken) < FMath::Square(Radius + 120.0f)) return;
+		}
+		for (const FVector& Other : PropSpots)
+		{
+			if (FVector2D::Distance(FVector2D(Spot.X, Spot.Y), FVector2D(Other.X, Other.Y)) < Radius + Other.Z + 20.0f) return;
+		}
+		if (SpawnStationProp(GetStationPropMesh(Prop), Spot, Yaw,
+			FName(*FString::Printf(TEXT("StationProp_%s"), StationPropName(Prop)))))
+		{
+			PropSpots.Add(FVector(Spot.X, Spot.Y, Radius));
+		}
+	};
+
+	for (const SRStation::FCorridor& Corridor : Layout.Corridors)
+	{
+		if (Corridor.CellList.Num() > 0)
+		{
+			if (Corridor.CellList.Num() < 2) continue;
+			const TSet<FIntPoint> CellSet(Corridor.CellList);
+			const FIntPoint Cell = Corridor.CellList[Corridor.CellList.Num() / 2];
+			const FVector Min = SRStation::WorldMin(SRStation::CellRect(Cell));
+			const FVector Max = SRStation::WorldMax(SRStation::CellRect(Cell));
+			static const FIntPoint Deltas[] = { FIntPoint(0, 1), FIntPoint(1, 0), FIntPoint(0, -1), FIntPoint(-1, 0) };
+			for (int32 Step = 0; Step < 4; ++Step)
+			{
+				const FIntPoint Delta = Deltas[(Stream.RandRange(0, 3) + Step) % 4];
+				const FIntPoint Neighbor = Cell + Delta;
+				if (CellSet.Contains(Neighbor) || SRStation::IsLayoutDoorCell(Layout.Rooms, Neighbor)
+					|| SRStation::IsLayoutRoomCell(Layout.Rooms, Neighbor))
+				{
+					continue;
+				}
+				const bool bAlongX = Delta.X != 0;
+				const bool bPlusSide = Delta.X > 0 || Delta.Y > 0;
+				TryCorridorProp(Min, Max, bAlongX, bPlusSide, bAlongX ? (Min.X + Max.X) * 0.5f : (Min.Y + Max.Y) * 0.5f);
+				break;
+			}
+			continue;
+		}
+		if (Corridor.AirlockCells.Num() > 0) continue;
+		const FVector Min = SRStation::WorldMin(Corridor.Cells);
+		const FVector Max = SRStation::WorldMax(Corridor.Cells);
+		const bool bAlongX = (Max.X - Min.X) >= (Max.Y - Min.Y);
+		const float Length = bAlongX ? (Max.X - Min.X) : (Max.Y - Min.Y);
+		if (Length < 1400.0f) continue;
+		const bool bPlusSide = Stream.RandRange(0, 1) != 0;
+		for (int32 SpotIndex = 0; SpotIndex < 2; ++SpotIndex)
+		{
+			const float Along = bAlongX
+				? FMath::Lerp(Min.X + 160.0f, Max.X - 160.0f, SpotIndex == 0 ? 0.3f : 0.7f)
+				: FMath::Lerp(Min.Y + 160.0f, Max.Y - 160.0f, SpotIndex == 0 ? 0.3f : 0.7f);
+			TryCorridorProp(Min, Max, bAlongX, bPlusSide, Along);
+		}
+	}
+}
+
+UPointLightComponent* ASRStationGenerator::SpawnStationLight(const FVector& Center, float Intensity, float Radius,
+	const FLinearColor& Color, bool bFlicker)
 {
 	UPointLightComponent* Light = NewObject<UPointLightComponent>(this);
+	if (!Light)
+	{
+		return nullptr;
+	}
 	Light->SetMobility(EComponentMobility::Movable);
 	Light->SetupAttachment(Root);
 	Light->RegisterComponent();
@@ -1401,8 +2843,10 @@ void ASRStationGenerator::AddLight(const FVector& Center, float Intensity, float
 	Light->SetLightColor(Color);
 	Light->SetCastShadows(false);
 	Lights.Add(Light);
-	if (!bCorporate && Lights.Num() > 0 && ((Lights.Num() + FMath::Abs(BuiltSeed)) % 5 == 0))
+	if (bFlicker)
 	{
+		// The flicker pattern depends only on the light number and the seed, so the host and
+		// every client that rebuilds the same snapshot get the same pattern.
 		const int32 LightNumber = Lights.Num();
 		FFlickerLight Flicker;
 		Flicker.Light = Light;
@@ -1413,6 +2857,89 @@ void ASRStationGenerator::AddLight(const FVector& Center, float Intensity, float
 		Flicker.ShimmerPhase = Flicker.Phase * 2.3f;
 		FlickerLights.Add(Flicker);
 	}
+	return Light;
+}
+
+void ASRStationGenerator::AddLight(const FVector& Center, float Intensity, float Radius, const FLinearColor& Color)
+{
+	const int32 LightNumber = Lights.Num() + 1;
+	const bool bFlicker = !bCorporate && ((LightNumber + FMath::Abs(BuiltSeed)) % 5 == 0);
+	SpawnStationLight(Center, Intensity, Radius, Color, bFlicker);
+}
+
+void ASRStationGenerator::RebuildLightsFromGeometrySnapshot()
+{
+	for (UPointLightComponent* Light : Lights)
+	{
+		if (Light)
+		{
+			Light->DestroyComponent();
+		}
+	}
+	Lights.Reset();
+	FlickerLights.Reset();
+	Lights.Reserve(GeometrySnapshot.StationLights.Num());
+	for (const FSRStationLightSnapshot& SnapshotLight : GeometrySnapshot.StationLights)
+	{
+		SpawnStationLight(SnapshotLight.Center, SnapshotLight.Intensity, SnapshotLight.Radius, SnapshotLight.Color,
+			SnapshotLight.bFlicker && !bCorporate);
+	}
+	UE_LOG(LogAetherwakeEmpires, Warning,
+		TEXT("[Station] client rebuilt %d lights from replicated geometry (%d flicker)."),
+		Lights.Num(), FlickerLights.Num());
+}
+
+void ASRStationGenerator::ClearVisualPasses()
+{
+	for (UStaticMeshComponent* VisualPart : VisualCorridorMeshes)
+	{
+		if (VisualPart)
+		{
+			VisualPart->DestroyComponent();
+		}
+	}
+	VisualCorridorMeshes.Reset();
+	for (UInstancedStaticMeshComponent* VisualPart : VisualRoomMeshes)
+	{
+		if (VisualPart)
+		{
+			VisualPart->DestroyComponent();
+		}
+	}
+	VisualRoomMeshes.Reset();
+	for (UStaticMeshComponent* VisualPart : VisualCargoBayMeshes)
+	{
+		if (VisualPart)
+		{
+			VisualPart->DestroyComponent();
+		}
+	}
+	VisualCargoBayMeshes.Reset();
+	for (UStaticMeshComponent* DamagePart : DamageMeshes)
+	{
+		if (DamagePart)
+		{
+			DamagePart->DestroyComponent();
+		}
+	}
+	DamageMeshes.Reset();
+}
+
+void ASRStationGenerator::RebuildVisualPassesFromSeed()
+{
+	// A client does not get the parts, only the seed. Every visual pass is deterministic from
+	// the layout and the generator settings, so the client rebuilds the layout from the
+	// replicated seed and runs the same four visual passes as the host. The live blast doors
+	// are not made here: they come from GeometrySnapshot.AirlockDoors.
+	ClearVisualPasses();
+	const SRStation::FLayout Layout = SRStation::GenerateLayout(GeometrySnapshot.Seed);
+	AddAlienDamagePass(Layout);
+	AddVisualCorridorPass(Layout);
+	AddVisualRoomPass(Layout);
+	AddVisualCargoBayPass(Layout);
+	UE_LOG(LogAetherwakeEmpires, Warning,
+		TEXT("[Station] client rebuilt visual passes from seed %d: %d corridor kit parts, %d room panel instances, %d cargo bay shells, %d alien damage meshes."),
+		GeometrySnapshot.Seed, VisualCorridorMeshes.Num(), GetVisualRoomInstanceCount(), VisualCargoBayMeshes.Num(), DamageMeshes.Num());
 }
 
 TArray<FVector> ASRStationGenerator::GetLightWorldLocations() const
@@ -1571,6 +3098,85 @@ void ASRStationGenerator::SpawnLootCrate(const FVector& LocalLocation, int32 Cra
 		Crate->InitCrate(LayoutSeedForCrates, CrateIndex, Label);
 		LootCrates.Add(Crate);
 	}
+}
+
+void ASRStationGenerator::SpawnStationCover(const SRStation::FLayout& Layout, int32 PieceIndex)
+{
+	UWorld* World = GetWorld();
+	if (!World || !Layout.Cover.IsValidIndex(PieceIndex))
+	{
+		return;
+	}
+	const SRStation::FCoverPiece& Piece = Layout.Cover[PieceIndex];
+	if (!Layout.Rooms.IsValidIndex(Piece.Room))
+	{
+		return;
+	}
+
+	// The cover face normal (+X of the actor) points to the room centre, so the Marine can
+	// take the piece from the open floor side: pieces near the Min Y wall face +Y, and so on.
+	const SRStation::FRoom& Room = Layout.Rooms[Piece.Room];
+	const FVector RoomMin = SRStation::WorldMin(Room.Cells);
+	const FVector RoomMax = SRStation::WorldMax(Room.Cells);
+	const FVector ToCentre((RoomMin.X + RoomMax.X) * 0.5f - Piece.Center.X,
+		(RoomMin.Y + RoomMax.Y) * 0.5f - Piece.Center.Y, 0.0f);
+	float Yaw = 0.0f;
+	if (Piece.Extent.X > Piece.Extent.Y)
+	{
+		Yaw = ToCentre.Y >= 0.0f ? 90.0f : 270.0f;
+	}
+	else if (Piece.Extent.Y > Piece.Extent.X)
+	{
+		Yaw = ToCentre.X >= 0.0f ? 0.0f : 180.0f;
+	}
+	else
+	{
+		Yaw = FMath::Abs(ToCentre.X) >= FMath::Abs(ToCentre.Y)
+			? (ToCentre.X >= 0.0f ? 0.0f : 180.0f)
+			: (ToCentre.Y >= 0.0f ? 90.0f : 270.0f);
+	}
+
+	const FVector LocalLocation(Piece.Center.X, Piece.Center.Y, 0.0f);
+	const FTransform SpawnTransform(GetActorRotation() + FRotator(0.0f, Yaw, 0.0f),
+		GetActorTransform().TransformPosition(LocalLocation));
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.Owner = this;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ASRCoverActor* Cover = World->SpawnActor<ASRCoverActor>(ASRCoverActor::StaticClass(), SpawnTransform, SpawnParams);
+	if (!Cover)
+	{
+		return;
+	}
+	Cover->CoverHeight = Piece.Extent.Z * 2.0f;
+	Cover->CoverHalfWidth = FMath::Max(Piece.Extent.X, Piece.Extent.Y);
+	Cover->CoverDepth = FMath::Min(Piece.Extent.X, Piece.Extent.Y) * 2.0f;
+	Cover->RebuildCoverMesh();
+	Cover->CoverMesh->ComponentTags.Add(TEXT("StationCover"));
+	// Same surface tint the cover boxes used to carry.
+	if (bCorporate)
+	{
+		if (UMaterialInstanceDynamic* Tint = GetSurfaceTint(3))
+		{
+			Cover->CoverMesh->SetMaterial(0, Tint);
+		}
+		Cover->CoverMesh->ComponentTags.Add(TEXT("CorporateSurface"));
+		Cover->CoverMesh->ComponentTags.Add(TEXT("CorporateCover"));
+	}
+	else
+	{
+		if (UMaterialInstanceDynamic* RustyCover = GetDerelictSurfaceTint(3))
+		{
+			Cover->CoverMesh->SetMaterial(0, RustyCover);
+		}
+		Cover->CoverMesh->ComponentTags.Add(TEXT("RustySurface"));
+		Cover->CoverMesh->ComponentTags.Add(TEXT("RustyCover"));
+	}
+	CoverActors.Add(Cover);
+
+	// The kit audit counts one cover part per piece; the actor above is that part now.
+	SRStation::FPart& Record = BuiltParts.AddDefaulted_GetRef();
+	Record.Box = FBox(Piece.Center - Piece.Extent, Piece.Center + Piece.Extent);
+	Record.bCover = true;
 }
 
 void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
@@ -1764,27 +3370,42 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 		TArray<FVector2D> GapsX;
 		TArray<FVector2D> GapsY;
 		const float HalfDoorOpening = SRStation::DoorOpeningWidthCm * 0.5f;
+		const float HalfThickness = SRStation::WallThicknessCm * 0.5f;
+		const float HeaderHeight = FMath::Max(0.0f, SRStation::RoomHeightCm - SRStation::DoorOpeningHeightCm);
 		for (const SRStation::FGridRect& Door : Room.Doors)
 		{
 			const float StartX = SRStation::CellToWorld(Door.Min.X);
 			const float EndX = SRStation::CellToWorld(Door.Max.X + 1);
 			const float StartY = SRStation::CellToWorld(Door.Min.Y);
 			const float EndY = SRStation::CellToWorld(Door.Max.Y + 1);
+			const float HeaderZ = SRStation::DoorOpeningHeightCm + HeaderHeight * 0.5f;
+			const float HeaderHalfZ = HeaderHeight * 0.5f;
 			if (SRStation::DoorIsOnVerticalWall(Door, Room.Cells))
 			{
 				const float CenterY = (StartY + EndY) * 0.5f;
 				GapsY.Add(FVector2D(CenterY - HalfDoorOpening, CenterY + HalfDoorOpening));
+				if (HeaderHeight > 0.0f)
+				{
+					const float WallX = Door.Min.X == Room.Cells.Min.X ? Min.X : Max.X;
+					AddBox(FVector(WallX, CenterY, HeaderZ),
+						FVector(HalfThickness, HalfDoorOpening, HeaderHalfZ), true, false);
+				}
 			}
 			else
 			{
 				const float CenterX = (StartX + EndX) * 0.5f;
 				GapsX.Add(FVector2D(CenterX - HalfDoorOpening, CenterX + HalfDoorOpening));
+				if (HeaderHeight > 0.0f)
+				{
+					const float WallY = Door.Min.Y == Room.Cells.Min.Y ? Min.Y : Max.Y;
+					AddBox(FVector(CenterX, WallY, HeaderZ),
+						FVector(HalfDoorOpening, HalfThickness, HeaderHalfZ), true, false);
+				}
 			}
 		}
 
 		// A wall is a run of boxes that stops at each door gap. FixedCoord is the wall line on
 		// the other axis, so a piece is a thin slab across that line.
-		const float HalfThickness = SRStation::WallThicknessCm * 0.5f;
 		auto BuildWall = [this, HalfHeight, HalfThickness](float AlongStart, float AlongEnd,
 			const TArray<FVector2D>& Gaps, float FixedCoord, bool bAlongX)
 		{
@@ -1820,9 +3441,10 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 		BuildWall(Min.Y, Max.Y, GapsY, Max.X, false);
 	}
 
-	for (const SRStation::FCoverPiece& Piece : Layout.Cover)
+	// Cover pieces are live ASRCoverActor actors, so the Marine can snap to them in cover.
+	for (int32 PieceIndex = 0; PieceIndex < Layout.Cover.Num(); ++PieceIndex)
 	{
-		AddBox(Piece.Center, Piece.Extent, false, true);
+		SpawnStationCover(Layout, PieceIndex);
 	}
 
 	// Spare flashlight batteries sit in the middle of each room and corridor, clear of cover.
@@ -1945,6 +3567,9 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 		SpawnLootCrate(PickFixtureSpot(RoomIndex), LootCrates.Num(), Label);
 	}
 
+	AddStationPropsPass(Layout, Taken);
+	AddBloodSplatsPass(Layout);
+	AddGrimePass(Layout);
 	AddAlienDamagePass(Layout);
 	AddVisualCorridorPass(Layout);
 	AddKitReviewPass();
@@ -1960,11 +3585,55 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 	GeometrySnapshot.Parts.Reset(BuiltParts.Num());
 	for (const SRStation::FPart& Record : BuiltParts)
 	{
+		// Cover actors replicate on their own and carry their own blocking mesh, so sending a
+		// cover box too would put a second copy of the cover collision on every client.
+		if (Record.bCover)
+		{
+			continue;
+		}
 		FSRStationPartSnapshot& SnapshotPart = GeometrySnapshot.Parts.AddDefaulted_GetRef();
 		SnapshotPart.Center = (Record.Box.Min + Record.Box.Max) * 0.5f;
 		SnapshotPart.Extent = (Record.Box.Max - Record.Box.Min) * 0.5f;
 		SnapshotPart.bWall = Record.bWall;
 		SnapshotPart.bCover = Record.bCover;
+	}
+	GeometrySnapshot.AirlockDoors.Reset(AirlockDoors.Num());
+	for (int32 Index = 0; Index < AirlockDoors.Num(); ++Index)
+	{
+		if (!AirlockDoors[Index] || !AirlockDoorClosedLocations.IsValidIndex(Index))
+		{
+			continue;
+		}
+		FSRStationAirlockDoorSnapshot& SnapshotDoor = GeometrySnapshot.AirlockDoors.AddDefaulted_GetRef();
+		SnapshotDoor.BaseLocation = AirlockDoorClosedLocations[Index];
+		SnapshotDoor.Yaw = AirlockDoors[Index]->GetComponentRotation().Yaw;
+	}
+	// Send the point lights so clients make their own light parts and run the same flicker.
+	GeometrySnapshot.StationLights.Reset(Lights.Num());
+	const FTransform ToActor = GetActorTransform().Inverse();
+	for (UPointLightComponent* Light : Lights)
+	{
+		if (!Light)
+		{
+			continue;
+		}
+		float BaseIntensity = Light->Intensity;
+		bool bFlicker = false;
+		for (const FFlickerLight& Flicker : FlickerLights)
+		{
+			if (Flicker.Light == Light)
+			{
+				BaseIntensity = Flicker.BaseIntensity;
+				bFlicker = true;
+				break;
+			}
+		}
+		FSRStationLightSnapshot& SnapshotLight = GeometrySnapshot.StationLights.AddDefaulted_GetRef();
+		SnapshotLight.Center = ToActor.TransformPosition(Light->GetComponentLocation());
+		SnapshotLight.Intensity = BaseIntensity;
+		SnapshotLight.Radius = Light->AttenuationRadius;
+		SnapshotLight.Color = Light->GetLightColor();
+		SnapshotLight.bFlicker = bFlicker;
 	}
 	ForceNetUpdate();
 }
