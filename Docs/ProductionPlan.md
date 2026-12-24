@@ -867,6 +867,70 @@ The run checks numbers and spawned actors, not how it looks. Camera shake and tr
 were not seen, because the run is headless. No enemies exist yet, so the shots hit room
 geometry.
 
+### Pistol two-hand hold (done)
+
+`Scripts/Python/edit_weapon_holds.js` (run by `Scripts/build_marine_animations.ps1`) now writes
+a pistol-only set of clips into `Saved/AssetGen/marine_animations/marine_animations_pistol.glb`.
+Each clip takes its body motion from a long-gun source clip. The right hand keeps the source
+grip target, so the weapon stays where it was, and the left arm is re-solved into a two-hand
+wrap at the grip. The left wrist sits 1.0 cm left, 1.0 cm below and 2.0 cm ahead of the right
+wrist (`PISTOL_LEFT_OFFSET = [0.010, -0.010, 0.020]` m, axes: left, up, forward). The left hand
+pose is the sagittal mirror of the right grip hand, so its palm faces the right hand and the
+closed fingers wrap around it. `close_hands_on_weapon.js` and `normalize_shared_skeleton.js`
+then close the fingers and put the clips on the shared 52-bone skeleton.
+
+| New clip | Sequence | Source clip | Right grip target (left, up, forward, m) |
+| --- | --- | --- | --- |
+| `Pistol_Idle` | `AS_Pistol_Idle` | `Idle` | -0.05, -0.18, 0.10 |
+| `Pistol_Walk` | `AS_Pistol_Walk` | `Walk_Fight_Forward_inplace` | -0.05, -0.10, 0.13 |
+| `Pistol_Run` | `AS_Pistol_Run` | `Rifle_Charge_inplace` | -0.05, -0.20, 0.12 |
+| `Pistol_CoverCrouching` | `AS_Pistol_CoverCrouching` | `Crouch_Walk_Left_with_Gun_inplace` | -0.04, -0.04, 0.13 |
+
+The body montages that play these clips are `AM_Idle_Pistol`, `AM_Run_Pistol`,
+`AM_Sprint_Pistol`, `AM_Walk_Pistol`, `AM_CoverCrouching_Pistol` and `AM_CoverStanding_Pistol`.
+The network weapon test plays the pistol body montages on the host and the client copy
+(cases 15 to 19: Idle, Run, Sprint, Walk, CoverCrouching) and both copies pass.
+
+The latest Medium (`line_marine`) weapon hold capture run passed: **PASS (78 checks, 0
+failed)**, saved in `Saved/Logs/WeaponHoldCapture.log`. That run covers the Pistol, Rifle,
+Shotgun and Sniper families and the nine enemy rigs. It is the first run with the four new
+tall-cover lean-out firing checks below. No file named `WeaponHoldCaptureReport.txt` exists;
+the per-tier reports are `Saved/WeaponHoldCapture_<Tier>Report.txt`. The
+`Saved/WeaponHoldCapture_MediumReport.txt` file on disk is from an older run (FAIL, 97 checks,
+7 failed).
+
+Pistol hold numbers from the 78-check run:
+
+- Idle: grip gap 0.00, palm gap 0.81, hand separation 2.45 cm; right hand (14.6, 4.2, 32.0),
+  left hand (16.5, 3.2, 30.8), palm (-12.8, -0.5, -0.6) in the hand frame; weapon axis dot
+  1.00, hand axis dot 0.77; left finger curl 0.05, right finger curl 0.09.
+- Walk and run: left palm gap 0.81 on the walk and 0.87 on the run, curl 0.05; right hand
+  curl 0.09 in both.
+- Sprint: palm gap 0.75, weapon axis dot 1.00, hand axis dot 0.79; right hand (25.4, -1.7,
+  25.3), left hand (27.4, -2.7, 24.1).
+- Standing cover aim loop: hand gap 0.00, palm gap 0.68, curl 0.05 and 0.09; the weapon clears
+  the cover top by 19.5 cm at the edge and 4.3 cm at the centre; bounds Z 149.0 to 179.5 cm,
+  centre 164.3 cm; loop 4.00 s, aim dot 1.000.
+- Crouching cover: palm gap 0.81, body bone delta 28.1.
+- Tall cover low-ready: palm gap 0.81, hand gap 0.00, face gap 42.2 cm, minimum clear 40.9 cm,
+  weapon bounds top Z 155.1 cm, centre Z 139.4 cm.
+
+Tall-cover lean-out firing (new, 4 checks, all PASS): the harness takes `Cover_Wall_D`
+(height 220 cm) in crouching cover, then holds RMB + D to lean out past the edge and fires
+one round. The check passes only when the Marine is still in tall cover, leaning out (lean
+amount 0.60 or more), the shot is not blocked and the weapon fires. All four families reached
+aim 1, lean 1.00 and blocked 0, spent one round, and returned to Idle after the shot.
+
+| Family | Ammo | Pose | Grip gap | Right hand | Left hand | Palm gap | Weapon dot | Hand dot |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Pistol | 14/15 | `Cover_Crouching_Pistol` | 0.00 | (33.6, -0.6, 44.3) | (35.5, -1.6, 43.1) | 0.81 | 1.00 | 0.77 |
+| Rifle | 29/30 | `Cover_Crouching_Rifle` | 2.26 | (34.5, 8.2, 25.6) | (50.5, 8.2, 24.0) | 0.27 | 0.99 | 1.00 |
+| Shotgun | 5/6 | `Cover_Crouching_Shotgun` | 2.26 | (24.4, 3.7, 32.4) | (40.3, 3.7, 30.8) | 0.79 | 0.99 | 1.00 |
+| Sniper | 7/8 | `Cover_Crouching_Sniper` | 2.26 | (29.6, -0.8, 30.5) | (45.5, -0.8, 28.9) | 0.65 | 0.99 | 1.00 |
+
+The pistol keeps the two-hand wrap during the lean: palm gap 0.81, grip gap 0.00, weapon dot
+1.00, hand dot 0.77, palm (-12.8, -0.5, -0.6).
+
 ### Projectile family (M2, first family)
 
 `ASRProjectileWeapon` uses the same base, feedback and tunables as the rifle. A shot spawns
