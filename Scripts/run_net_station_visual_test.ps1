@@ -1,8 +1,8 @@
 # Live co-op check that the client rebuilds the station visuals the same as the host on L_Station.
 # Host runs L_Station?listen (derelict map station, seed 100) and spawns a corporate station at the
 # same seed. It sends the visual signature of both (corridor kit parts, room panel instances, cargo
-# bay shells, alien damage meshes, station props, blood splat meshes, grime meshes and a position
-# hash) to the client, which compares it with its own visual passes rebuilt from the replicated
+# bay shells, reactors, alien damage meshes, station props, blood splat meshes, grime meshes and a
+# position hash) to the client, which compares it with its own visual passes rebuilt from the replicated
 # seed. It also sends the derelict lamp layout
 # (37 lights: world positions, radii, colours, base intensities and the 7 flicker lamp indices) and
 # 41 samples of its 7 flicker lamp brightness taken every 0.2 s over 8 s. The client, in a windowed
@@ -11,8 +11,8 @@
 # lamps change brightness over time and match the host samples at the same server time, and saves
 # one station frame: Saved/StationLightsNetClient.png. With the renderer on (the default for both
 # host and client; -NullRHI gives the old headless host), the host and the client also place a
-# camera at the same four station views (Bridge room, longest X corridor, Cargo bay, airlock
-# blast door) and save one PNG per view: Saved/StationViewHost_<View>.png and
+# camera at the same five station views (Bridge room, longest X corridor, Cargo bay, airlock
+# blast door, reactor room) and save one PNG per view: Saved/StationViewHost_<View>.png and
 # Saved/StationViewClient_<View>.png. The pawns are hidden for these frames. Saves:
 #   Saved/StationVisualSyncHostReport.txt, Saved/StationVisualSyncClientReport.txt,
 #   Saved/StationVisualCheck.txt and the two logs.
@@ -35,7 +35,7 @@ $HostReport = Join-Path $Saved "StationVisualSyncHostReport.txt"
 $ClientReport = Join-Path $Saved "StationVisualSyncClientReport.txt"
 $SummaryPath = Join-Path $Saved "StationVisualCheck.txt"
 $LightFrame = Join-Path $Saved "StationLightsNetClient.png"
-$ViewNames = @("Bridge", "CorridorX", "CargoBay", "AirlockDoor")
+$ViewNames = @("Bridge", "CorridorX", "CargoBay", "AirlockDoor", "Reactor")
 $HostViewFiles = $ViewNames | ForEach-Object { Join-Path $Saved "StationViewHost_$_.png" }
 $ClientViewFiles = $ViewNames | ForEach-Object { Join-Path $Saved "StationViewClient_$_.png" }
 
@@ -49,7 +49,10 @@ $HostArgs = @(
 ) + $HostRenderArgs + @(
     "-SRStationVisualTest", "-port=7777", "-log", "-abslog=`"$HostLog`""
 )
-$ClientRenderArgs = if ($NullRHI) { @("-nullrhi") } else { @("-windowed", "-ResX=1280", "-ResY=720") }
+# Cap the headless client frame rate: without the renderer it runs about 2000 frames a
+# second, which fills the engine's 96 saved-move limit and floods the log with
+# "CreateSavedMove: Hit limit of 96 saved moves" warnings.
+$ClientRenderArgs = if ($NullRHI) { @("-nullrhi", "-ExecCmds=`"t.MaxFPS 30`"") } else { @("-windowed", "-ResX=1280", "-ResY=720") }
 $ClientArgs = @(
     "`"$Project`"", "127.0.0.1:7777", "-game"
 ) + $ClientRenderArgs + @(
@@ -101,6 +104,7 @@ $Problems = New-Object System.Collections.Generic.List[string]
 $HostSteps = @(
     "host derelict station has corridor, room and cargo visuals and no alien damage",
     "host corporate station has corridor, room, cargo and alien damage visuals",
+    "host stations place the reactor at the scan fit",
     "host derelict station has props, blood splats and grime",
     "host corporate station has props and blood splats and no grime",
     "host derelict station lines up 7 flicker lamps",
@@ -110,7 +114,7 @@ if (-not $NullRHI) {
 }
 $ClientSteps = @()
 foreach ($Label in @("derelict", "corporate")) {
-    foreach ($What in @("corridor kit parts", "room panel instances", "cargo bay shells", "alien damage meshes", "station props", "blood splat meshes", "grime meshes")) {
+    foreach ($What in @("corridor kit parts", "room panel instances", "cargo bay shells", "reactor meshes", "alien damage meshes", "station props", "blood splat meshes", "grime meshes")) {
         $ClientSteps += "client $Label $What match the host"
     }
     $ClientSteps += "client $Label station visual signature equals the host"
@@ -137,10 +141,10 @@ foreach ($Pair in @(@("host", $HostText, $HostSteps), @("client", $ClientText, $
         if ($Text -notmatch ("PASS\s+" + [regex]::Escape($Step))) { $Problems.Add("$Side report has no PASS for '$Step'") }
     }
 }
-if ($ClientLogText -notmatch "\[Station\] client rebuilt visual passes from seed 100: \d+ corridor kit parts, \d+ room panel instances, \d+ cargo bay shells, 0 alien damage meshes, [1-9]\d* station props, [1-9]\d* blood splat meshes, [1-9]\d* grime meshes\.") {
+if ($ClientLogText -notmatch "\[Station\] client rebuilt visual passes from seed 100: \d+ corridor kit parts, \d+ room panel instances, \d+ cargo bay shells, 1 reactors, 0 alien damage meshes, [1-9]\d* station props, [1-9]\d* blood splat meshes, [1-9]\d* grime meshes\.") {
     $Problems.Add("client log has no derelict visual rebuild line")
 }
-if ($ClientLogText -notmatch "\[Station\] client rebuilt visual passes from seed 100: \d+ corridor kit parts, \d+ room panel instances, \d+ cargo bay shells, [1-9]\d* alien damage meshes, [1-9]\d* station props, [1-9]\d* blood splat meshes, 0 grime meshes\.") {
+if ($ClientLogText -notmatch "\[Station\] client rebuilt visual passes from seed 100: \d+ corridor kit parts, \d+ room panel instances, \d+ cargo bay shells, 1 reactors, [1-9]\d* alien damage meshes, [1-9]\d* station props, [1-9]\d* blood splat meshes, 0 grime meshes\.") {
     $Problems.Add("client log has no corporate visual rebuild line")
 }
 if ($ClientLogText -notmatch "\[Station\] client rebuilt \d+ lights from replicated geometry \(7 flicker\)\.") {

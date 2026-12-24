@@ -12,7 +12,7 @@ class UWorld;
 /**
  * Client half of the live station visual co-op check on L_Station.
  *
- * The client copy rebuilds the corridor kit, room panels, cargo bay shells, alien damage, station
+ * The client copy rebuilds the corridor kit, room panels, cargo bay shells, reactors, alien damage, station
  * props, blood splats and grime from the replicated seed. It compares its own visual signature
  * (counts and a position hash) with the host signature sent by the host test actor, for the
  * derelict map station and for a corporate station the host spawns at the same seed. It also

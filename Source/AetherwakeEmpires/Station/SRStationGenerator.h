@@ -145,6 +145,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Station")
 	bool bVisualCargoBayPass = true;
 
+	/** Place Biome_Reactor in rooms with the Reactor role at the scanned fit scale and offset. */
+	UPROPERTY(EditAnywhere, Category = "Station")
+	bool bVisualReactorPass = true;
+
 	/** Visual-only review chain with a cross junction and an airlock, staged beside the station. */
 	UPROPERTY(EditAnywhere, Category = "Station")
 	bool bVisualKitReviewPass = false;
@@ -236,6 +240,10 @@ public:
 	const TArray<TObjectPtr<UStaticMeshComponent>>& GetVisualCargoBayMeshes() const { return VisualCargoBayMeshes; }
 	int32 GetVisualCargoBayMeshCount() const { return VisualCargoBayMeshes.Num(); }
 
+	/** Reactor components placed in Reactor rooms. */
+	const TArray<TObjectPtr<UStaticMeshComponent>>& GetVisualReactorMeshes() const { return VisualReactorMeshes; }
+	int32 GetVisualReactorMeshCount() const { return VisualReactorMeshes.Num(); }
+
 	/** Visual-only room floor, ceiling, wall and door-frame panel components. */
 	const TArray<TObjectPtr<UInstancedStaticMeshComponent>>& GetVisualRoomMeshes() const { return VisualRoomMeshes; }
 	int32 GetVisualRoomMeshCount() const { return VisualRoomMeshes.Num(); }
@@ -248,9 +256,9 @@ public:
 
 	/**
 	 * Deterministic summary of the visual passes: corridor kit parts, room panel instances, cargo
-	 * bay shells, alien damage meshes, station props, blood splat meshes, grime meshes and a hash
-	 * of their positions in generator local space. The host and a client that rebuilt the same
-	 * seed produce the same text.
+	 * bay shells, reactors, alien damage meshes, station props, blood splat meshes, grime meshes
+	 * and a hash of their positions in generator local space. The host and a client that rebuilt
+	 * the same seed produce the same text.
 	 */
 	FString GetVisualSignature() const;
 
@@ -295,6 +303,7 @@ protected:
 	void ApplyAirlockDoorPose(UStaticMeshComponent* Door, const FVector& BaseLocation, float Alpha);
 	void AddVisualRoomPass(const SRStation::FLayout& Layout);
 	void AddVisualCargoBayPass(const SRStation::FLayout& Layout);
+	void AddVisualReactorPass(const SRStation::FLayout& Layout);
 	void AddAlienDamagePass(const SRStation::FLayout& Layout);
 	UMaterialInstanceDynamic* GetSurfaceTint(int32 Index);
 	UMaterialInstanceDynamic* GetDamageTint(int32 Index);
@@ -380,6 +389,9 @@ protected:
 	TObjectPtr<UStaticMesh> VisualCargoBayMesh;
 
 	UPROPERTY()
+	TObjectPtr<UStaticMesh> VisualReactorMesh;
+
+	UPROPERTY()
 	TObjectPtr<UStaticMesh> VisualFloorPanelMesh;
 
 	UPROPERTY()
@@ -433,6 +445,9 @@ protected:
 
 	UPROPERTY()
 	TArray<TObjectPtr<UStaticMeshComponent>> VisualCargoBayMeshes;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UStaticMeshComponent>> VisualReactorMeshes;
 
 	UPROPERTY()
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> VisualRoomMeshes;

@@ -33,6 +33,17 @@ namespace
 		return Finder.Succeeded() ? Finder.Object.Get() : nullptr;
 	}
 
+	// Reactor fit from the ReactorFit scan (Saved/ReactorFitScanReport.txt): Biome_Reactor
+	// inside the empty 800 x 800 x 400 reactor room shell. The best fit is uniform scale 1.00
+	// at offset (+40, -40, 0) cm from the shell centre: 8 cm under the wall top and 217 cm to
+	// the nearest shell wall. At that scale the reactor bounds are 246.4 x 286.0 x 392.0 cm.
+	constexpr float ReactorRoomScale = 1.00f;
+	constexpr float ReactorRoomOffsetX = 40.0f;
+	constexpr float ReactorRoomOffsetY = -40.0f;
+	constexpr float ReactorRoomOffsetZ = 0.0f;
+	constexpr float ReactorHalfSizeX = 123.2f;
+	constexpr float ReactorHalfSizeY = 143.0f;
+
 	/** Clear floor spot for the weapon bench or a loot crate in a room. The pick is added to Taken. */
 	FVector PickRoomFixtureSpot(const SRStation::FLayout& Layout, int32 RoomIndex, TArray<FVector>& Taken)
 	{
@@ -203,6 +214,12 @@ ASRStationGenerator::ASRStationGenerator()
 	if (CargoBay.Succeeded())
 	{
 		VisualCargoBayMesh = CargoBay.Object;
+	}
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Reactor(
+		TEXT("/Game/Environment/StationBiomes/SM_Env_Biome_Reactor.SM_Env_Biome_Reactor"));
+	if (Reactor.Succeeded())
+	{
+		VisualReactorMesh = Reactor.Object;
 	}
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> FloorPanel(
 		TEXT("/Game/Environment/StationKit/SM_Env_Station_FloorPanel.SM_Env_Station_FloorPanel"));
@@ -518,6 +535,14 @@ void ASRStationGenerator::ClearParts()
 		}
 	}
 	VisualCargoBayMeshes.Reset();
+	for (UStaticMeshComponent* VisualPart : VisualReactorMeshes)
+	{
+		if (VisualPart)
+		{
+			VisualPart->DestroyComponent();
+		}
+	}
+	VisualReactorMeshes.Reset();
 	for (UStaticMeshComponent* VisualPart : VisualRoomMeshes)
 	{
 		if (VisualPart)
@@ -1429,6 +1454,52 @@ void ASRStationGenerator::AddVisualCargoBayPass(const SRStation::FLayout& Layout
 	}
 }
 
+void ASRStationGenerator::AddVisualReactorPass(const SRStation::FLayout& Layout)
+{
+	if (!bVisualReactorPass)
+	{
+		return;
+	}
+	if (!VisualReactorMesh)
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Station] reactor mesh is missing; reactor pass skipped."));
+		return;
+	}
+	for (const SRStation::FRoom& Room : Layout.Rooms)
+	{
+		if (Room.Role != SRStation::ERoomRole::Reactor)
+		{
+			continue;
+		}
+		const float MinX = SRStation::CellToWorld(Room.Cells.Min.X);
+		const float MaxX = SRStation::CellToWorld(Room.Cells.Max.X + 1);
+		const float MinY = SRStation::CellToWorld(Room.Cells.Min.Y);
+		const float MaxY = SRStation::CellToWorld(Room.Cells.Max.Y + 1);
+		const FVector Center((MinX + MaxX) * 0.5f, (MinY + MaxY) * 0.5f, 0.0f);
+		const FVector Spot =
+			Center + FVector(ReactorRoomOffsetX, ReactorRoomOffsetY, ReactorRoomOffsetZ);
+
+		UStaticMeshComponent* ReactorPart = NewObject<UStaticMeshComponent>(this);
+		if (!ReactorPart)
+		{
+			continue;
+		}
+		ReactorPart->SetupAttachment(Root);
+		ReactorPart->SetStaticMesh(VisualReactorMesh);
+		ReactorPart->SetCollisionProfileName(TEXT("BlockAll"));
+		ReactorPart->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		ReactorPart->SetGenerateOverlapEvents(false);
+		ReactorPart->SetCanEverAffectNavigation(true);
+		ReactorPart->ComponentTags.Add(FName(TEXT("VisualReactor")));
+		ReactorPart->RegisterComponent();
+		ReactorPart->SetWorldLocationAndRotation(
+			GetActorTransform().TransformPosition(Spot),
+			GetActorRotation());
+		ReactorPart->SetWorldScale3D(FVector(ReactorRoomScale));
+		VisualReactorMeshes.Add(ReactorPart);
+	}
+}
+
 FString ASRStationGenerator::GetVisualSignature() const
 {
 	const FTransform ToActor = GetActorTransform().Inverse();
@@ -1448,6 +1519,7 @@ FString ASRStationGenerator::GetVisualSignature() const
 	int32 CorridorParts = 0;
 	int32 RoomInstances = 0;
 	int32 CargoParts = 0;
+	int32 ReactorParts = 0;
 	int32 DamageParts = 0;
 	for (const UStaticMeshComponent* Part : VisualCorridorMeshes)
 	{
@@ -1479,6 +1551,14 @@ FString ASRStationGenerator::GetVisualSignature() const
 		if (Part)
 		{
 			++CargoParts;
+			MixLocation(Part->GetComponentLocation());
+		}
+	}
+	for (const UStaticMeshComponent* Part : VisualReactorMeshes)
+	{
+		if (Part)
+		{
+			++ReactorParts;
 			MixLocation(Part->GetComponentLocation());
 		}
 	}
@@ -1517,8 +1597,8 @@ FString ASRStationGenerator::GetVisualSignature() const
 			MixLocation(Part->GetComponentLocation());
 		}
 	}
-	return FString::Printf(TEXT("corridor=%d room=%d cargo=%d damage=%d props=%d blood=%d grime=%d hash=%08X"),
-		CorridorParts, RoomInstances, CargoParts, DamageParts, PropParts, BloodParts, GrimeParts, Hash);
+	return FString::Printf(TEXT("corridor=%d room=%d cargo=%d reactor=%d damage=%d props=%d blood=%d grime=%d hash=%08X"),
+		CorridorParts, RoomInstances, CargoParts, ReactorParts, DamageParts, PropParts, BloodParts, GrimeParts, Hash);
 }
 
 int32 ASRStationGenerator::GetVisualRoomInstanceCount() const
@@ -2669,6 +2749,13 @@ void ASRStationGenerator::PlaceRoomProps(const SRStation::FLayout& Layout, int32
 			if (FMath::Abs(X - RoomCenterX) < 400.0f + 25.0f + Radius
 				&& FMath::Abs(Y - RoomCenterY) < 400.0f + 25.0f + Radius) return false;
 		}
+		if (Room.Role == SRStation::ERoomRole::Reactor)
+		{
+			// The reactor stands in the room centre at the scanned fit offset. Floor props stay
+			// clear of its footprint.
+			if (FMath::Abs(X - (RoomCenterX + ReactorRoomOffsetX)) < ReactorHalfSizeX + 15.0f + Radius
+				&& FMath::Abs(Y - (RoomCenterY + ReactorRoomOffsetY)) < ReactorHalfSizeY + 15.0f + Radius) return false;
+		}
 		return true;
 	};
 	auto TryFloorProp = [&](EStationProp Prop, FVector* OutSpot, FVector2D Near, float NearRadius) -> bool
@@ -3108,7 +3195,7 @@ void ASRStationGenerator::RebuildVisualPassesFromSeed()
 	// A client does not get the parts, only the seed. Every visual pass is deterministic from
 	// the layout and the generator settings, so the client rebuilds the layout from the
 	// replicated seed and runs the same visual passes as the host: station props, blood splats,
-	// grime, alien damage, corridor kit, room panels and cargo bay shells. The props pass keeps
+	// grime, alien damage, corridor kit, room panels, cargo bay shells and reactors. The props pass keeps
 	// clear of the room battery, weapon bench and loot crate spots, so the client builds the same
 	// spot list from the layout first. The live blast doors are not made here: they come from
 	// GeometrySnapshot.AirlockDoors.
@@ -3122,9 +3209,10 @@ void ASRStationGenerator::RebuildVisualPassesFromSeed()
 	AddVisualCorridorPass(Layout);
 	AddVisualRoomPass(Layout);
 	AddVisualCargoBayPass(Layout);
+	AddVisualReactorPass(Layout);
 	UE_LOG(LogAetherwakeEmpires, Warning,
-		TEXT("[Station] client rebuilt visual passes from seed %d: %d corridor kit parts, %d room panel instances, %d cargo bay shells, %d alien damage meshes, %d station props, %d blood splat meshes, %d grime meshes."),
-		GeometrySnapshot.Seed, VisualCorridorMeshes.Num(), GetVisualRoomInstanceCount(), VisualCargoBayMeshes.Num(), DamageMeshes.Num(),
+		TEXT("[Station] client rebuilt visual passes from seed %d: %d corridor kit parts, %d room panel instances, %d cargo bay shells, %d reactors, %d alien damage meshes, %d station props, %d blood splat meshes, %d grime meshes."),
+		GeometrySnapshot.Seed, VisualCorridorMeshes.Num(), GetVisualRoomInstanceCount(), VisualCargoBayMeshes.Num(), VisualReactorMeshes.Num(), DamageMeshes.Num(),
 		StationPropMeshes.Num(), BloodSplats.Num(), GrimeMeshes.Num());
 }
 
@@ -3783,6 +3871,7 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 	AddKitReviewPass();
 	AddVisualRoomPass(Layout);
 	AddVisualCargoBayPass(Layout);
+	AddVisualReactorPass(Layout);
 
 	// Clients do not build the layout themselves. Send the collision geometry so the floor,
 	// walls, ceilings and cover exist on every copy and a client cannot fall through the map.

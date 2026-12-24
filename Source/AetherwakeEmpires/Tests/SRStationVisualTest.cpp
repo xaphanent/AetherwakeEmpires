@@ -3,6 +3,7 @@
 #include "AetherwakeEmpires.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
@@ -42,11 +43,13 @@ TArray<FSRStationViewShot> FSRStationViewCapture::BuildViewShots(int32 Seed)
 {
 	// The views are picked from the layout alone, so the host and the client build the same list
 	// from the same seed: the Bridge room from one corner, the longest X corridor down its
-	// length, and the Cargo room toward its bay shell. The points follow the station corridor
-	// capture test cameras.
+	// length, the Cargo room toward its bay shell, the airlock blast door down its corridor and
+	// the Reactor room toward the reactor. The points follow the station corridor capture test
+	// cameras.
 	const SRStation::FLayout Layout = SRStation::GenerateLayout(Seed);
 	const SRStation::FRoom* Bridge = nullptr;
 	const SRStation::FRoom* Cargo = nullptr;
+	const SRStation::FRoom* Reactor = nullptr;
 	const SRStation::FCorridor* BestX = nullptr;
 	float BestXLength = 0.0f;
 	for (const SRStation::FRoom& Room : Layout.Rooms)
@@ -58,6 +61,10 @@ TArray<FSRStationViewShot> FSRStationViewCapture::BuildViewShots(int32 Seed)
 		else if (Room.Role == SRStation::ERoomRole::Cargo && !Cargo)
 		{
 			Cargo = &Room;
+		}
+		else if (Room.Role == SRStation::ERoomRole::Reactor && !Reactor)
+		{
+			Reactor = &Room;
 		}
 	}
 	for (const SRStation::FCorridor& Corridor : Layout.Corridors)
@@ -108,6 +115,20 @@ TArray<FSRStationViewShot> FSRStationViewCapture::BuildViewShots(int32 Seed)
 		Shot.LocalCamera = FVector(Center.X - 300.0f, Center.Y, 195.0f);
 		Shot.LocalTarget = FVector(Center.X + 400.0f, Center.Y, 170.0f);
 		Shot.Fov = 88.0f;
+		Shots.Add(Shot);
+	}
+	// Reactor room: stand in one corner and look at the reactor at the scan fit offset
+	// (+40, -40, 0) from the room centre.
+	if (Reactor)
+	{
+		const FVector Min = SRStation::WorldMin(Reactor->Cells);
+		const FVector Max = SRStation::WorldMax(Reactor->Cells);
+		const FVector Center((Min.X + Max.X) * 0.5f, (Min.Y + Max.Y) * 0.5f, 0.0f);
+		FSRStationViewShot Shot;
+		Shot.Name = TEXT("Reactor");
+		Shot.LocalCamera = FVector(Center.X - 520.0f, Center.Y - 520.0f, 200.0f);
+		Shot.LocalTarget = FVector(Center.X + 40.0f, Center.Y - 40.0f, 190.0f);
+		Shot.Fov = 85.0f;
 		Shots.Add(Shot);
 	}
 	// Airlock corridor: stand about 7 m from the blast door, looking along the corridor at
@@ -537,6 +558,47 @@ void ASRStationVisualTest::Tick(float DeltaSeconds)
 		&& CorporateGenerator->GetDamageMeshCount() > 0;
 	Check(bCorporateOk, TEXT("host corporate station has corridor, room, cargo and alien damage visuals"),
 		CorporateSignature);
+	// Both stations carry one reactor in the Reactor room at the scan fit: uniform scale 1.00
+	// at offset (+40, -40, 0) cm from the room centre (Saved/ReactorFitScanReport.txt).
+	{
+		const SRStation::FLayout TestLayout = SRStation::GenerateLayout(VisualTestSeed);
+		const int32 ReactorRoom = TestLayout.FindRoom(SRStation::ERoomRole::Reactor);
+		bool bReactorOk = ReactorRoom != INDEX_NONE;
+		FString ReactorDetail;
+		if (ReactorRoom != INDEX_NONE)
+		{
+			const FVector Min = SRStation::WorldMin(TestLayout.Rooms[ReactorRoom].Cells);
+			const FVector Max = SRStation::WorldMax(TestLayout.Rooms[ReactorRoom].Cells);
+			const FVector Expected((Min.X + Max.X) * 0.5f + 40.0f, (Min.Y + Max.Y) * 0.5f - 40.0f, 0.0f);
+			ASRStationGenerator* Generators[] = { MapGenerator, CorporateGenerator };
+			for (ASRStationGenerator* Generator : Generators)
+			{
+				const TCHAR* Name = Generator == MapGenerator ? TEXT("derelict") : TEXT("corporate");
+				const TArray<TObjectPtr<UStaticMeshComponent>>& Reactors = Generator->GetVisualReactorMeshes();
+				bReactorOk &= Reactors.Num() == 1;
+				if (Reactors.Num() == 1 && Reactors[0])
+				{
+					const FVector Local = Generator->GetActorTransform().InverseTransformPosition(
+						Reactors[0]->GetComponentLocation());
+					const FVector Scale = Reactors[0]->GetComponentScale();
+					const bool bSpotOk = FVector::Dist(Local, Expected) <= 1.0f
+						&& FMath::Abs(Scale.X - 1.0f) <= 0.001f && FMath::Abs(Scale.Y - 1.0f) <= 0.001f
+						&& FMath::Abs(Scale.Z - 1.0f) <= 0.001f;
+					bReactorOk &= bSpotOk;
+					ReactorDetail += FString::Printf(TEXT("%s reactor at (%.0f, %.0f, %.0f) scale %.2f %s; "),
+						Name, Local.X, Local.Y, Local.Z, Scale.X,
+						bSpotOk ? TEXT("equals the scan fit") : TEXT("is off the scan fit"));
+				}
+				else
+				{
+					ReactorDetail += FString::Printf(TEXT("%s %d reactors; "), Name, Reactors.Num());
+				}
+			}
+			ReactorDetail += FString::Printf(TEXT("reactor room centre (%.0f, %.0f), scan fit offset (+40, -40)"),
+				(Min.X + Max.X) * 0.5f, (Min.Y + Max.Y) * 0.5f);
+		}
+		Check(bReactorOk, TEXT("host stations place the reactor at the scan fit"), ReactorDetail);
+	}
 	Check(MapGenerator->GetStationPropCount() > 0 && MapGenerator->GetBloodSplatCount() > 0 && MapGenerator->GetGrimeMeshCount() > 0,
 		TEXT("host derelict station has props, blood splats and grime"),
 		FString::Printf(TEXT("%d station props, %d blood splat meshes, %d grime meshes"),

@@ -31,8 +31,11 @@ $HostArgs = @(
     "`"$Project`"", "`"/Game/Maps/L_Station?listen`"", "-game", "-nullrhi", "-SRStationAirlockTest",
     "-port=7777", "-log", "-abslog=`"$HostLog`""
 )
+# Cap the headless client frame rate: without the renderer it runs about 2000 frames a
+# second, which fills the engine's 96 saved-move limit and floods the log with
+# "CreateSavedMove: Hit limit of 96 saved moves" warnings.
 $ClientArgs = @(
-    "`"$Project`"", "127.0.0.1:7777", "-game", "-nullrhi", "-SRStationAirlockObserver",
+    "`"$Project`"", "127.0.0.1:7777", "-game", "-nullrhi", "-ExecCmds=`"t.MaxFPS 30`"", "-SRStationAirlockObserver",
     "-log", "-abslog=`"$ClientLog`""
 )
 # The host harness reads -SRHostLag / -SRHostLoss and the client observer reads -SRLag / -SRLoss.

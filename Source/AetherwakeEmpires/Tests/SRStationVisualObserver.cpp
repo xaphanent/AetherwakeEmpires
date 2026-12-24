@@ -75,6 +75,7 @@ void ASRStationVisualObserver::CheckGenerator(const FString& Label, ASRStationGe
 		{ TEXT("corridor"), TEXT("corridor kit parts") },
 		{ TEXT("room"), TEXT("room panel instances") },
 		{ TEXT("cargo"), TEXT("cargo bay shells") },
+		{ TEXT("reactor"), TEXT("reactor meshes") },
 		{ TEXT("damage"), TEXT("alien damage meshes") },
 		{ TEXT("props"), TEXT("station props") },
 		{ TEXT("blood"), TEXT("blood splat meshes") },
@@ -206,11 +207,13 @@ void ASRStationVisualObserver::Tick(float DeltaSeconds)
 		// Wait until the client rebuild has filled both stations: the host has corridor kit for both
 		// and alien damage only for the corporate one.
 		const bool bDerelictReady = DerelictGenerator->GetVisualCorridorMeshCount() > 0 && DerelictGenerator->GetVisualRoomMeshCount() > 0
-			&& DerelictGenerator->GetVisualCargoBayMeshCount() > 0 && DerelictGenerator->GetStationPropCount() > 0
+			&& DerelictGenerator->GetVisualCargoBayMeshCount() > 0 && DerelictGenerator->GetVisualReactorMeshCount() > 0
+			&& DerelictGenerator->GetStationPropCount() > 0
 			&& DerelictGenerator->GetBloodSplatCount() > 0 && DerelictGenerator->GetGrimeMeshCount() > 0;
 		// Corporate stations have no grime pass, so their grime count stays zero on both sides.
 		const bool bCorporateReady = CorporateGenerator->GetVisualCorridorMeshCount() > 0 && CorporateGenerator->GetVisualRoomMeshCount() > 0
-			&& CorporateGenerator->GetVisualCargoBayMeshCount() > 0 && CorporateGenerator->GetDamageMeshCount() > 0
+			&& CorporateGenerator->GetVisualCargoBayMeshCount() > 0 && CorporateGenerator->GetVisualReactorMeshCount() > 0
+			&& CorporateGenerator->GetDamageMeshCount() > 0
 			&& CorporateGenerator->GetStationPropCount() > 0 && CorporateGenerator->GetBloodSplatCount() > 0;
 		if (!bDerelictReady || !bCorporateReady)
 		{
