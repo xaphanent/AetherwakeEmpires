@@ -1673,10 +1673,10 @@ void ASRStationGenerator::AddAlienDamagePass(const SRStation::FLayout& Layout)
 UMaterialInstanceDynamic* ASRStationGenerator::GetDerelictSurfaceTint(int32 Index)
 {
 	static const FLinearColor SurfaceColors[] = {
-		FLinearColor(0.17f, 0.11f, 0.075f), // dirty grey-brown floor
-		FLinearColor(0.21f, 0.14f, 0.09f),  // dirty grey-brown ceiling
-		FLinearColor(0.28f, 0.17f, 0.10f),  // stained grey-brown wall
-		FLinearColor(0.36f, 0.15f, 0.06f)   // rusty cover
+		FLinearColor(0.13f, 0.08f, 0.05f),  // dirty grey-brown floor
+		FLinearColor(0.16f, 0.10f, 0.06f),  // dirty grey-brown ceiling
+		FLinearColor(0.22f, 0.13f, 0.075f), // stained grey-brown wall
+		FLinearColor(0.32f, 0.13f, 0.05f)   // rusty cover
 	};
 	if (Index < 0 || Index >= UE_ARRAY_COUNT(SurfaceColors))
 	{
@@ -1688,12 +1688,12 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetDerelictSurfaceTint(int32 Inde
 	}
 	if (!DerelictSurfaceTintMaterials[Index])
 	{
-		DerelictSurfaceTintMaterials[Index] = CreateGritMaterial(SurfaceColors[Index], 0.0f, 0.95f, 1.0f, 0.94f, 0.08f);
+		DerelictSurfaceTintMaterials[Index] = CreateGritMaterial(SurfaceColors[Index], 0.0f, 0.95f, 1.0f, 1.0f, 0.0f);
 		if (DerelictSurfaceTintMaterials[Index])
 		{
 			// The warm rust glow keeps the orange rust readable under the coloured
 			// lamps; the floor sits farthest from them, so its glow is strongest.
-			DerelictSurfaceTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), Index == 0 ? 0.38f : 0.32f);
+			DerelictSurfaceTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), Index == 0 ? 0.86f : 0.74f);
 		}
 		if (!DerelictSurfaceTintMaterials[Index] && TintBaseMaterial)
 		{
@@ -1726,11 +1726,12 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetGrimeTint(int32 Index)
 	}
 	if (!GrimeTintMaterials[Index])
 	{
-		GrimeTintMaterials[Index] = CreateGritMaterial(GrimeColors[Index], 0.0f, 0.95f, 1.0f, 0.95f, 0.0f);
+		GrimeTintMaterials[Index] = CreateGritMaterial(GrimeColors[Index], 0.0f, 0.95f, 1.0f, 1.0f, 0.0f);
 		if (GrimeTintMaterials[Index] && Index <= 1)
 		{
-			// Rust stains glow faintly like the rust on the kit walls.
-			GrimeTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), 0.28f);
+			// Rust stains glow only a little: a strong glow turns the floor streaks
+			// into bright lines that read as neon instead of dirt.
+			GrimeTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), 0.16f);
 		}
 		if (!GrimeTintMaterials[Index] && TintBaseMaterial)
 		{
@@ -1822,22 +1823,30 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetGrimeKitMaterial(UMaterialInte
 	// orange hue under the strongly coloured lamps; the dark pits fade that glow.
 	// The floor atlas mix is 0 so the clean checker tile pattern never shows.
 	static const FLinearColor KitColors[] = {
-		FLinearColor(0.17f, 0.11f, 0.075f), // grimy floor panels
-		FLinearColor(0.21f, 0.14f, 0.09f),  // dirty ceiling panels
-		FLinearColor(0.28f, 0.17f, 0.10f),  // stained wall panels
-		FLinearColor(0.28f, 0.175f, 0.10f), // grimy corridor kit
-		FLinearColor(0.30f, 0.185f, 0.105f)// room shells and cargo bay
+		FLinearColor(0.13f, 0.08f, 0.05f),  // grimy floor panels
+		FLinearColor(0.16f, 0.10f, 0.06f),  // dirty ceiling panels
+		FLinearColor(0.22f, 0.13f, 0.075f), // stained wall panels
+		FLinearColor(0.22f, 0.135f, 0.08f), // grimy corridor kit
+		FLinearColor(0.24f, 0.145f, 0.085f)// room shells and cargo bay
 	};
 	static const float KitTextureStrength[] = { 0.0f, 0.25f, 0.25f, 0.25f, 0.25f };
-	static const float KitRustEmissive[] = { 0.38f, 0.32f, 0.36f, 0.36f, 0.36f };
+	static const float KitRustEmissive[] = { 0.84f, 0.72f, 0.74f, 0.78f, 0.74f };
+	// How much of the kit atlas artwork shows inside the rust. The floor is 0 so
+	// the clean checker tile never shows; walls and the corridor keep the panel
+	// seams at reduced strength so the mottled rust stays in front.
+	static const float KitRustDetail[] = { 0.0f, 0.45f, 0.45f, 0.60f, 0.45f };
 	const int32 RoleIndex = FMath::Clamp(SurfaceRole, 0, 4);
+	// Matte (roughness 1.0, no metallic): the rust is dirt, not polished tile. A
+	// glossy surface lets the coloured lights burn bright seams into the floor
+	// panel relief, which reads as clean tile instead of rust.
 	UMaterialInstanceDynamic* Mid = CreateGritMaterial(KitColors[RoleIndex], KitTextureStrength[RoleIndex],
-		0.95f, 1.0f, 0.94f, 0.08f, Source);
+		0.95f, 1.0f, 1.0f, 0.0f, Source);
 	if (!Mid)
 	{
 		return nullptr;
 	}
 	Mid->SetScalarParameterValue(TEXT("RustEmissive"), KitRustEmissive[RoleIndex]);
+	Mid->SetScalarParameterValue(TEXT("RustDetailStrength"), KitRustDetail[RoleIndex]);
 	GrimeKitSources.Add(Key);
 	GrimeKitMaterials.Add(Mid);
 	return Mid;
@@ -3214,7 +3223,9 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 	// keep normal bright white power and wide coverage without clipping the room surfaces.
 	const float CorridorIntensity = bCorporate ? 8000.0f : 7000.0f;
 	const float CorridorRadius = bCorporate ? 2000.0f : 1100.0f;
-	const float RoomIntensity = bCorporate ? 6000.0f : 14000.0f;
+	// Room pools stay below the corridor wash-out level so the rust reads as orange
+	// metal and not as a blown-out yellow ceiling; the rust glow then carries the hue.
+	const float RoomIntensity = bCorporate ? 6000.0f : 8000.0f;
 	const float RoomRadius = bCorporate ? 2600.0f : 1300.0f;
 
 	auto AddAreaLights = [this](const FVector& Min, const FVector& Max, float Intensity, float Radius, float Spacing, const FLinearColor& Color)
