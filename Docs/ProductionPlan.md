@@ -1248,7 +1248,9 @@ openings, and 582 room panel instances match the room cells (219 floor, 219 ceil
 9 door frame). The audit probes the imported straight, corner, T, cross and airlock mesh triangles
 for portals and compares the rotated portals with the logical corridor cube openings. It also
 probes the door-frame LOD0 triangles and measures a 336.0 x 450.0 cm visible clear opening with
-0.00 cm error.
+0.00 cm error. The airlock blast door audit passes 1/1: the closed door blocks pawns, projectiles
+and aim traces, the door opens 430.0 cm when the Marine is within 380 cm with collision off while
+open, it closes with 0.00 cm error and blocks again, and the open and close audio cues play 1/1.
 
 The corporate capture runs the same corridor audit with corporate lighting and clean surfaces:
 
@@ -1258,10 +1260,13 @@ The corporate capture runs the same corridor audit with corporate lighting and c
 
 Last run: **0 audit failures**; 32 frames, 19 visual corridor meshes, 582 room panels, 157
 collision parts, and the door-frame LOD0 clear opening measured 336.0 x 450.0 cm with 0.00 cm
-error.
+error. The airlock blast door audit passes 1/1: the closed door blocks pawns, projectiles and aim
+traces, the door opens 430.0 cm with collision off while open, it closes with 0.00 cm error and
+blocks again, and the open and close audio cues play 1/1.
 
 The station atmosphere check covers the derelict palette and flicker, corporate white power and
-clean surfaces, alien damage, battery pickups, and the helmet flashlight:
+clean surfaces, alien damage, grimy derelict materials, grime decals, blood splats, interior
+props, battery pickups, and the helmet flashlight:
 
 ```powershell
 .\Scripts\run_station_atmosphere_test.ps1
@@ -1270,8 +1275,60 @@ clean surfaces, alien damage, battery pickups, and the helmet flashlight:
 Last run: **PASS (26 checks, 0 failed)** on seed 100. It placed 37 lights (7 flicker lamps of
 37), 10 battery pickups for 6 rooms and 4 corridors, 325 damage meshes, and 19 visual kit meshes
 with 582 room panels. The light count follows the layout: rooms and straight corridors get lights
-on a 2000 cm grid, and each bent or branching corridor cell gets one light. Corporate stations
-have 0 flicker lamps, while derelict stations flicker about one in five lights.
+on a 2000 cm grid, and each bent or branching corridor cell gets one light. Derelict room lights
+run at 8000 and corridor lights at 7000 with 1100 to 1300 cm radius, so the coloured pools stay
+below the wash-out level and the rust reads as orange metal. Corporate stations have 0 flicker
+lamps, while derelict stations flicker about one in five lights. The same run
+checks the grimy derelict materials, blood splats and interior props; their counts are below.
+
+### Derelict grime, blood splats and interior props (done)
+
+Status: **done**. Derelict stations read as dirty rusty metal; corporate stations stay clean.
+
+The non-marine master `M_SR_Surface` (`Scripts/Python/build_customization_assets.py`) has a rust
+branch with `RustColor` (0.55, 0.11, 0.018), `RustStrength`, `WearStrength` and `RustEmissive`.
+Clean assets leave these at 0 and keep the plain tinted surface. The rust colour is textured
+with the kit atlas detail, so panel seams and embossed plates stay readable inside the rust; a
+second noise (`RustDetailStrength` scales the atlas part) breaks the rust into bright orange
+bloom patches (0.22 to 0.85) and dark brown areas. World-space rust blotches lay the textured
+rust over the base, sparse dark pits fade the rust glow, and a warm rust glow keeps the orange
+rust hue under the green, red, yellow and violet derelict lamps.
+
+For a derelict station, `ASRStationGenerator::ApplyDerelictKitSurface` replaces every material
+slot of the corridor kit, room panels, room shells and cargo bay with a dynamic grime material
+(`GetGrimeKitMaterial`). That material is derived from the kit material itself, so the real kit
+atlas stays in its texture slot: `BaseColorMapStrength` mixes the atlas over the dirty
+grey-brown base colour at 0.25 on the ceiling, wall, corridor and shell panels, and at 0 on the
+floor so the clean checker tile never shows. The atlas artwork inside the rust is scaled by
+`RustDetailStrength`: 0 on floor panels, 0.45 on ceiling, wall and shell panels, and 0.60 on the
+corridor kit. The kit material is matte (roughness 1.0, metallic 0.0), runs rust strength 0.95
+and wear strength 1.0, and its rust glow is 0.72 to 0.84 (ceiling lowest, floor highest). Kit
+parts carry the `GrimeSurface` tag, the kit tag (`GrimeCorridorKit`, `GrimeRoomKit`
+or `GrimeCargoBayKit`) and a role tag (`GrimeFloor`, `GrimeCeiling`, `GrimeWall`, `GrimeCorridor`,
+`GrimeShell`). Collision boxes and rusty covers use a matching grime tint (`RustySurface`,
+`RustyFloor`, `RustyCeiling`, `RustyWall`, `RustyCover`).
+
+Rust and grime decal meshes lie on derelict walls and floors: they have no collision, a dynamic
+grime material and the `GrimeDecal` tag. Blood splats from the invasion sit on walls and floors in
+both station styles: no collision, a dynamic blood tint material, the `BloodSplat` tag, and the
+`BloodOnWall` tag on the wall splats. Every room gets at least two wall splats. Interior props
+are imported prop meshes: each has the `StationProp` tag and one `StationProp_<kind>` tag, no
+collision, and a mesh asset. Wall props stand against the room walls, floor props keep clear of
+door openings, Cargo floor props stay in the ring around the cargo bay shell, and tables place
+their two chairs on the long sides facing the table. The check expects at least 6 props per room
+(36 for 6 rooms) and at least 10 different kinds.
+
+Last atmosphere run on seed 100: **PASS (26 checks, 0 failed)**. Seed 100 holds 6 rooms: Bridge,
+Medical, Engineering, Hangar, Reactor and Cargo.
+
+- Derelict kit materials: 19 of 19 corridor kit meshes and 4 of 4 room kit components use the
+grime material with a valid parent, tag and kit tag. Corporate kit and room panels use the clean
+surface material (19 kit meshes, 582 room panels).
+- Grime decals: 152 on derelict walls and floors, all safe and tagged; corporate stations hold 0.
+- Blood splats: 279 blood meshes with 62 wall splats (minimum 12, two per room), safe and tagged,
+on both derelict and corporate stations.
+- Interior props: 62 props (minimum 36, six per room), 17 kinds, safe and tagged, on both
+derelict and corporate stations.
 
 The station walk check runs the Marine from Bridge to Hangar, then walks the 2500 cm
 Medical-Bridge corridor from door to door and fires one projectile bolt down it with real LMB
@@ -1281,12 +1338,18 @@ input:
 .\Scripts\run_station_walk_test.ps1
 ```
 
-Last run: **14 of 14 PASS** on seed 100. The generator placed 37 lights: all 6 rooms and all 4
+Last run: **17 of 17 PASS** on seed 100. The generator placed 37 lights: all 6 rooms and all 4
 corridors hold a light. The Marine followed the 5,257 cm path from Bridge to Hangar, walked
-5,188 cm and arrived 75 cm from the Hangar centre in 12.2 s. It also walked the 2500 cm
-Medical-Bridge corridor from door to door (2,750 cm in 6.5 s with no outside samples), fired one
-bolt (ammo 16 to 15) along the corridor axis, and the bolt crossed all 2500 cm without leaving
-the corridor before entering the far Medical room.
+5,188 cm and arrived 75 cm from the Hangar centre in 12.2 s. The check then sweeps the Marine
+capsule into the fully closed airlock blast door from the Bridge side. The capsule stopped at
+X -4192.13 cm after 362 cm of the 620 cm sweep, hit the station generator while the door was
+0.00 open, and stayed blocked when the door was 0.25 open (X -4192.13 to -4192.49 cm). Once the
+door reached 0.99 open, the same sweep passed to X -4450 cm with no hit. The Marine then walked
+the 2500 cm Medical-Bridge corridor from door to door (2,750 cm in 6.5 s with no outside
+samples) past the airlock blast door, which opened for the Marine and closed behind him. He then
+fired one bolt (ammo 16 to 15) back down the corridor axis. The bolt flew 1,339 cm inside the
+corridor and hit the closed blast door at X -4238.75 cm (door centre X -4250 cm), with 0 far room
+samples and the door closed at fire and at hit.
 
 A violation here is a layout or geometry rule, not a navmesh result. Nav counts a room overlap, a
 sealed shared wall, a corridor through a room, a room with no door, a door narrower than 200 cm, a
@@ -1314,7 +1377,15 @@ corridor capture probe reads the door-frame mesh LOD0 triangles and confirms the
 opening is 336.0 x 450.0 cm with 0.00 cm error. The seed 100 kit holds 157 collision parts:
 84 walls (75 wall pieces plus the 9 header cubes), 27 cover pieces and 46 floor and ceiling boxes.
 
-Last checked: seed **PASS (31 checks, 0 failed)**, walk **PASS (14 of 14)**, atmosphere
+The airlock blast door in the live corridor cell blocks pawns, projectiles and aim traces while it
+is closed, and its collision turns off while it is fully open. The host checks every player pawn
+for the 380 cm proximity open range. The door positions, the open fraction and the open and close
+audio cues are replicated, so co-op clients see and hear the same door state. The walk check
+sweeps the Marine capsule into the fully closed blast door at X -4192.13 cm (362 cm of a 620 cm
+sweep), checks that the door still blocks at 0.25 open (X -4192.13 to -4192.49 cm), and checks
+that the same sweep passes to X -4450 cm once the door is 0.99 open.
+
+Last checked: seed **PASS (31 checks, 0 failed)**, walk **PASS (17 of 17)**, atmosphere
 **PASS (26 checks, 0 failed)**, corridor capture **0 audit failures**, and corporate capture
 **0 audit failures**.
 

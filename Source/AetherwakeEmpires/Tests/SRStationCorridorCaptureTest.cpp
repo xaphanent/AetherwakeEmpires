@@ -1331,16 +1331,20 @@ int32 ASRStationCorridorCaptureTest::AuditAirlockDoors(ASRStationGenerator* Stat
 			const FVector Scale = Door->GetComponentTransform().GetScale3D();
 			const bool bScaleOk = FMath::IsNearlyEqual(Scale.X, 1.0f, 0.001f)
 				&& FMath::IsNearlyEqual(Scale.Y, 1.0f, 0.001f) && FMath::IsNearlyEqual(Scale.Z, 1.0f, 0.001f);
-			const bool bBlocksPawn = Door->GetCollisionEnabled() != ECollisionEnabled::NoCollision
-				&& Door->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block;
+			const bool bClosed = Door->GetCollisionEnabled() != ECollisionEnabled::NoCollision;
+			const bool bBlocksPawn = bClosed && Door->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block;
+			const bool bBlocksBolt = bClosed && Door->GetCollisionResponseToChannel(ECC_WorldDynamic) == ECR_Block;
+			const bool bBlocksAim = bClosed && Door->GetCollisionResponseToChannel(ECC_Visibility) == ECR_Block;
 			const bool bTagsOk = Door->ComponentTags.Contains(FName(TEXT("VisualAirlockDoor")))
 				&& Door->ComponentTags.Contains(FName(TEXT("AirlockBlastDoor")));
 			const bool bMaterialOk = Door->GetMaterial(0) != nullptr;
-			bPass = bExpectedCell && bMeshOk && bPlaceOk && bScaleOk && bBlocksPawn && bTagsOk && bMaterialOk;
+			bPass = bExpectedCell && bMeshOk && bPlaceOk && bScaleOk && bBlocksPawn && bBlocksBolt
+				&& bBlocksAim && bTagsOk && bMaterialOk;
 			ClosedZ = static_cast<float>(Local.Z);
-			Detail = FString::Printf(TEXT("%s airlock door %d: cell=(%d,%d) mesh=%s local=(%.0f,%.0f,%.2f) scale=(%.3f,%.3f,%.3f) pawnBlock=%s tags=%d material=%s"),
+			Detail = FString::Printf(TEXT("%s airlock door %d: cell=(%d,%d) mesh=%s local=(%.0f,%.0f,%.2f) scale=(%.3f,%.3f,%.3f) pawnBlock=%s boltBlock=%s aimBlock=%s tags=%d material=%s"),
 				bPass ? TEXT("PASS") : TEXT("FAIL"), Index + 1, Cell.X, Cell.Y, *MeshName, Local.X, Local.Y, Local.Z,
 				Scale.X, Scale.Y, Scale.Z, bBlocksPawn ? TEXT("yes") : TEXT("no"),
+				bBlocksBolt ? TEXT("yes") : TEXT("no"), bBlocksAim ? TEXT("yes") : TEXT("no"),
 				bTagsOk ? 1 : 0, bMaterialOk ? TEXT("set") : TEXT("missing"));
 		}
 		else
@@ -1418,13 +1422,16 @@ int32 ASRStationCorridorCaptureTest::AuditAirlockDoors(ASRStationGenerator* Stat
 				Pawn->SetActorLocation(FarLocation, false, nullptr, ETeleportType::TeleportPhysics);
 				Station->Tick(0.5f);
 				const float CloseError = static_cast<float>(FVector::Dist(Doors[Index]->GetComponentLocation(), ClosedLocations[Index]));
-				const bool bBlocksAgain = Doors[Index]->GetCollisionEnabled() != ECollisionEnabled::NoCollision
-					&& Doors[Index]->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block;
+				const bool bCollisionOnAgain = Doors[Index]->GetCollisionEnabled() != ECollisionEnabled::NoCollision;
+				const bool bBlocksAgain = bCollisionOnAgain
+					&& Doors[Index]->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block
+					&& Doors[Index]->GetCollisionResponseToChannel(ECC_WorldDynamic) == ECR_Block
+					&& Doors[Index]->GetCollisionResponseToChannel(ECC_Visibility) == ECR_Block;
 				MaxCloseErrorCm = FMath::Max(MaxCloseErrorCm, CloseError);
 				if (CloseError > 0.1f || !bBlocksAgain)
 				{
 					++Failures;
-					Report.Add(FString::Printf(TEXT("FAIL airlock door: door %d did not close, error %.2f cm, pawnBlock %s"),
+					Report.Add(FString::Printf(TEXT("FAIL airlock door: door %d did not close, error %.2f cm, pawn/bolt/aim block %s"),
 						Index + 1, CloseError, bBlocksAgain ? TEXT("yes") : TEXT("no")));
 				}
 			}
@@ -1583,32 +1590,29 @@ int32 ASRStationCorridorCaptureTest::AuditPlacedKitModules(ASRStationGenerator* 
 		}
 		else
 		{
-			// Derelict stations keep the kit atlas texture under a grimy dynamic instance
-			// whose parent is the kit material instance.
-			const FString ExpectedMaterial = FString::Printf(TEXT("MI_%s"), *MeshName);
-			const FString ExpectedTexture = FString::Printf(TEXT("T_%s_BaseColor"), *MeshName);
+			// Derelict stations use a grimy dynamic instance whose parent is the grime
+			// master M_SR_Surface. The rust and wear noise must be on and the kit atlas
+			// mix low so the clean atlas does not show through.
 			const UMaterial* Master = Mat->GetBaseMaterial();
 			const bool bMasterOk = Master && Master->GetName() == TEXT("M_SR_Surface");
-			FString InstanceName = Mat->GetName();
-			const UMaterialInstance* Instance = Cast<UMaterialInstance>(Mat);
-			bool bGrimeOk = true;
-			if (const UMaterialInstanceDynamic* Mid = Cast<UMaterialInstanceDynamic>(Mat))
+			const UMaterialInstanceDynamic* Mid = Cast<UMaterialInstanceDynamic>(Mat);
+			const bool bGrimeTag = Comp->ComponentTags.Contains(FName(TEXT("GrimeSurface")));
+			bool bNoiseOk = false;
+			bool bAtlasOk = false;
+			if (Mid)
 			{
-				Instance = Mid->Parent ? Cast<UMaterialInstance>(Mid->Parent) : nullptr;
-				InstanceName = Mid->Parent ? Mid->Parent->GetName() : FString(TEXT("none"));
-				bGrimeOk = Instance != nullptr && Comp->ComponentTags.Contains(FName(TEXT("GrimeSurface")));
+				float RustStrength = 0.0f;
+				float WearStrength = 0.0f;
+				float AtlasStrength = 1.0f;
+				Mid->GetScalarParameterValue(FHashedMaterialParameterInfo(FName(TEXT("RustStrength"))), RustStrength);
+				Mid->GetScalarParameterValue(FHashedMaterialParameterInfo(FName(TEXT("WearStrength"))), WearStrength);
+				Mid->GetScalarParameterValue(FHashedMaterialParameterInfo(FName(TEXT("BaseColorMapStrength"))), AtlasStrength);
+				bNoiseOk = RustStrength > 0.0f && WearStrength > 0.0f;
+				bAtlasOk = AtlasStrength <= 0.25f;
 			}
-			const bool bNameOk = InstanceName == ExpectedMaterial;
-			FString TextureName = TEXT("none");
-			if (Instance)
-			{
-				UTexture* BaseTexture = nullptr;
-				const FHashedMaterialParameterInfo TextureInfo(FName(TEXT("BaseColorMap")));
-				Instance->GetTextureParameterValue(TextureInfo, BaseTexture);
-				if (BaseTexture) { TextureName = BaseTexture->GetName(); }
-			}
-			bMaterialOk = bNameOk && bMasterOk && TextureName == ExpectedTexture && bGrimeOk;
-			MaterialNote = FString::Printf(TEXT("%s/%s grime=%d"), *InstanceName, *TextureName, bGrimeOk ? 1 : 0);
+			bMaterialOk = bMasterOk && Mid != nullptr && bGrimeTag && bNoiseOk && bAtlasOk;
+			MaterialNote = FString::Printf(TEXT("%s parent=%s grime=%d noise=%d atlas=%d"), *Mat->GetName(),
+				(Mid && Mid->Parent) ? *Mid->Parent->GetName() : TEXT("none"), bGrimeTag ? 1 : 0, bNoiseOk ? 1 : 0, bAtlasOk ? 1 : 0);
 		}
 		if (bMaterialOk)
 		{
@@ -1943,11 +1947,12 @@ void ASRStationCorridorCaptureTest::BuildShots(const SRStation::FLayout& Layout)
 			const FVector Lateral(-OpenDir.Y, OpenDir.X, 0.0f);
 			FShot JoinShot;
 			JoinShot.Name = TEXT("Kit_Airlock_Join");
-			// Stand in the open corridor neighbour and look diagonally across the seam
-			// where the airlock cell meets the corridor cell. The far side of the airlock
-			// is the closed hull bulkhead, so a camera there only sees a blank wall.
-			JoinShot.CameraPos = Center + OpenDir * 330.0f + Lateral * 150.0f + FVector(0.0f, 0.0f, 15.0f);
-			JoinShot.Target = Center + OpenDir * 250.0f - Lateral * 140.0f + FVector(0.0f, 0.0f, -45.0f);
+			// Stand back in the open corridor neighbour, slightly off the centre line,
+			// and look at the seam plane where the corridor kit ends and the airlock
+			// cell begins. The corridor walls and ceiling frame the portal, the floor
+			// trim marks the join and the hazard-striped blast door sits beyond.
+			JoinShot.CameraPos = Center + OpenDir * 650.0f + Lateral * 45.0f + FVector(0.0f, 0.0f, 15.0f);
+			JoinShot.Target = Center + OpenDir * 250.0f + FVector(0.0f, 0.0f, -5.0f);
 			JoinShot.Fov = 82.0f;
 			Shots.Add(JoinShot);
 			FShot OpenShot = AirlockShot;

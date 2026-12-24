@@ -3377,9 +3377,12 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 		AddBox(FVector(Middle.X, Middle.Y, SRStation::RoomHeightCm + 10.0f), FVector(HalfX, HalfY, 10.0f), false, false);
 		AddAreaLights(Min, Max, RoomIntensity, RoomRadius, 2000.0f, NextLightColor());
 
-		// Door gaps per wall, as world intervals along the wall.
-		TArray<FVector2D> GapsX;
-		TArray<FVector2D> GapsY;
+		// Door gaps for each wall, as world intervals along that wall. A gap belongs only
+		// to the wall the door is on, so the opposite wall stays closed.
+		TArray<FVector2D> GapsMinX;
+		TArray<FVector2D> GapsMaxX;
+		TArray<FVector2D> GapsMinY;
+		TArray<FVector2D> GapsMaxY;
 		const float HalfDoorOpening = SRStation::DoorOpeningWidthCm * 0.5f;
 		const float HalfThickness = SRStation::WallThicknessCm * 0.5f;
 		const float HeaderHeight = FMath::Max(0.0f, SRStation::RoomHeightCm - SRStation::DoorOpeningHeightCm);
@@ -3394,22 +3397,22 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 			if (SRStation::DoorIsOnVerticalWall(Door, Room.Cells))
 			{
 				const float CenterY = (StartY + EndY) * 0.5f;
-				GapsY.Add(FVector2D(CenterY - HalfDoorOpening, CenterY + HalfDoorOpening));
+				const bool bMinXWall = Door.Min.X == Room.Cells.Min.X;
+				(bMinXWall ? GapsMinX : GapsMaxX).Add(FVector2D(CenterY - HalfDoorOpening, CenterY + HalfDoorOpening));
 				if (HeaderHeight > 0.0f)
 				{
-					const float WallX = Door.Min.X == Room.Cells.Min.X ? Min.X : Max.X;
-					AddBox(FVector(WallX, CenterY, HeaderZ),
+					AddBox(FVector(bMinXWall ? Min.X : Max.X, CenterY, HeaderZ),
 						FVector(HalfThickness, HalfDoorOpening, HeaderHalfZ), true, false);
 				}
 			}
 			else
 			{
 				const float CenterX = (StartX + EndX) * 0.5f;
-				GapsX.Add(FVector2D(CenterX - HalfDoorOpening, CenterX + HalfDoorOpening));
+				const bool bMinYWall = Door.Min.Y == Room.Cells.Min.Y;
+				(bMinYWall ? GapsMinY : GapsMaxY).Add(FVector2D(CenterX - HalfDoorOpening, CenterX + HalfDoorOpening));
 				if (HeaderHeight > 0.0f)
 				{
-					const float WallY = Door.Min.Y == Room.Cells.Min.Y ? Min.Y : Max.Y;
-					AddBox(FVector(CenterX, WallY, HeaderZ),
+					AddBox(FVector(CenterX, bMinYWall ? Min.Y : Max.Y, HeaderZ),
 						FVector(HalfDoorOpening, HalfThickness, HeaderHalfZ), true, false);
 				}
 			}
@@ -3446,10 +3449,10 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 			EmitRun(Cursor, AlongEnd);
 		};
 
-		BuildWall(Min.X, Max.X, GapsX, Min.Y, true);
-		BuildWall(Min.X, Max.X, GapsX, Max.Y, true);
-		BuildWall(Min.Y, Max.Y, GapsY, Min.X, false);
-		BuildWall(Min.Y, Max.Y, GapsY, Max.X, false);
+		BuildWall(Min.X, Max.X, GapsMinY, Min.Y, true);
+		BuildWall(Min.X, Max.X, GapsMaxY, Max.Y, true);
+		BuildWall(Min.Y, Max.Y, GapsMinX, Min.X, false);
+		BuildWall(Min.Y, Max.Y, GapsMaxX, Max.X, false);
 	}
 
 	// Cover pieces are live ASRCoverActor actors, so the Marine can snap to them in cover.
