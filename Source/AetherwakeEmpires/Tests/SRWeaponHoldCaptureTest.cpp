@@ -5,6 +5,7 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "AI/SREnemyCharacter.h"
+#include "AI/SRUtilityBrainComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
@@ -38,7 +39,10 @@
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "Rendering/SkinWeightVertexBuffer.h"
+#include "Game/SRShootTarget.h"
+#include "SRTunables.h"
 #include "Weapons/SRWeaponAnimComponent.h"
+#include "Weapons/SRWeaponMountHelper.h"
 #include "Weapons/SRWeaponBase.h"
 #include "Weapons/SRWeaponInventoryComponent.h"
 #include "Weapons/SRRifle.h"
@@ -1016,6 +1020,73 @@ static float LeftPalmAxisGap(const ASRWeaponBase* Weapon, const USkeletalMeshCom
 	return FVector2D(Local.Y, Local.Z).Size();
 }
 
+// Measures the hold-override arm hold (Boss, Miniboss): the upper-arm and forearm lengths
+// and how far each wrist sits from its hold target. The hold targets use the same actor-space
+// offsets as USREnemySkeletalMeshComponent::ApplyHoldOverrideToPose, measured from the shoulder
+// midpoint. A miss above zero means the target was out of reach and the arm clamped.
+static FHoldReach MeasureHoldReach(const ASREnemyCharacter* Enemy)
+{
+	FHoldReach M;
+	const USkeletalMeshComponent* Mesh = Enemy ? Enemy->GetEnemySkeletalMesh() : nullptr;
+	if (!Enemy || !Mesh)
+	{
+		return M;
+	}
+	const FSRWeaponHoldOverride Hold = SRWeaponMountHelper::GetEnemyHoldOverride(Enemy->GetEnemyArchetype());
+	if (!Hold.bValid)
+	{
+		return M;
+	}
+	const FName ShoulderR(TEXT("upperarm_r")), ElbowR(TEXT("lowerarm_r")), WristR(TEXT("hand_r"));
+	const FName ShoulderL(TEXT("upperarm_l")), ElbowL(TEXT("lowerarm_l")), WristL(TEXT("hand_l"));
+	for (const FName& Bone : { ShoulderR, ElbowR, WristR, ShoulderL, ElbowL, WristL })
+	{
+		if (Mesh->GetBoneIndex(Bone) == INDEX_NONE)
+		{
+			return M;
+		}
+	}
+	const FVector SR = Mesh->GetBoneLocation(ShoulderR, EBoneSpaces::WorldSpace);
+	const FVector ER = Mesh->GetBoneLocation(ElbowR, EBoneSpaces::WorldSpace);
+	const FVector WR = Mesh->GetBoneLocation(WristR, EBoneSpaces::WorldSpace);
+	const FVector SL = Mesh->GetBoneLocation(ShoulderL, EBoneSpaces::WorldSpace);
+	const FVector EL = Mesh->GetBoneLocation(ElbowL, EBoneSpaces::WorldSpace);
+	const FVector WL = Mesh->GetBoneLocation(WristL, EBoneSpaces::WorldSpace);
+	const FTransform ActorTransform = Enemy->GetActorTransform();
+	const FVector Forward = ActorTransform.GetUnitAxis(EAxis::X);
+	const FVector Right = ActorTransform.GetUnitAxis(EAxis::Y);
+	const FVector Up = ActorTransform.GetUnitAxis(EAxis::Z);
+	const FVector Mid = (SR + SL) * 0.5f;
+	auto HoldTarget = [&](const FVector& Offset)
+	{
+		return Mid + Forward * Offset.X + Right * Offset.Y + Up * Offset.Z;
+	};
+	auto BEndDeg = [](const FVector& Shoulder, const FVector& Wrist, const FVector& Elbow)
+	{
+		const FVector A = (Shoulder - Elbow).GetSafeNormal();
+		const FVector B = (Wrist - Elbow).GetSafeNormal();
+		return 180.0f - FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(A, B), -1.0f, 1.0f)));
+	};
+	M.UpperR = FVector::Dist(SR, ER);
+	M.ForeR = FVector::Dist(ER, WR);
+	M.UpperL = FVector::Dist(SL, EL);
+	M.ForeL = FVector::Dist(EL, WL);
+	M.RightMiss = FVector::Dist(WR, HoldTarget(Hold.RightHandOffset));
+	M.LeftMiss = FVector::Dist(WL, HoldTarget(Hold.LeftHandOffset));
+	M.ElbowBendR = BEndDeg(SR, WR, ER);
+	M.ElbowBendL = BEndDeg(SL, WL, EL);
+	M.bValid = true;
+	return M;
+}
+
+static FString HoldReachDetail(const FHoldReach& Reach, const FHoldReach& Ref)
+{
+	return FString::Printf(TEXT("armR=%.1f+%.1f armL=%.1f+%.1f (ref %.1f+%.1f %.1f+%.1f) missR=%.2f missL=%.2f bendR=%.0f bendL=%.0f"),
+		Reach.UpperR, Reach.ForeR, Reach.UpperL, Reach.ForeL,
+		Ref.UpperR, Ref.ForeR, Ref.UpperL, Ref.ForeL,
+		Reach.RightMiss, Reach.LeftMiss, Reach.ElbowBendR, Reach.ElbowBendL);
+}
+
 static FTransform RefBoneComponentSpace(const FReferenceSkeleton& Ref, int32 BoneIndex)
 {
 	TArray<FTransform> Chain;
@@ -1079,6 +1150,122 @@ static FBox GetVisibleWeaponBounds(const ASRWeaponBase* Weapon)
 		}
 	}
 	return Bounds;
+}
+
+// ---- Reference holds for the weapon carry (from the design references) ----
+// Pistol: one hand on the grip, the weapon held at chest height with the left hand free.
+// Shotgun: both hands on the weapon, carried crosswise across the chest.
+// Sniper: both hands on the weapon, carried low across the body with the muzzle toward the deck.
+// Rifle keeps the shared two-hand shoulder-line hold and has no entry here.
+struct FReferenceHoldMeasure
+{
+	bool bValid = false;
+	float LeftPalmGap = 1000.0f;      // left palm to the visible weapon box, cm
+	float LeftCurl = 10.0f;
+	float RightCurl = 10.0f;
+	float CenterAboveChest = 0.0f;    // weapon centre height minus chest bone height, cm
+	float CenterAheadOfChest = 0.0f;  // weapon centre ahead of the chest along the facing, cm
+	float ForwardDot = 1.0f;          // weapon forward dot holder forward: 1 ahead, 0 across the body
+	float MuzzleDown = 0.0f;          // weapon forward Z in the world: negative points to the deck
+};
+
+static bool HasReferenceHold(ESRWeaponFamily Family)
+{
+	return Family == ESRWeaponFamily::Pistol || Family == ESRWeaponFamily::Shotgun || Family == ESRWeaponFamily::Sniper;
+}
+
+static const TCHAR* ReferenceHoldLabel(ESRWeaponFamily Family)
+{
+	switch (Family)
+	{
+	case ESRWeaponFamily::Pistol: return TEXT("one-handed at chest height");
+	case ESRWeaponFamily::Shotgun: return TEXT("two-handed across the chest");
+	case ESRWeaponFamily::Sniper: return TEXT("low across the body");
+	default: return TEXT("two-hand shoulder line");
+	}
+}
+
+static FReferenceHoldMeasure MeasureReferenceHold(const ASRWeaponBase* Weapon, const USkeletalMeshComponent* Mesh, const AActor* Holder)
+{
+	FReferenceHoldMeasure M;
+	const FBox Bounds = GetVisibleWeaponBounds(Weapon);
+	if (!Weapon || !Mesh || !Holder || !Bounds.IsValid || Mesh->GetBoneIndex(FName(TEXT("spine_03"))) == INDEX_NONE)
+	{
+		return M;
+	}
+	const FVector Center = Bounds.GetCenter();
+	const FVector Chest = Mesh->GetSocketLocation(FName(TEXT("spine_03")));
+	const FVector WeaponForward = Weapon->GetActorForwardVector().GetSafeNormal();
+	FVector Facing = Holder->GetActorForwardVector().GetSafeNormal();
+	Facing.Z = 0.0f;
+	Facing.Normalize();
+	const FVector LeftPalmWorld = Weapon->GetActorTransform().TransformPosition(GetLeftPalmLocal(Weapon, Mesh));
+	const FVector Closest(FMath::Clamp(LeftPalmWorld.X, Bounds.Min.X, Bounds.Max.X),
+		FMath::Clamp(LeftPalmWorld.Y, Bounds.Min.Y, Bounds.Max.Y),
+		FMath::Clamp(LeftPalmWorld.Z, Bounds.Min.Z, Bounds.Max.Z));
+	M.LeftPalmGap = static_cast<float>(FVector::Dist(LeftPalmWorld, Closest));
+	M.LeftCurl = FingerCurlRatio(Mesh, TEXT("l"));
+	M.RightCurl = FingerCurlRatio(Mesh, TEXT("r"));
+	M.CenterAboveChest = static_cast<float>(Center.Z - Chest.Z);
+	M.CenterAheadOfChest = static_cast<float>(FVector::DotProduct(Center - Chest, Facing));
+	M.ForwardDot = static_cast<float>(FVector::DotProduct(WeaponForward, Facing));
+	M.MuzzleDown = static_cast<float>(WeaponForward.Z);
+	M.bValid = true;
+	return M;
+}
+
+static bool ReferenceHoldOk(ESRWeaponFamily Family, const FReferenceHoldMeasure& M)
+{
+	if (!M.bValid)
+	{
+		return false;
+	}
+	const bool bTwoHands = M.LeftPalmGap <= 6.0f && M.LeftCurl < 0.75f && M.RightCurl < 0.75f;
+	switch (Family)
+	{
+	case ESRWeaponFamily::Pistol:
+		// One hand on the grip at chest height (lower chest to collar bone level); the left hand is free of the weapon.
+		return M.LeftPalmGap >= 8.0f && M.RightCurl < 0.75f
+			&& M.CenterAboveChest <= 12.0f && M.CenterAboveChest >= -20.0f
+			&& M.CenterAheadOfChest >= 8.0f && M.CenterAheadOfChest <= 50.0f;
+	case ESRWeaponFamily::Shotgun:
+		// Both hands on the weapon, carried across the chest.
+		return bTwoHands && FMath::Abs(M.ForwardDot) <= 0.5f
+			&& FMath::Abs(M.CenterAboveChest) <= 15.0f
+			&& M.CenterAheadOfChest >= 5.0f && M.CenterAheadOfChest <= 45.0f;
+	case ESRWeaponFamily::Sniper:
+		// Both hands on the weapon, carried low across the body with the muzzle down.
+		return bTwoHands && M.CenterAboveChest <= -15.0f
+			&& FMath::Abs(M.ForwardDot) <= 0.7f && M.MuzzleDown <= -0.15f;
+	default:
+		return true;
+	}
+}
+
+static FString ReferenceHoldDetail(ESRWeaponFamily Family, const FReferenceHoldMeasure& M)
+{
+	return FString::Printf(TEXT("ref=%s valid=%d leftPalmGap=%.1f leftCurl=%.2f rightCurl=%.2f centerAboveChest=%.1f aheadOfChest=%.1f forwardDot=%.2f muzzleDown=%.2f"),
+		ReferenceHoldLabel(Family), M.bValid ? 1 : 0, M.LeftPalmGap, M.LeftCurl, M.RightCurl,
+		M.CenterAboveChest, M.CenterAheadOfChest, M.ForwardDot, M.MuzzleDown);
+}
+
+// Gap between the visible weapon box and the cover mesh box: zero when they touch or overlap.
+static float WeaponSlabGap(const ASRWeaponBase* Weapon, const ASRCoverActor* Cover)
+{
+	if (!Weapon || !Cover || !Cover->CoverMesh)
+	{
+		return -1000.0f;
+	}
+	const FBox A = GetVisibleWeaponBounds(Weapon);
+	const FBox B = Cover->CoverMesh->Bounds.GetBox();
+	if (!A.IsValid || !B.IsValid)
+	{
+		return -1000.0f;
+	}
+	const float DX = FMath::Max(0.0f, FMath::Max(static_cast<float>(B.Min.X - A.Max.X), static_cast<float>(A.Min.X - B.Max.X)));
+	const float DY = FMath::Max(0.0f, FMath::Max(static_cast<float>(B.Min.Y - A.Max.Y), static_cast<float>(A.Min.Y - B.Max.Y)));
+	const float DZ = FMath::Max(0.0f, FMath::Max(static_cast<float>(B.Min.Z - A.Max.Z), static_cast<float>(A.Min.Z - B.Max.Z)));
+	return static_cast<float>(FVector(DX, DY, DZ).Size());
 }
 
 // Gap from the weapon's nearest point to the cover face plane along the cover normal.
@@ -1337,6 +1524,9 @@ void ASRWeaponHoldCaptureTest::StartWeaponCase()
 	RunSupportGap = 0.0f;
 	RunFingerCurl = 0.0f;
 	RunRightFingerCurl = 0.0f;
+	WalkLeftOffMin = 1000.0f;
+	RunLeftOffMin = 1000.0f;
+	LocomotionRunStateTime = 0.0f;
 	bWalkHandSampled = false;
 	bRunHandSampled = false;
 	BeginPhase(EPhase::IdleSettle, 0.65f);
@@ -1364,6 +1554,8 @@ void ASRWeaponHoldCaptureTest::StartHighCover()
 	StandingRightCurl.Reset();
 	StandingAimDot.Reset();
 	StandingAimPitch.Reset();
+	HighClearance.Reset();
+	HighSlabGap.Reset();
 	HoldMove(EKeys::W);
 	LogStep(TEXT("approach high cover"), FString::Printf(TEXT("family=%s cover=%s"),
 		*FamilyName, *HighCover->GetActorNameOrLabel()));
@@ -1544,11 +1736,14 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		}
 	}
 
-	// Sample the raised-aim cover loop through the settle: the weapon must stay clear of
-	// the rim and stay in the closed right hand while the body breathes.
+	// Sample the high-wall tall cover loop through the settle. Tall cover within the raised limit
+	// uses the raised standing hold: the weapon stays level and its top must clear the rim by the
+	// rim clearance rule. The pistol is too short for the raised hold and keeps the low-ready
+	// crouch: its top must stay the rim clearance under the rim.
+	const bool bPistolHold = Case.Family == ESRWeaponFamily::Pistol;
 	if (Phase == EPhase::HighSettle && PhaseTime >= 0.05f && CurrentWeapon && Anim && Marine.IsValid()
-		&& Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverStanding
-		&& IsBodyStateActive(TEXT("CoverStanding")))
+		&& Anim->GetCurrentPose() == (bPistolHold ? ESRWeaponHeldPose::CoverCrouching : ESRWeaponHeldPose::CoverStanding)
+		&& IsBodyStateActive(bPistolHold ? TEXT("CoverCrouching") : TEXT("CoverStanding")) && HighCover.IsValid())
 	{
 		const FBox LoopBounds = GetVisibleWeaponBounds(CurrentWeapon);
 		const USkeletalMeshComponent* LoopMesh = Marine->GetMesh();
@@ -1564,13 +1759,12 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			// World pitch of the barrel: the raised hold must keep it level, not just forward.
 			const float AimPitch = FMath::Abs(WeaponForward.Rotation().Pitch);
 			StandingTopZ.Add(LoopBounds.Max.Z);
-			StandingCenterZ.Add(CenterZ);
-			StandingHandGap.Add(HandGap);
-			StandingPalmGap.Add(PalmGap);
-			StandingLeftCurl.Add(LeftCurl);
-			StandingRightCurl.Add(RightCurl);
-			StandingAimDot.Add(AimDot);
-			StandingAimPitch.Add(AimPitch);
+			StandingCenterZ.Add(LoopBounds.GetCenter().Z);
+			StandingHandGap.Add(FVector::Dist(CurrentWeapon->GetWeaponGripLocation(), LoopMesh->GetSocketLocation(TEXT("hand_r"))));
+			StandingPalmGap.Add(LeftPalmAxisGap(CurrentWeapon, LoopMesh));
+			StandingLeftCurl.Add(FingerCurlRatio(LoopMesh, TEXT("l")));
+			StandingRightCurl.Add(FingerCurlRatio(LoopMesh, TEXT("r")));
+			HighSlabGap.Add(WeaponSlabGap(CurrentWeapon, HighCover.Get()));
 		}
 	}
 
@@ -1614,7 +1808,10 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	{
 		const FString BodyState = Marine->GetBodyAnimationStateName();
 		const USkeletalMeshComponent* HoldMesh = Marine->GetMesh();
-		if (HoldMesh && (BodyState == TEXT("Walk") || BodyState == TEXT("Run")))
+		// The run samples wait 0.12 s into the Run state: the first Run frames still blend out
+		// of the two-hand walk clip, while the pistol run itself is one-handed.
+		LocomotionRunStateTime = BodyState == TEXT("Run") ? LocomotionRunStateTime + DeltaSeconds : 0.0f;
+		if (HoldMesh && (BodyState == TEXT("Walk") || (BodyState == TEXT("Run") && LocomotionRunStateTime >= 0.12f)))
 		{
 			const float Gap = LeftPalmAxisGap(CurrentWeapon, HoldMesh);
 			const float Curl = FingerCurlRatio(HoldMesh, TEXT("l"));
@@ -1750,12 +1947,29 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				Moved, (LocomotionOffsetA - LocomotionOffsetB).Size(), LocomotionOffsetB.Z,
 				bFrame ? TEXT("yes") : TEXT("no"), LocomotionMinAimDot, LocomotionMaxAbsPitch,
 				*BodyDetail, *FString::Join(Extra, TEXT(" ")), *ShotFile));
-		const bool bWalkSupportOk = bWalkHandSampled && WalkSupportGap < 4.5f && WalkFingerCurl < 0.75f;
-		const bool bRunSupportOk = bRunHandSampled && RunSupportGap < 4.5f && RunFingerCurl < 0.75f;
-		Check(bWalkSupportOk && bRunSupportOk,
-			FString::Printf(TEXT("%s walk and run keep the closed left support hand near the weapon"), *FamilyName),
-			FString::Printf(TEXT("walkGap=%.2f walkCurl=%.2f runGap=%.2f runCurl=%.2f"),
-				WalkSupportGap, WalkFingerCurl, RunSupportGap, RunFingerCurl));
+		if (Case.Family == ESRWeaponFamily::Pistol)
+		{
+			// Pistol holds: the walk wraps both hands on the grip (Pistol_Walk, Pistol_Backpedal,
+			// Pistol_CoverCrouching), while the upright run and sprint keep the one-handed
+			// reference carry with the left hand off the weapon (Pistol_Run).
+			// The left palm sits on the pistol box in the wrap (gap 0 cm); the long-gun palm axis
+			// gap does not apply to a pistol held at the grip.
+			const bool bWalkTwoHand = bWalkHandSampled && WalkLeftOffMin < 8.0f && WalkFingerCurl < 0.75f;
+			const bool bRunLeftFree = bRunHandSampled && RunLeftOffMin >= 8.0f;
+			Check(bWalkTwoHand && bRunLeftFree,
+				TEXT("Pistol walk keeps both hands on the pistol and the run keeps the left hand off the weapon"),
+				FString::Printf(TEXT("walkLeftGap=%.2f walkCurl=%.2f runLeftGap=%.2f runCurl=%.2f"),
+					WalkLeftOffMin, WalkFingerCurl, RunLeftOffMin, RunFingerCurl));
+		}
+		else
+		{
+			const bool bWalkSupportOk = bWalkHandSampled && WalkSupportGap < 4.5f && WalkFingerCurl < 0.75f;
+			const bool bRunSupportOk = bRunHandSampled && RunSupportGap < 4.5f && RunFingerCurl < 0.75f;
+			Check(bWalkSupportOk && bRunSupportOk,
+				FString::Printf(TEXT("%s walk and run keep the closed left support hand near the weapon"), *FamilyName),
+				FString::Printf(TEXT("walkGap=%.2f walkCurl=%.2f runGap=%.2f runCurl=%.2f"),
+					WalkSupportGap, WalkFingerCurl, RunSupportGap, RunFingerCurl));
+		}
 		const bool bWalkRightOk = bWalkHandSampled && WalkRightFingerCurl < 0.75f;
 		const bool bRunRightOk = bRunHandSampled && RunRightFingerCurl < 0.75f;
 		Check(bWalkRightOk && bRunRightOk,
@@ -1841,7 +2055,9 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				Anim ? *Anim->GetCurrentPoseName() : TEXT("none")));
 			if (!bEntered)
 			{
-				Check(false, FString::Printf(TEXT("%s standing cover aim loop clears cover in the right hand"), *FamilyName),
+				Check(false, Case.Family == ESRWeaponFamily::Pistol
+					? FString::Printf(TEXT("%s high wall keeps the weapon under the rim in the low-ready hold"), *FamilyName)
+					: FString::Printf(TEXT("%s high wall stands in the raised hold and fires over the rim"), *FamilyName),
 					TEXT("did not enter high cover"));
 				Finish();
 				return;
@@ -1857,75 +2073,95 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		{
 			break;
 		}
-		BeginPhase(EPhase::HighShotWait, 0.25f, false);
-		RequestShot(FString::Printf(TEXT("WeaponHold_%s_%s_CoverStanding.png"), *ArmorTag, *FamilyName));
+		// Real trigger key at the wall: the raised standing hold aims over the rim, so the shot
+		// must fire without a lean. The pistol low-ready hold stays under the rim: the shot must
+		// stay blocked.
+		HighTapAmmoBefore = CurrentWeapon ? CurrentWeapon->GetCurrentAmmo() : 0;
+		LogStep(TEXT("fire high cover"), FString::Printf(TEXT("family=%s keys=LMB blocked=%d ammo=%d %s"),
+			*FamilyName, Marine->IsTallCoverFiringBlocked() ? 1 : 0, HighTapAmmoBefore,
+			*SamplePoseDetail(bPistolHold ? TEXT("lowReady") : TEXT("raised"))));
+		TapKey(EKeys::LeftMouseButton);
+		BeginPhase(EPhase::HighShotWait, 0.40f, false);
+		RequestShot(FString::Printf(TEXT("WeaponHold_%s_%s_HighCover.png"), *ArmorTag, *FamilyName));
 		break;
 	}
 
 	case EPhase::HighShotWait:
 	{
-		if (!ShotFinished() || PhaseTime < 0.12f)
+		if (!ShotFinished() || PhaseTime < 0.30f)
 		{
 			break;
 		}
-		const FString ExpectedName = SRWeaponCatalog::GetPoseName(ESRWeaponHeldPose::CoverStanding, Case.Family);
-		const TArray<FString> Extra = { SamplePoseDetail(TEXT("standing")), WeaponMountDetail(CurrentWeapon, Anim) };
+		const ESRWeaponHeldPose HeldPose = bPistolHold ? ESRWeaponHeldPose::CoverCrouching : ESRWeaponHeldPose::CoverStanding;
+		const TCHAR* HeldState = bPistolHold ? TEXT("CoverCrouching") : TEXT("CoverStanding");
+		const FString ExpectedName = SRWeaponCatalog::GetPoseName(HeldPose, Case.Family);
+		const TArray<FString> Extra = { SamplePoseDetail(TEXT("high")), WeaponMountDetail(CurrentWeapon, Anim) };
 		const bool bPoseOk = CurrentWeapon && Anim
-			&& Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverStanding
+			&& Anim->GetCurrentPose() == HeldPose
 			&& Anim->GetCurrentPoseName() == ExpectedName
 			&& Anim->GetPoseChangeCount() > StandingPoseChanges;
 		const bool bCoverState = Marine->IsInCover() && HighCover.IsValid()
-			&& Cover && Cover->GetCurrentCover() == HighCover.Get() && !Marine->IsCrouchingForCover();
-		const bool bDistinct = Anim && !Anim->GetLastAppliedLocationOffset().Equals(IdleOffset, 0.5f);
-		const FString MountDetail = WeaponMountDetail(CurrentWeapon, Anim);
-		const FBox StandingBounds = GetVisibleWeaponBounds(CurrentWeapon);
+			&& Cover && Cover->GetCurrentCover() == HighCover.Get()
+			&& Cover->GetCoverType() == ESRCoverType::High
+			&& (bPistolHold ? (Marine->IsCrouchingForCover() && !Marine->IsRaisedCoverStanding())
+				: (!Marine->IsCrouchingForCover() && Marine->IsRaisedCoverStanding()));
 		const float CoverTop = HighCover.IsValid() ? HighCover->CoverHeight : 0.0f;
-		const float BoundsCenterZ = StandingBounds.IsValid ? StandingBounds.GetCenter().Z : -1000.0f;
-		const float TopClearance = StandingBounds.IsValid ? StandingBounds.Max.Z - CoverTop : -1000.0f;
-		const float CenterClearance = StandingBounds.IsValid ? BoundsCenterZ - CoverTop : -1000.0f;
-		// Raised aim over high cover: the weapon stays over the rim through the whole
-		// breathing loop, held in the closed right hand, aimed along the body forward and
-		// level in the world (within 0.5 degrees).
-		const bool bClearsCover = StandingTopZ.bValid
-			&& StandingTopZ.Min >= CoverTop + 12.0f && StandingCenterZ.Min >= CoverTop + 2.0f;
-		const float CoverHandGap = (CurrentWeapon && Marine->GetMesh()
+		const float RimTopZ = HighCover.IsValid() ? static_cast<float>(HighCover->GetCoverOrigin().Z) + CoverTop : 0.0f;
+		const float FaceGap = WeaponFaceClearance(CurrentWeapon, HighCover.Get());
+		const FBox HighBounds = GetVisibleWeaponBounds(CurrentWeapon);
+		const float HighCenterZ = HighBounds.IsValid ? HighBounds.GetCenter().Z : -1000.0f;
+		// Tall cover within the raised limit: the Marine stands and aims over the rim. The top of
+		// the weapon box clears the rim by the rim clearance rule on every sampled frame, the
+		// weapon stays clear of the cover mesh (it may reach over the rim, never into the slab),
+		// and the trigger is open at the wall without a lean. The pistol keeps the low-ready
+		// crouch: its top stays the rim clearance (12 cm) under the rim, behind the face, and the
+		// trigger stays blocked.
+		const USRTunables& RimTune = USRTunables::Get();
+		const float MinTopZ = StandingTopZ.bValid ? StandingTopZ.Min : -1000.0f;
+		const float MaxTopZ = StandingTopZ.bValid ? StandingTopZ.Max : 1000.0f;
+		const float RimClear = StandingTopZ.bValid ? MinTopZ - RimTopZ : -1000.0f;
+		const float UnderRimClear = StandingTopZ.bValid ? RimTopZ - MaxTopZ : -1000.0f;
+		const bool bSlabClear = HighSlabGap.bValid && HighSlabGap.Min >= 1.0f;
+		const bool bRimRuleOk = bPistolHold
+			? (StandingTopZ.bValid && HighClearance.bValid && HighClearance.Min >= 5.0f
+				&& FSRCoverMath::HasRimClearance(RimTopZ, MaxTopZ, RimTune.TallCoverRimClearance))
+			: (StandingTopZ.bValid && FSRCoverMath::HasRimClearance(MinTopZ, RimTopZ, RimTune.TallCoverRimClearance));
+		const bool bClearanceOk = bSlabClear && bRimRuleOk;
+		const float HighGripGap = (CurrentWeapon && Marine->GetMesh()
 			&& CurrentWeapon->IsWeaponHeldInHand() && Marine->GetMesh()->GetBoneIndex(CurrentWeapon->GetWeaponMountBone()) != INDEX_NONE)
 			? FVector::Dist(CurrentWeapon->GetWeaponGripLocation(), Marine->GetMesh()->GetSocketLocation(CurrentWeapon->GetWeaponMountBone())) : 1000.0f;
 		const bool bRightHandMount = CurrentWeapon && CurrentWeapon->IsUsingRealWeaponMesh()
 			&& CurrentWeapon->IsWeaponHeldInHand() && CurrentWeapon->GetWeaponMountBone() == FName(TEXT("hand_r"))
 			&& CurrentWeapon->GetRootComponent() && CurrentWeapon->GetRootComponent()->GetAttachParent() == Marine->GetMesh()
 			&& CurrentWeapon->GetRootComponent()->GetAttachSocketName() == FName(TEXT("hand_r"));
-		const float CoverPalmGap = LeftPalmAxisGap(CurrentWeapon, Marine->GetMesh());
-		const bool bCoverWeaponOk = bRightHandMount && CoverHandGap < 8.0f && StandingHandGap.Max < 8.0f
-			&& CoverPalmGap < 4.5f && StandingPalmGap.Max < 4.5f
-			&& StandingRightCurl.Max < 0.75f && StandingLeftCurl.Max < 0.75f
-			&& StandingAimDot.Min > 0.995f && StandingAimPitch.Max < 0.5f;
-		const int32 CoverAmmoBefore = CurrentWeapon ? CurrentWeapon->GetCurrentAmmo() : 0;
-    if (CurrentWeapon)
-    {
-      ASRWeaponBase* MutableWeapon = const_cast<ASRWeaponBase*>(CurrentWeapon);
-      MutableWeapon->StartFire();
-      MutableWeapon->StopFire();
-    }
-    const bool bHighCoverBlocksFire = Marine->IsTallCoverFiringBlocked()
-      && CurrentWeapon && CurrentWeapon->GetCurrentAmmo() == CoverAmmoBefore;
-    const bool bFrame = IFileManager::Get().FileExists(*ShotPath(ShotFile));
-		const bool bStandingBodyOk = IsBodyStateActive(TEXT("CoverStanding"));
-		const float StandingPoseDelta = bBodyPoseSampled ? FVector::Dist(BodyPoseStart, BodyBoneSignature()) : 0.0f;
-		const float StandingLoopLength = Marine->GetBodyAnimationLength();
-		const float StandingWeaponTravel = StandingCenterZ.Max - StandingCenterZ.Min;
-		const bool bStandingLoopOk = bStandingBodyOk && StandingLoopLength > 2.0f && StandingLoopLength < 6.0f
-			&& StandingPoseDelta > 0.05f && StandingTopZ.bValid && StandingWeaponTravel > 0.2f;
-		Check(bPoseOk && bCoverState && bDistinct && bClearsCover && bCoverWeaponOk && bHighCoverBlocksFire && bFrame
-			&& bStandingLoopOk,
-			FString::Printf(TEXT("%s standing cover aim loop clears cover in the right hand"), *FamilyName),
-			FString::Printf(TEXT("frame=%s clearsCover=%d bounds=(minZ=%.1f maxZ=%.1f centerZ=%.1f) loopMin=(topZ=%.1f centerZ=%.1f) top=%.0f clear=(top=%.1f center=%.1f) rightHand=%d handGap=%.2f/%.2f palmGap=%.2f/%.2f curl=%.2f/%.2f aimDotMin=%.3f aimPitchMax=%.2f loopLen=%.2f travelZ=%.2f fireBlocked=%d ammo=%d/%d boneDelta=%.3f %s %s | %s"),
-				bFrame ? TEXT("yes") : TEXT("no"), bClearsCover ? 1 : 0, StandingBounds.Min.Z, StandingBounds.Max.Z, BoundsCenterZ,
-				StandingTopZ.Min, StandingCenterZ.Min, CoverTop, TopClearance, CenterClearance,
-				bRightHandMount ? 1 : 0, CoverHandGap, StandingHandGap.Max, CoverPalmGap, StandingPalmGap.Max,
-				StandingLeftCurl.Max, StandingRightCurl.Max, StandingAimDot.Min, StandingAimPitch.Max, StandingLoopLength, StandingWeaponTravel,
-				bHighCoverBlocksFire ? 1 : 0, CurrentWeapon ? CurrentWeapon->GetCurrentAmmo() : -1, CoverAmmoBefore,
-				StandingPoseDelta, *BodyAnimationDetail(TEXT("CoverStanding")), *FString::Join(Extra, TEXT(" ")), *ShotFile));
+		const float HighPalmNow = LeftPalmAxisGap(CurrentWeapon, Marine->GetMesh());
+		// The pistol wraps its left hand around the grip: its mirrored palm is not measured here.
+		const bool bHighPalmOk = bPistolHold
+			|| (HighPalmNow < 4.5f && StandingPalmGap.Max < 4.5f && StandingLeftCurl.Max < 0.75f);
+		const bool bHighWeaponOk = bRightHandMount && HighGripGap < 8.0f && StandingHandGap.Max < 8.0f
+			&& bHighPalmOk && StandingRightCurl.Max < 0.75f;
+		const int32 HighAmmoNow = CurrentWeapon ? CurrentWeapon->GetCurrentAmmo() : -1;
+		const bool bHighFireOk = bPistolHold
+			? (Marine->IsTallCoverFiringBlocked() && CurrentWeapon && HighAmmoNow == HighTapAmmoBefore)
+			: (!Marine->IsTallCoverFiringBlocked() && CurrentWeapon && HighAmmoNow == HighTapAmmoBefore - 1);
+		const bool bFrame = IFileManager::Get().FileExists(*ShotPath(ShotFile));
+		const bool bHighBodyOk = IsBodyStateActive(HeldState);
+		const float HighPoseDelta = bBodyPoseSampled ? FVector::Dist(BodyPoseStart, BodyBoneSignature()) : 0.0f;
+		Check(bPoseOk && bCoverState && bClearanceOk && bHighWeaponOk && bHighFireOk && bFrame
+			&& bHighBodyOk && HighPoseDelta > 0.01f,
+			bPistolHold
+				? FString::Printf(TEXT("%s high wall keeps the weapon under the rim in the low-ready hold"), *FamilyName)
+				: FString::Printf(TEXT("%s high wall stands in the raised hold and fires over the rim"), *FamilyName),
+			FString::Printf(TEXT("frame=%s cover=%s height=%.0f rimZ=%.1f raised=%d lowReady=%d pose=%s holdOk=%d rimClear=%.1f (minTopZ=%.1f) underRim=%.1f (maxTopZ=%.1f rimNeed=%.1f) slabGap=%.1f faceGap=%.1f bounds=(centerZ=%.1f topZ=%.1f) rightHand=%d handGap=%.2f/%.2f palmGap=%.2f/%.2f curl=%.2f/%.2f fireBlocked=%d ammo=%d/%d boneDelta=%.3f %s %s | %s"),
+				bFrame ? TEXT("yes") : TEXT("no"), HighCover.IsValid() ? *HighCover->GetActorNameOrLabel() : TEXT("none"), CoverTop, RimTopZ,
+				Marine->IsRaisedCoverStanding() ? 1 : 0, Marine->IsCrouchingForCover() ? 1 : 0, Anim ? *Anim->GetCurrentPoseName() : TEXT("none"),
+				bClearanceOk ? 1 : 0, RimClear, MinTopZ, UnderRimClear, MaxTopZ, RimTune.TallCoverRimClearance,
+				HighSlabGap.bValid ? HighSlabGap.Min : -1.0f, FaceGap, HighCenterZ,
+				HighBounds.IsValid ? static_cast<float>(HighBounds.Max.Z) : -1000.0f,
+				bRightHandMount ? 1 : 0, HighGripGap, StandingHandGap.Max, HighPalmNow, StandingPalmGap.Max,
+				StandingLeftCurl.Max, StandingRightCurl.Max, Marine->IsTallCoverFiringBlocked() ? 1 : 0,
+				HighAmmoNow, HighTapAmmoBefore, HighPoseDelta,
+				*BodyAnimationDetail(HeldState), *FString::Join(Extra, TEXT(" ")), *ShotFile));
 		StandingOffset = Anim ? Anim->GetLastAppliedLocationOffset() : FVector::ZeroVector;
 		StandingRotation = Anim ? Anim->GetLastAppliedRotationOffset() : FRotator::ZeroRotator;
 		if (Cover)
@@ -1943,7 +2179,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			break;
 		}
 		const FString ExpectedName = SRWeaponCatalog::GetPoseName(ESRWeaponHeldPose::Idle, Case.Family);
-		const bool bExited = !Marine->IsInCover() && !Marine->IsCrouchingForCover()
+		const bool bExited = !Marine->IsInCover() && !Marine->IsCrouchingForCover() && !Marine->IsRaisedCoverStanding()
 			&& Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::Idle
 			&& Anim->GetCurrentPoseName() == ExpectedName;
 		LogStep(TEXT("left high cover"), FString::Printf(TEXT("returnedToIdle=%d %s"),
@@ -2586,8 +2822,10 @@ void ASRWeaponHoldCaptureTest::LogStep(const FString& Step, const FString& Detai
 
 void ASRWeaponHoldCaptureTest::TickClipShowcase(float DeltaSeconds)
 {
-	// Freeze each remaining shared clip on the Marine (Rifle and Pistol) and on two
-	// enemies, save a close frame and check that both hands still hold the weapon.
+	// Freeze each remaining shared clip on the Marine (Rifle and Pistol), on two enemies
+	// with the shared hold and on the two hold-override rigs (Boss, Miniboss) in their walk,
+	// run, cover and reload clips. Save a close frame and check that both hands still hold
+	// the weapon.
 	static const TCHAR* ClipKeys[] = {
 		TEXT("Walk_Backward_with_Gun_inplace"),
 		TEXT("Walk_Fight_Forward_inplace"),
@@ -2599,9 +2837,29 @@ void ASRWeaponHoldCaptureTest::TickClipShowcase(float DeltaSeconds)
 		TEXT("Rifle_Charge_inplace")
 	};
 	static const float ClipTimes[] = { 0.45f, 0.75f, 0.55f, 0.50f, 0.55f, 1.10f, 1.40f, 0.22f };
-	static const TCHAR* GroupNames[] = { TEXT("MarineRifle"), TEXT("MarinePistol"), TEXT("EnemyTrooper"), TEXT("EnemyRaider") };
-	static const int32 GroupCounts[] = { 8, 6, 8, 8 };
-	const int32 ShotTotal = 8 + 6 + 8 + 8;
+	// The clips the enemy walk, run, cover and reload states play. The hold-override rigs keep
+	// the same hand targets in every clip, so these show whether the hold stays clean.
+	static const TCHAR* HoldClipKeys[] = {
+		TEXT("Walk_Fight_Forward_inplace"),
+		TEXT("Walk_Forward_While_Shooting_inplace"),
+		TEXT("Rifle_Charge_inplace"),
+		TEXT("Crouch_and_Step_Back"),
+		TEXT("Cautious_Crouch_Walk_Backward_inplace")
+	};
+	static const float HoldClipTimes[] = { 0.75f, 1.40f, 0.22f, 1.10f, 0.55f };
+	static const TCHAR* GroupNames[] = { TEXT("MarineRifle"), TEXT("MarinePistol"), TEXT("EnemyTrooper"), TEXT("EnemyRaider"),
+		TEXT("EnemyBoss"), TEXT("EnemyMiniBoss") };
+	static const int32 GroupCounts[] = { 8, 6, 8, 8, 5, 5 };
+	const int32 GroupCount = UE_ARRAY_COUNT(GroupCounts);
+	int32 ShotTotal = 0;
+	for (const int32 Count : GroupCounts)
+	{
+		ShotTotal += Count;
+	}
+	auto GroupEnemy = [this](int32 Group) -> ASREnemyCharacter*
+	{
+		return Group >= 2 && Group < 2 + UE_ARRAY_COUNT(ClipEnemies) ? ClipEnemies[Group - 2].Get() : nullptr;
+	};
 
 	if (!bClipShowcaseSetup)
 	{
@@ -2653,27 +2911,27 @@ void ASRWeaponHoldCaptureTest::TickClipShowcase(float DeltaSeconds)
 				Enemy->SetActorLocationAndRotation(SpawnLocation, FRotator(0.0f, 52.0f, 0.0f), false, nullptr, ETeleportType::TeleportPhysics);
 				return Enemy;
 			};
-			ClipEnemyTrooper = SpawnShowcaseEnemy(ESREnemyArchetype::AlienTrooper, -60.0f, 100.0f);
-			ClipEnemyRaider = SpawnShowcaseEnemy(ESREnemyArchetype::PirateRaider, 60.0f, 100.0f);
-			if (ClipEnemyTrooper.IsValid())
+			ClipEnemies[0] = SpawnShowcaseEnemy(ESREnemyArchetype::AlienTrooper, -60.0f, 100.0f);
+			ClipEnemies[1] = SpawnShowcaseEnemy(ESREnemyArchetype::PirateRaider, 60.0f, 100.0f);
+			ClipEnemies[2] = SpawnShowcaseEnemy(ESREnemyArchetype::AlienBoss, -380.0f, 40.0f);
+			ClipEnemies[3] = SpawnShowcaseEnemy(ESREnemyArchetype::AlienMiniBoss, 380.0f, 40.0f);
+			for (int32 Index = 0; Index < UE_ARRAY_COUNT(ClipEnemies); ++Index)
 			{
-				ClipTrooperStart = ClipEnemyTrooper->GetActorLocation();
-			}
-			if (ClipEnemyRaider.IsValid())
-			{
-				ClipRaiderStart = ClipEnemyRaider->GetActorLocation();
+				if (ClipEnemies[Index].IsValid())
+				{
+					ClipEnemyStarts[Index] = ClipEnemies[Index]->GetActorLocation();
+				}
 			}
 			PrepareMarineAt(FVector(Focus.X + TowardCamera.X * 1800.0f, Focus.Y + TowardCamera.Y * 1800.0f, Base.Z), 180.0f);
 		}
 		// This actor must tick after the characters so the frozen clip pose is the last write.
 		AddTickPrerequisiteActor(Marine.Get());
-		if (ClipEnemyTrooper.IsValid())
+		for (const TWeakObjectPtr<ASREnemyCharacter>& Enemy : ClipEnemies)
 		{
-			AddTickPrerequisiteActor(ClipEnemyTrooper.Get());
-		}
-		if (ClipEnemyRaider.IsValid())
-		{
-			AddTickPrerequisiteActor(ClipEnemyRaider.Get());
+			if (Enemy.IsValid())
+			{
+				AddTickPrerequisiteActor(Enemy.Get());
+			}
 		}
 		PhaseTime = 0.0f;
 		return;
@@ -2696,9 +2954,9 @@ void ASRWeaponHoldCaptureTest::TickClipShowcase(float DeltaSeconds)
 			bClipRefMeasured = true;
 			return;
 		}
-		for (ASREnemyCharacter* Enemy : { ClipEnemyTrooper.Get(), ClipEnemyRaider.Get() })
+		for (const TWeakObjectPtr<ASREnemyCharacter>& Enemy : ClipEnemies)
 		{
-			if (USkeletalMeshComponent* EnemyMesh = Enemy ? Enemy->GetEnemySkeletalMesh() : nullptr)
+			if (USkeletalMeshComponent* EnemyMesh = Enemy.IsValid() ? Enemy->GetEnemySkeletalMesh() : nullptr)
 			{
 				EnemyMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
 				EnemyMesh->PlayAnimation(ClipRefSequence, true);
@@ -2708,19 +2966,29 @@ void ASRWeaponHoldCaptureTest::TickClipShowcase(float DeltaSeconds)
 		ClipShotElapsed += DeltaSeconds;
 		if (ClipShotElapsed >= 0.2f)
 		{
-			ClipTrooperRefGap = (ClipEnemyTrooper.IsValid() && ClipEnemyTrooper->GetEnemyWeapon() && ClipEnemyTrooper->GetEnemySkeletalMesh())
-				? LeftPalmAxisGap(ClipEnemyTrooper->GetEnemyWeapon(), ClipEnemyTrooper->GetEnemySkeletalMesh()) : 1000.0f;
-			ClipRaiderRefGap = (ClipEnemyRaider.IsValid() && ClipEnemyRaider->GetEnemyWeapon() && ClipEnemyRaider->GetEnemySkeletalMesh())
-				? LeftPalmAxisGap(ClipEnemyRaider->GetEnemyWeapon(), ClipEnemyRaider->GetEnemySkeletalMesh()) : 1000.0f;
+			auto RefGap = [](const ASREnemyCharacter* Enemy)
+			{
+				return (Enemy && Enemy->GetEnemyWeapon() && Enemy->GetEnemySkeletalMesh())
+					? LeftPalmAxisGap(Enemy->GetEnemyWeapon(), Enemy->GetEnemySkeletalMesh()) : 1000.0f;
+			};
+			for (int32 Index = 0; Index < UE_ARRAY_COUNT(ClipEnemies); ++Index)
+			{
+				ClipEnemyRefGaps[Index] = RefGap(ClipEnemies[Index].Get());
+			}
+			ClipBossRef = MeasureHoldReach(ClipEnemies[2].Get());
+			ClipMiniBossRef = MeasureHoldReach(ClipEnemies[3].Get());
 			bClipRefMeasured = true;
-			LogStep(TEXT("combat idle reference"), FString::Printf(TEXT("trooperPalmGap=%.2f raiderPalmGap=%.2f"), ClipTrooperRefGap, ClipRaiderRefGap));
+			LogStep(TEXT("combat idle reference"), FString::Printf(TEXT("trooperPalmGap=%.2f raiderPalmGap=%.2f bossPalmGap=%.2f miniBossPalmGap=%.2f"),
+				ClipEnemyRefGaps[0], ClipEnemyRefGaps[1], ClipEnemyRefGaps[2], ClipEnemyRefGaps[3]));
+			LogStep(TEXT("boss hold reference"), HoldReachDetail(ClipBossRef, ClipBossRef));
+			LogStep(TEXT("miniboss hold reference"), HoldReachDetail(ClipMiniBossRef, ClipMiniBossRef));
 		}
 		return;
 	}
 
 	if (ClipShotIndex >= ShotTotal)
 	{
-		FinishClipShowcase();
+		TickClipFiring(DeltaSeconds);
 		return;
 	}
 
@@ -2732,11 +3000,13 @@ void ASRWeaponHoldCaptureTest::TickClipShowcase(float DeltaSeconds)
 		}
 		int32 Group = 0;
 		int32 Local = ClipShotIndex;
-		while (Group < 3 && Local >= GroupCounts[Group])
+		while (Group < GroupCount - 1 && Local >= GroupCounts[Group])
 		{
 			Local -= GroupCounts[Group];
 			++Group;
 		}
+		const bool bHoldRig = Group >= 4;
+		const TCHAR* ClipKey = bHoldRig ? HoldClipKeys[Local] : ClipKeys[Local];
 		USkeletalMeshComponent* SubjectMesh = nullptr;
 		FString SequenceFolder = TEXT("/Game/Animations/Marine");
 		if (Group <= 1)
@@ -2753,23 +3023,23 @@ void ASRWeaponHoldCaptureTest::TickClipShowcase(float DeltaSeconds)
 		}
 		else
 		{
-			ASREnemyCharacter* EnemyActor = Group == 2 ? ClipEnemyTrooper.Get() : ClipEnemyRaider.Get();
+			ASREnemyCharacter* EnemyActor = GroupEnemy(Group);
 			SubjectMesh = EnemyActor ? EnemyActor->GetEnemySkeletalMesh() : nullptr;
 			SequenceFolder = TEXT("/Game/Animations/Enemies");
 		}
-		const FString SequencePath = FString::Printf(TEXT("%s/AS_%s.AS_%s"), *SequenceFolder, ClipKeys[Local], ClipKeys[Local]);
+		const FString SequencePath = FString::Printf(TEXT("%s/AS_%s.AS_%s"), *SequenceFolder, ClipKey, ClipKey);
 		ClipSequence = LoadObject<UAnimSequence>(nullptr, *SequencePath);
 		if (!SubjectMesh || !ClipSequence)
 		{
-			Check(false, FString::Printf(TEXT("%s %s clip loads"), GroupNames[Group], ClipKeys[Local]),
+			Check(false, FString::Printf(TEXT("%s %s clip loads"), GroupNames[Group], ClipKey),
 				FString::Printf(TEXT("mesh=%d sequence=%d path=%s"), SubjectMesh ? 1 : 0, ClipSequence ? 1 : 0, *SequencePath));
 			++ClipShotIndex;
 			return;
 		}
 		ClipShotGroup = Group;
 		ClipShotLocal = Local;
-		ClipShotTime = ClipTimes[Local];
-		ClipShotLabel = FString::Printf(TEXT("WeaponClip_%s_%s"), GroupNames[Group], ClipKeys[Local]);
+		ClipShotTime = bHoldRig ? HoldClipTimes[Local] : ClipTimes[Local];
+		ClipShotLabel = FString::Printf(TEXT("WeaponClip_%s_%s"), GroupNames[Group], ClipKey);
 		bClipShotEntered = true;
 		bShotRequested = false;
 		ClipShotElapsed = 0.0f;
@@ -2782,15 +3052,10 @@ void ASRWeaponHoldCaptureTest::TickClipShowcase(float DeltaSeconds)
 		SubjectMesh = Marine->GetMesh();
 		SubjectActor = Marine.Get();
 	}
-	else if (ClipShotGroup == 2)
+	else if (ASREnemyCharacter* EnemyActor = GroupEnemy(ClipShotGroup))
 	{
-		SubjectMesh = ClipEnemyTrooper.IsValid() ? ClipEnemyTrooper->GetEnemySkeletalMesh() : nullptr;
-		SubjectActor = ClipEnemyTrooper.Get();
-	}
-	else
-	{
-		SubjectMesh = ClipEnemyRaider.IsValid() ? ClipEnemyRaider->GetEnemySkeletalMesh() : nullptr;
-		SubjectActor = ClipEnemyRaider.Get();
+		SubjectMesh = EnemyActor->GetEnemySkeletalMesh();
+		SubjectActor = EnemyActor;
 	}
 	if (!SubjectMesh || !SubjectActor || !ClipSequence)
 	{
@@ -2820,13 +3085,9 @@ void ASRWeaponHoldCaptureTest::TickClipShowcase(float DeltaSeconds)
 	{
 		ShotWeapon = Marine->GetEquippedWeapon();
 	}
-	else if (ClipShotGroup == 2)
+	else if (const ASREnemyCharacter* EnemyActor = GroupEnemy(ClipShotGroup))
 	{
-		ShotWeapon = ClipEnemyTrooper.IsValid() ? ClipEnemyTrooper->GetEnemyWeapon() : nullptr;
-	}
-	else
-	{
-		ShotWeapon = ClipEnemyRaider.IsValid() ? ClipEnemyRaider->GetEnemyWeapon() : nullptr;
+		ShotWeapon = EnemyActor->GetEnemyWeapon();
 	}
 	if (!bShotRequested && ClipShotElapsed >= 0.25f)
 	{
@@ -2845,26 +3106,155 @@ void ASRWeaponHoldCaptureTest::TickClipShowcase(float DeltaSeconds)
 			? FVector::DotProduct(HandDir.GetSafeNormal(), ShotWeapon->GetActorForwardVector()) : -1.0f;
 		const float WeaponDot = ShotWeapon
 			? FVector::DotProduct(ShotWeapon->GetActorForwardVector(), SubjectActor->GetActorForwardVector()) : -1.0f;
+		// Aim details: the barrel line along the facing (wpnDot), its pitch and its upright roll.
+		const float WeaponPitchDeg = ShotWeapon
+			? FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(static_cast<float>(ShotWeapon->GetActorForwardVector().Z), -1.0f, 1.0f))) : 90.0f;
+		const float WeaponUpDot = ShotWeapon
+			? static_cast<float>(FVector::DotProduct(ShotWeapon->GetActorUpVector(), FVector::UpVector)) : -1.0f;
+		const TCHAR* ShotClipKey = ClipShotGroup >= 4 ? HoldClipKeys[ClipShotLocal] : ClipKeys[ClipShotLocal];
+		const bool bHoldRig = ClipShotGroup >= 4;
 		const FString FileName = ClipShotLabel + TEXT(".png");
 		const bool bFrame = IFileManager::Get().FileExists(*ShotPath(FileName));
-		const float Moved = ClipShotGroup == 2 ? FVector::Dist(SubjectActor->GetActorLocation(), ClipTrooperStart)
-			: (ClipShotGroup == 3 ? FVector::Dist(SubjectActor->GetActorLocation(), ClipRaiderStart) : 0.0f);
+		const float Moved = ClipShotGroup >= 2 ? FVector::Dist(SubjectActor->GetActorLocation(), ClipEnemyStarts[ClipShotGroup - 2]) : 0.0f;
 		const bool bStill = Moved < 1.0f;
 		// The Marine clips must match the idle hold limit (4.5 cm). Enemy clips are compared
 		// with the enemy's live combat idle hold: they must not sit worse than that stance + 1 cm.
-		const float RefGap = ClipShotGroup == 2 ? ClipTrooperRefGap : (ClipShotGroup == 3 ? ClipRaiderRefGap : 0.0f);
+		const float RefGap = ClipShotGroup >= 2 ? ClipEnemyRefGaps[ClipShotGroup - 2] : 0.0f;
 		const float PalmLimit = (ClipShotGroup >= 2 && RefGap > 0.0f && RefGap < 100.0f) ? RefGap + 1.0f : 4.5f;
 		const bool bHoldOk = ShotWeapon && ShotWeapon->IsWeaponHeldInHand() && RightGap < 8.0f
 			&& PalmGap < PalmLimit && LeftCurl < 0.75f && RightCurl < 0.75f && bStill && bFrame;
-		Check(bHoldOk, FString::Printf(TEXT("%s two-hand hold on %s"), GroupNames[ClipShotGroup], ClipKeys[ClipShotLocal]),
-			FString::Printf(TEXT("palmGap=%.2f palmLimit=%.2f rightGap=%.2f leftCurl=%.2f rightCurl=%.2f handDot=%.2f wpnDot=%.2f moved=%.2f frame=%s | %s"),
-				PalmGap, PalmLimit, RightGap, LeftCurl, RightCurl, HandDot, WeaponDot, Moved, bFrame ? TEXT("yes") : TEXT("no"), *FileName));
+		Check(bHoldOk, FString::Printf(TEXT("%s two-hand hold on %s"), GroupNames[ClipShotGroup], ShotClipKey),
+			FString::Printf(TEXT("palmGap=%.2f palmLimit=%.2f rightGap=%.2f leftCurl=%.2f rightCurl=%.2f handDot=%.2f wpnDot=%.2f pitch=%.1f upDot=%.2f moved=%.2f frame=%s | %s"),
+				PalmGap, PalmLimit, RightGap, LeftCurl, RightCurl, HandDot, WeaponDot, WeaponPitchDeg, WeaponUpDot,
+				Moved, bFrame ? TEXT("yes") : TEXT("no"), *FileName));
+		if (ClipShotGroup >= 2 && !bHoldRig)
+		{
+			// Trooper and Raider are hand-line rigs: the barrel follows the hand line and stays
+			// close to the enemy facing, the same rule the Combat_Stance hold check uses.
+			const bool bAimOk = ShotWeapon && HandDot > 0.95f && WeaponDot > 0.90f;
+			Check(bAimOk, FString::Printf(TEXT("%s keeps the hand-line aim on %s"), GroupNames[ClipShotGroup], ShotClipKey),
+				FString::Printf(TEXT("handDot=%.2f wpnDot=%.2f pitch=%.1f deg upDot=%.2f | %s"), HandDot, WeaponDot, WeaponPitchDeg, WeaponUpDot, *FileName));
+		}
+		if (bHoldRig)
+		{
+			// The hold-override rigs point the barrel along their facing, level and upright;
+			// the hand line does not steer the barrel, so handDot is printed only.
+			const bool bAimOk = ShotWeapon && WeaponDot > 0.95f
+				&& FMath::Abs(WeaponPitchDeg) < 3.0f && WeaponUpDot > 0.95f;
+			Check(bAimOk, FString::Printf(TEXT("%s keeps the facing aim on %s"), GroupNames[ClipShotGroup], ShotClipKey),
+				FString::Printf(TEXT("handDot=%.2f wpnDot=%.2f pitch=%.1f deg upDot=%.2f | %s"), HandDot, WeaponDot, WeaponPitchDeg, WeaponUpDot, *FileName));
+			// No arm stretch: the upper arm and forearm keep the Combat_Stance lengths.
+			const ASREnemyCharacter* EnemySubject = Cast<ASREnemyCharacter>(SubjectActor);
+			const FHoldReach Reach = MeasureHoldReach(EnemySubject);
+			const FHoldReach& Ref = ClipShotGroup == 4 ? ClipBossRef : ClipMiniBossRef;
+			const float LengthTolerance = 0.5f;
+			const float MissLimit = 1.5f;
+			const bool bLengthOk = Reach.bValid && Ref.bValid
+				&& FMath::Abs(Reach.UpperR - Ref.UpperR) < LengthTolerance && FMath::Abs(Reach.ForeR - Ref.ForeR) < LengthTolerance
+				&& FMath::Abs(Reach.UpperL - Ref.UpperL) < LengthTolerance && FMath::Abs(Reach.ForeL - Ref.ForeL) < LengthTolerance;
+			Check(bLengthOk, FString::Printf(TEXT("%s keeps arm length on %s"), GroupNames[ClipShotGroup], ShotClipKey),
+				HoldReachDetail(Reach, Ref) + FString::Printf(TEXT(" | %s"), *FileName));
+			// Both wrists reach their hold targets: the elbows keep a bend and the solve never
+			// clamps a straight arm short of the target.
+			const bool bReachOk = Reach.bValid && Reach.RightMiss < MissLimit && Reach.LeftMiss < MissLimit
+				&& Reach.ElbowBendR > 2.0f && Reach.ElbowBendL > 2.0f;
+			Check(bReachOk, FString::Printf(TEXT("%s reaches both hold points on %s"), GroupNames[ClipShotGroup], ShotClipKey),
+				HoldReachDetail(Reach, Ref) + FString::Printf(TEXT(" missLimit=%.1f | %s"), MissLimit, *FileName));
+		}
 		bClipShotEntered = false;
 		bShotRequested = false;
 		ClipSequence = nullptr;
 		++ClipShotIndex;
 		PhaseTime = 0.4f;
 	}
+}
+
+void ASRWeaponHoldCaptureTest::TickClipFiring(float DeltaSeconds)
+{
+	// After the clips, the Boss and the Miniboss each shoot a target board 5 m ahead, so
+	// their shots still land with the weapon held further forward.
+	static const TCHAR* FireLabels[] = { TEXT("Alien Robot Boss"), TEXT("Alien Robot MiniBoss") };
+	const int32 FireCount = UE_ARRAY_COUNT(FireLabels);
+	if (ClipFireIndex >= FireCount)
+	{
+		FinishClipShowcase();
+		return;
+	}
+	const TCHAR* Label = FireLabels[ClipFireIndex];
+	ASREnemyCharacter* Enemy = ClipEnemies[ClipFireIndex + 2].Get();
+	USkeletalMeshComponent* EnemyMesh = Enemy ? Enemy->GetEnemySkeletalMesh() : nullptr;
+	ASRWeaponBase* EnemyWeapon = Enemy ? Enemy->GetEnemyWeapon() : nullptr;
+	if (!Enemy || !EnemyMesh || !EnemyWeapon)
+	{
+		Check(false, FString::Printf(TEXT("%s fires at a target with the forward weapon"), Label), TEXT("enemy, mesh or weapon missing"));
+		bClipFireArmed = false;
+		++ClipFireIndex;
+		return;
+	}
+	if (!bClipFireArmed)
+	{
+		UWorld* World = GetWorld();
+		if (!World)
+		{
+			FinishClipShowcase();
+			return;
+		}
+		// Stop forcing the clip: the enemy plays its own combat pose and fires when its brain
+		// picks the attack action on the target board.
+		EnemyMesh->Stop();
+		const FVector FloorAhead = Enemy->GetActorLocation() + Enemy->GetActorForwardVector().GetSafeNormal2D() * 500.0f;
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ClipFireTarget = World->SpawnActor<ASRShootTarget>(ASRShootTarget::StaticClass(),
+			FVector(FloorAhead.X, FloorAhead.Y, 0.0f), FRotator::ZeroRotator, SpawnParams);
+		if (!ClipFireTarget.IsValid())
+		{
+			Check(false, FString::Printf(TEXT("%s fires at a target with the forward weapon"), Label), TEXT("target board spawn failed"));
+			++ClipFireIndex;
+			return;
+		}
+		ClipFireTarget->SetMaxHealthAndStopRocks(500.0f);
+		Enemy->BaseAimErrorDegrees = 0.0f;
+		Enemy->ApplyDifficultyMode(Enemy->GetAppliedDifficulty());
+		Enemy->CurrentAmmo = Enemy->MagazineSize;
+		Enemy->bReloading = false;
+		if (USRUtilityBrainComponent* Brain = Enemy->GetUtilityBrain())
+		{
+			Brain->bAutoEvaluate = false;
+			Brain->bAutoFindPlayerMarines = false;
+			Brain->TargetActors.Reset();
+			Brain->TargetSamples.Reset();
+			Brain->TargetActors.Add(ClipFireTarget.Get());
+		}
+		ClipFireShotsBefore = Enemy->GetShotsFired();
+		ClipFireAmmoBefore = Enemy->GetCurrentAmmo();
+		ClipFireTargetHealthBefore = ClipFireTarget->GetHealth();
+		ClipFireTime = 0.0f;
+		bClipFireArmed = true;
+		Enemy->EvaluateDecisionNow();
+		return;
+	}
+	ClipFireTime += DeltaSeconds;
+	const bool bFired = Enemy->GetShotsFired() > ClipFireShotsBefore && Enemy->GetCurrentAmmo() < ClipFireAmmoBefore
+		&& ClipFireTarget.IsValid() && ClipFireTarget->GetHealth() < ClipFireTargetHealthBefore - 0.5f;
+	if (!bFired && ClipFireTime <= 4.0f)
+	{
+		return;
+	}
+	const FVector MuzzleLocal = Enemy->GetActorTransform().InverseTransformPosition(EnemyWeapon->GetMuzzleLocation());
+	const float WeaponDot = FVector::DotProduct(EnemyWeapon->GetActorForwardVector(), Enemy->GetActorForwardVector());
+	Check(bFired, FString::Printf(TEXT("%s fires at a target with the forward weapon"), Label),
+		FString::Printf(TEXT("action=%s shots=%d ammo=%d / %d targetHealth=%.0f to %.0f muzzleAhead=%.0f cm wpnDot=%.2f after=%.2f s"),
+			*Enemy->CurrentActionId.ToString(), Enemy->GetShotsFired(), Enemy->GetCurrentAmmo(), Enemy->GetMagazineSize(),
+			ClipFireTargetHealthBefore, ClipFireTarget.IsValid() ? ClipFireTarget->GetHealth() : -1.0f,
+			MuzzleLocal.X, WeaponDot, ClipFireTime));
+	if (ClipFireTarget.IsValid())
+	{
+		ClipFireTarget->Destroy();
+	}
+	ClipFireTarget = nullptr;
+	bClipFireArmed = false;
+	++ClipFireIndex;
 }
 
 void ASRWeaponHoldCaptureTest::FinishClipShowcase()

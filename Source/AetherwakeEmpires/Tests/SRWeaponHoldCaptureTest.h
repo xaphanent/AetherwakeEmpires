@@ -13,6 +13,7 @@ class ASRMarineCharacter;
 class ASRWeaponBase;
 class USRWeaponAnimComponent;
 class UAnimSequence;
+class ASRShootTarget;
 class UMaterialInterface;
 class USkeletalMeshComponent;
 
@@ -36,6 +37,24 @@ struct FSampleRange
 		Max = bValid ? FMath::Max(Max, Value) : Value;
 		bValid = true;
 	}
+};
+
+/**
+ * Arm lengths and hold-target reach of a hold-override rig (Boss, Miniboss) in one pose.
+ * Misses are the wrist-to-hold-target distances; a nonzero miss means the two-bone solve
+ * clamped the arm because the target was out of reach.
+ */
+struct FHoldReach
+{
+	float UpperR = 0.0f;
+	float ForeR = 0.0f;
+	float UpperL = 0.0f;
+	float ForeL = 0.0f;
+	float RightMiss = 1000.0f;
+	float LeftMiss = 1000.0f;
+	float ElbowBendR = 0.0f;
+	float ElbowBendL = 0.0f;
+	bool bValid = false;
 };
 
 /**
@@ -139,6 +158,7 @@ protected:
 	void LogStep(const FString& Step, const FString& Detail);
 	void Finish();
 	void TickClipShowcase(float DeltaSeconds);
+	void TickClipFiring(float DeltaSeconds);
 	void FinishClipShowcase();
 
 	TWeakObjectPtr<ASRMarineCharacter> Marine;
@@ -190,6 +210,11 @@ protected:
 	float RunSupportGap = 0.0f;
 	float RunFingerCurl = 0.0f;
 	float RunRightFingerCurl = 0.0f;
+	/** Smallest left-palm distance to the weapon box during walk and run (pistol one-hand check). */
+	float WalkLeftOffMin = 1000.0f;
+	float RunLeftOffMin = 1000.0f;
+	/** Time the locomotion step has held the Run body state (run hold samples wait 0.12 s). */
+	float LocomotionRunStateTime = 0.0f;
 	bool bWalkHandSampled = false;
 	bool bRunHandSampled = false;
 	float SprintMinAimDot = 1.0f;
@@ -204,6 +229,9 @@ protected:
 	FSampleRange StandingRightCurl;
 	FSampleRange StandingAimDot;
 	FSampleRange StandingAimPitch;
+	FSampleRange HighClearance;
+	FSampleRange HighSlabGap;
+	int32 HighTapAmmoBefore = 0;
 	FVector StandingOffset = FVector::ZeroVector;
 	FRotator StandingRotation = FRotator::ZeroRotator;
 	int32 TallPoseChanges = 0;
@@ -228,7 +256,9 @@ protected:
 	TArray<FVector> RiggedEnemyBoneStarts;
 
 	// Optional clip showcase (-SRWeaponClipCapture): freezes each remaining shared weapon
-	// clip on the Marine and on two enemies, saves a close frame and checks the two-hand hold.
+	// clip on the Marine and on two enemies, and the walk, run, cover and reload clips on the
+	// Boss and Miniboss hold-override rigs, saves a close frame and checks the two-hand hold.
+	// It then has the Boss and Miniboss fire at a target board.
 	bool bClipShowcase = false;
 	bool bClipShowcaseSetup = false;
 	bool bClipShotEntered = false;
@@ -240,13 +270,21 @@ protected:
 	FString ClipShotLabel;
 	UPROPERTY()
 	TObjectPtr<UAnimSequence> ClipSequence;
-	TWeakObjectPtr<ASREnemyCharacter> ClipEnemyTrooper;
-	TWeakObjectPtr<ASREnemyCharacter> ClipEnemyRaider;
-	FVector ClipTrooperStart = FVector::ZeroVector;
-	FVector ClipRaiderStart = FVector::ZeroVector;
+	// Showcase enemies in clip group order 2 to 5: Trooper, Raider, Boss, Miniboss.
+	TWeakObjectPtr<ASREnemyCharacter> ClipEnemies[4];
+	FVector ClipEnemyStarts[4] = { FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector };
 	UPROPERTY()
 	TObjectPtr<UAnimSequence> ClipRefSequence;
 	bool bClipRefMeasured = false;
-	float ClipTrooperRefGap = 0.0f;
-	float ClipRaiderRefGap = 0.0f;
+	float ClipEnemyRefGaps[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	FHoldReach ClipBossRef;
+	FHoldReach ClipMiniBossRef;
+	// Firing check after the clips: the Boss and the Miniboss each shoot a target board.
+	int32 ClipFireIndex = 0;
+	bool bClipFireArmed = false;
+	float ClipFireTime = 0.0f;
+	int32 ClipFireShotsBefore = 0;
+	int32 ClipFireAmmoBefore = 0;
+	float ClipFireTargetHealthBefore = 0.0f;
+	TWeakObjectPtr<ASRShootTarget> ClipFireTarget;
 };
