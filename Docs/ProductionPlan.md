@@ -971,7 +971,7 @@ base color was baked for the rig UVs from the MiniBoss 60k remesh texture, place
 `Saved/AssetGen/enemy_rigs/alien_robot_miniboss_rigged.glb`, and imported (PASS). The Medium
 and Heavy reruns of 12-25 then gave **FAIL (112 checks, 9 failed)** with the same nine
 reference-hold failures listed below; the MiniBoss material audit and closeups pass. The nine
-failures were fixed later on 12-25 (see the reference holds note below).
+failures were fixed later on 12-25 (see the reference holds note below). To rerun the MiniBoss bake after a MiniBoss rig re-import, run `node Scripts/Python/transfer_miniboss_texture.js` from the project root, then run `Scripts/import_enemy_assets.ps1`.
 
 Reference holds fixed (12-25). The nine failed checks were Pistol idle, walk and run
 left-hand gap, and sprint; Rifle right-hand position and walk and run support-hand gap;
