@@ -21,14 +21,14 @@
 
 namespace
 {
-	constexpr int32 VisualTestSeed = 100;
+	constexpr int32 ObserverVisualTestSeed = 100;
 	constexpr float LightHistoryIntervalSeconds = 0.03f;
 	constexpr float LightSampleMatchWindowSeconds = 0.12f;
 	constexpr float LightWindowGuardSeconds = 0.2f;
 	constexpr float LightMatchTolerance = 0.03f;
-	constexpr float LightMinFlickerRange = 0.05f;
-	constexpr float LightMinScale = 0.85f;
-	constexpr float LightMaxScale = 1.01f;
+	constexpr float ObserverLightMinFlickerRange = 0.05f;
+	constexpr float ObserverLightMinScale = 0.85f;
+	constexpr float ObserverLightMaxScale = 1.01f;
 	constexpr float LightPositionToleranceCm = 1.0f;
 	constexpr float LightRadiusToleranceCm = 1.0f;
 	constexpr float LightColorTolerance = 0.01f;
@@ -182,11 +182,11 @@ void ASRStationVisualObserver::Tick(float DeltaSeconds)
 	}
 	for (TActorIterator<ASRStationGenerator> It(World); It; ++It)
 	{
-		if (!It->IsCorporate() && !DerelictGenerator && It->GetBuiltSeed() == VisualTestSeed)
+		if (!It->IsCorporate() && !DerelictGenerator && It->GetBuiltSeed() == ObserverVisualTestSeed)
 		{
 			DerelictGenerator = *It;
 		}
-		else if (It->IsCorporate() && !CorporateGenerator && It->GetBuiltSeed() == VisualTestSeed)
+		else if (It->IsCorporate() && !CorporateGenerator && It->GetBuiltSeed() == ObserverVisualTestSeed)
 		{
 			CorporateGenerator = *It;
 		}
@@ -406,7 +406,7 @@ void ASRStationVisualObserver::RunLightChecks(UWorld* World)
 			const float Base = HostBaseIntensities[Lamp];
 			const float Intensity = Light->Intensity;
 			const bool bIntensityOk = FlickerLampSet.Contains(Lamp)
-				? (Intensity >= Base * LightMinScale && Intensity <= Base * LightMaxScale)
+				? (Intensity >= Base * ObserverLightMinScale && Intensity <= Base * ObserverLightMaxScale)
 				: (FMath::Abs(Intensity - Base) <= LightSteadyIntensityTolerance);
 			if (!bIntensityOk)
 			{
@@ -469,8 +469,8 @@ void ASRStationVisualObserver::RunLightChecks(UWorld* World)
 	for (int32 Lamp = 0; Lamp < HostFlickerCount; ++Lamp)
 	{
 		const float Range = ClientMax[Lamp] - ClientMin[Lamp];
-		bClientFlickerOk = bClientFlickerOk && Range >= LightMinFlickerRange
-			&& ClientMin[Lamp] >= LightMinScale && ClientMax[Lamp] <= LightMaxScale;
+		bClientFlickerOk = bClientFlickerOk && Range >= ObserverLightMinFlickerRange
+			&& ClientMin[Lamp] >= ObserverLightMinScale && ClientMax[Lamp] <= ObserverLightMaxScale;
 		ClientFlickerDetail += FString::Printf(TEXT("%slamp%d=%.2f..%.2f(range %.2f)"), Lamp ? TEXT(" ") : TEXT(""),
 			Lamp + 1, ClientMin[Lamp], ClientMax[Lamp], Range);
 	}

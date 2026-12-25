@@ -2069,6 +2069,48 @@ void ASRStationCorridorCaptureTest::BuildShots(const SRStation::FLayout& Layout)
 			Shots.Add(CargoFloor);
 		}
 	}
+	// Close-ups of the rebuilt small props in the rooms. The station generator places
+	// the props, so read their live transforms and view each one from its front.
+	if (ASRStationGenerator* Station = Generator.Get())
+	{
+		struct FPropCloseUp
+		{
+			const TCHAR* Tag;
+			const TCHAR* Name;
+			float Distance;
+			float CameraZ;
+			float TargetZ;
+			float Fov;
+		};
+		static const FPropCloseUp CloseUps[] = {
+			{ TEXT("StationProp_Medkit"), TEXT("Prop_Medkit"), 130.0f, 75.0f, 32.0f, 55.0f },
+			{ TEXT("StationProp_WallTerminal"), TEXT("Prop_WallTerminal"), 165.0f, 150.0f, 143.0f, 58.0f },
+			{ TEXT("StationProp_FloorLamp"), TEXT("Prop_FloorLamp"), 140.0f, 95.0f, 40.0f, 55.0f },
+		};
+		for (const FPropCloseUp& CloseUp : CloseUps)
+		{
+			for (const UStaticMeshComponent* Prop : Station->GetStationPropMeshes())
+			{
+				if (!Prop || !Prop->ComponentTags.Contains(FName(CloseUp.Tag)))
+				{
+					continue;
+				}
+				const FVector PropLocation = Prop->GetComponentLocation();
+				const FVector Facing = Prop->GetForwardVector();
+				FShot CloseUpShot;
+				CloseUpShot.Name = CloseUp.Name;
+				CloseUpShot.CameraPos = FVector(PropLocation.X + Facing.X * CloseUp.Distance,
+					PropLocation.Y + Facing.Y * CloseUp.Distance, CloseUp.CameraZ);
+				CloseUpShot.Target = FVector(PropLocation.X, PropLocation.Y, CloseUp.TargetZ);
+				CloseUpShot.Fov = CloseUp.Fov;
+				Shots.Add(CloseUpShot);
+				UE_LOG(LogAetherwakeEmpires, Warning,
+					TEXT("[StationCorridorCapture] %s at %.0f, %.0f, %.0f, facing yaw %.0f"),
+					CloseUp.Name, PropLocation.X, PropLocation.Y, PropLocation.Z, Facing.Rotation().Yaw);
+				break;
+			}
+		}
+	}
 	if (ASRStationGenerator* Station = Generator.Get())
 	{
 		if (Station->bVisualKitReviewPass && Station->GetKitReviewMeshes().Num() > 0)
@@ -2203,6 +2245,60 @@ void ASRStationCorridorCaptureTest::BuildLightingShots(const SRStation::FLayout&
 			FVector(CenterX, Max.Y - 110.0f, 195.0f), 82.0f, 0, 0);
 		Add(TEXT("Corporate_CorridorY_Down"), FVector(CenterX, Min.Y + 140.0f, 205.0f),
 			FVector(CenterX, Max.Y - 110.0f, 195.0f), 82.0f, 1, 0);
+	}
+	// Remaining derelict rooms: one view per room role besides the Bridge, so the rusty
+	// gritty surfaces show under the coloured lamps. The Cargo room looks at its bay
+	// shell, the Reactor room at the reactor, and the other roles from a corner.
+	TSet<FString> RoomShotNames;
+	for (int32 RoomIndex = 0; RoomIndex < Layout.Rooms.Num(); ++RoomIndex)
+	{
+		const SRStation::FRoom& Room = Layout.Rooms[RoomIndex];
+		if (Room.Role == SRStation::ERoomRole::Bridge)
+		{
+			continue;
+		}
+		const FVector Min = SRStation::WorldMin(Room.Cells);
+		const FVector Max = SRStation::WorldMax(Room.Cells);
+		const FVector Center((Min.X + Max.X) * 0.5f, (Min.Y + Max.Y) * 0.5f, 0.0f);
+		FString Name = FString::Printf(TEXT("Derelict_Room_%s"), SRStation::RoleName(Room.Role));
+		if (RoomShotNames.Contains(Name))
+		{
+			Name = FString::Printf(TEXT("%s_%d"), *Name, RoomIndex);
+		}
+		RoomShotNames.Add(Name);
+		if (Room.Role == SRStation::ERoomRole::Cargo)
+		{
+			Add(Name, FVector(Center.X - 300.0f, Center.Y, 195.0f),
+				FVector(Center.X + 400.0f, Center.Y, 170.0f), 88.0f, 0, 0);
+		}
+		else if (Room.Role == SRStation::ERoomRole::Reactor)
+		{
+			Add(Name, FVector(Center.X - 520.0f, Center.Y - 520.0f, 200.0f),
+				FVector(Center.X + 40.0f, Center.Y - 40.0f, 190.0f), 85.0f, 0, 0);
+		}
+		else
+		{
+			Add(Name, FVector(Min.X + 220.0f, Min.Y + 220.0f, 260.0f),
+				FVector(Max.X - 350.0f, Max.Y - 350.0f, 110.0f), 88.0f, 0, 0);
+		}
+	}
+	// Airlock corridor: stand about 7 m from the blast door and look at it down the corridor.
+	for (const SRStation::FCorridor& Corridor : Layout.Corridors)
+	{
+		if (Corridor.AirlockCells.Num() == 0)
+		{
+			continue;
+		}
+		const FVector Min = SRStation::WorldMin(Corridor.Cells);
+		const FVector Max = SRStation::WorldMax(Corridor.Cells);
+		const bool bAlongX = (Max.X - Min.X) >= (Max.Y - Min.Y);
+		const FVector CellMin = SRStation::WorldMin(SRStation::CellRect(Corridor.AirlockCells[0]));
+		const FVector CellMax = SRStation::WorldMax(SRStation::CellRect(Corridor.AirlockCells[0]));
+		const FVector DoorCenter((CellMin.X + CellMax.X) * 0.5f, (CellMin.Y + CellMax.Y) * 0.5f, 0.0f);
+		Add(TEXT("Derelict_Airlock_Door"),
+			DoorCenter + (bAlongX ? FVector(-700.0f, 0.0f, 200.0f) : FVector(0.0f, -700.0f, 200.0f)),
+			DoorCenter + FVector(0.0f, 0.0f, 200.0f), 85.0f, 0, 0);
+		break;
 	}
 	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationCorridorCapture] lighting run planned %d shots"), Shots.Num());
 }

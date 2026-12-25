@@ -887,7 +887,7 @@ then close the fingers and put the clips on the shared 52-bone skeleton.
 | `Pistol_CoverCrouching` | `AS_Pistol_CoverCrouching` | `Crouch_Walk_Left_with_Gun_inplace` | -0.04, -0.04, 0.13 |
 
 The body montages that play these clips are `AM_Idle_Pistol`, `AM_Run_Pistol`,
-`AM_Sprint_Pistol`, `AM_Walk_Pistol`, `AM_CoverCrouching_Pistol` and `AM_CoverStanding_Pistol`.
+`AM_Sprint_Pistol`, `AM_Walk_Pistol` and `AM_CoverCrouching_Pistol`.
 The network weapon test plays the pistol body montages on the host and the client copy
 (cases 15 to 19: Idle, Run, Sprint, Walk, CoverCrouching) and both copies pass.
 
@@ -930,6 +930,18 @@ aim 1, lean 1.00 and blocked 0, spent one round, and returned to Idle after the 
 
 The pistol keeps the two-hand wrap during the lean: palm gap 0.81, grip gap 0.00, weapon dot
 1.00, hand dot 0.77, palm (-12.8, -0.5, -0.6).
+
+### Walls are never fired over the top
+
+Every cover piece is now low-ready crouch cover. A wall is never aimed or fired over the top:
+the Marine crouches behind the face, stands back from a wall, and the trigger is blocked until
+the Marine leans out past the edge. The old standing raised-aim cover stance was removed:
+`ESRWeaponHeldPose::CoverStanding`, the `Cover_Raised_Aim` clips, the `AM_CoverStanding_*`
+montages, the `TallCoverMinHeight` tunable and `Scripts/Python/edit_cover_pose.js` are gone.
+`Cover_High_B` (160 cm) and the station Bridge wall (150 cm) now use the same low-ready crouch
+and stand-back as `Cover_Wall_D` (220 cm). The cover stance check PASSes 39 of 39 checks on
+both covers: weapon behind the face and 5 cm under the rim, fire blocked at rest and with the
+aim key held, HUD label `LOW COVER`.
 
 ### Projectile family (M2, first family)
 
@@ -1294,17 +1306,33 @@ The seed check runs 100 seeds, tests every layout, then builds one kit and tests
 .\Scripts\run_station_seeds.ps1
 ```
 
-Last run: **PASS (31 checks, 0 failed)**. Bridge, Engineering, Medical and Hangar in 100 of 100
-seeds; 6 to 8 rooms per seed (mean 6.81); 25 to 41 cover pieces per seed (mean 31.26); no nav,
-cover or corridor violation over 100 seeds. Seed 100 has 4 corridors and 19 corridor cells. The
-kit built 157 collision parts for seed 100 (84 walls, 27 cover, 46 floor and ceiling; the walls
-include the 9 door header cubes), no wall blocks a door, all 9 doorways are 336 cm wide
-with headers at 450 cm clear height, and all 481 corridors pass 7,432 floor, ceiling and closed
-side wall checks over 100 seeds with 0 missing. The shell counts
+Last run: **PASS (35 checks, 0 failed)**, report `Saved/StationSeedReport.txt`. Bridge,
+Engineering, Medical and Hangar in 100 of 100 seeds; 6 to 8 rooms per seed (mean 6.81); 26 to
+42 cover pieces per seed (mean 32.26); no nav, cover or corridor violation over 100 seeds. Seed
+100 has 6 rooms, 4 corridors and 28 cover pieces. The kit built 149 collision parts for seed
+100 (75 walls, 28 cover, 46 floor and ceiling), no wall blocks a door, all 9 doorways are
+336 cm wide with headers at 450 cm clear height, and all 481 corridors pass 7,432 floor,
+ceiling and closed side wall checks over 100 seeds with 0 missing. The shell counts
 are cell-based: floor and ceiling per corridor cell, closed side walls on closed cell edges, and
 4 checks for a straight corridor. The self-test checks both side walls of an X corridor and both
 side walls of a Y corridor fail separately, and checks that a wall across a vertical doorway and
 a wall across a horizontal doorway each fail the door check.
+
+Every Cargo room, including optional rooms that become Cargo after placement, must have one
+live `SM_Env_Station_CargoBay` mesh at the centre of its room cells, at Z -15.0 cm. A mesh that
+is moved, destroyed or not registered counts as a bad placement. The CargoBay placement audit
+checks this on the seed 100 kit and over 100 seeds:
+
+- Every Cargo room places the CargoBay mesh at its room centre: 100 seeds, 100 Cargo rooms
+  (100 optional), 0 bad placements, max centre error 0.00 cm.
+- Self-test on the seed 100 kit: audit passes with 1 Cargo room, 0 bad placements, max centre
+  error 0.00 cm.
+- Self-test moved mesh: after one mesh moves 150 cm, the audit reports 2 bad placements; the
+  first is the mesh at (-2600.0, -6750.0, -15.0) where (-2750.0, -6750.0, -15.0) is expected,
+  error 150.00 cm.
+- Self-test put back: after restoring the mesh, the audit reports 0 bad placements.
+- Self-test removed mesh: after one mesh is removed, the audit reports 2 bad placements; the
+  first is the mesh at (-2750.0, -6750.0, -15.0), error 0.00 cm, not registered.
 
 The corridor capture checks the imported kit placement on seed 100. Last run: **0 audit failures**;
 19 visual corridor meshes (16 straight, 1 corner, 1 T, 1 cross; airlocks 1/1) match the logical
@@ -1350,24 +1378,29 @@ checks the grimy derelict materials, blood splats and interior props; their coun
 Status: **done**. Derelict stations read as dirty rusty metal; corporate stations stay clean.
 
 The non-marine master `M_SR_Surface` (`Scripts/Python/build_customization_assets.py`) has a rust
-branch with `RustColor` (0.55, 0.11, 0.018), `RustStrength`, `WearStrength` and `RustEmissive`.
+branch with `RustColor` (0.40, 0.09, 0.02), `RustStrength`, `WearStrength` and `RustEmissive`.
 Clean assets leave these at 0 and keep the plain tinted surface. The rust colour is textured
 with the kit atlas detail, so panel seams and embossed plates stay readable inside the rust; a
-second noise (`RustDetailStrength` scales the atlas part) breaks the rust into bright orange
-bloom patches (0.22 to 0.85) and dark brown areas. World-space rust blotches lay the textured
-rust over the base, sparse dark pits fade the rust glow, and a warm rust glow keeps the orange
-rust hue under the green, red, yellow and violet derelict lamps.
+second noise (`RustDetailStrength` scales the atlas part) breaks the rust into orange bloom
+patches (0.22 to 0.62, atlas detail up to 1.30) and dark brown areas. World-space rust blotches
+lay the textured rust over the base, with a noise floor of 0.45 so the bare base shows between
+the blotches, sparse dark pits (wear noise threshold 0.86) fade the rust glow, and a low warm rust glow keeps the orange rust hue under
+the green, red, yellow and violet derelict lamps without washing out the lamp colour.
 
 For a derelict station, `ASRStationGenerator::ApplyDerelictKitSurface` replaces every material
 slot of the corridor kit, room panels, room shells and cargo bay with a dynamic grime material
 (`GetGrimeKitMaterial`). That material is derived from the kit material itself, so the real kit
-atlas stays in its texture slot: `BaseColorMapStrength` mixes the atlas over the dirty
-grey-brown base colour at 0.25 on the ceiling, wall, corridor and shell panels, and at 0 on the
-floor so the clean checker tile never shows. The atlas artwork inside the rust is scaled by
+atlas stays in its texture slot: `BaseColorMapStrength` mixes the atlas over the dark steel
+base colour (0.14 to 0.21) at 0.12 on the ceiling, wall and shell panels, 0.03 on the corridor
+kit and 0 on the floor so the clean checker tile never shows. The dark base keeps the walls from
+washing out to lemon-yellow or pink under the yellow, red and violet lamps; the corridor kit is
+the darkest (0.05 to 0.065) because it sits directly under its own lamp. The atlas artwork inside the rust is scaled by
 `RustDetailStrength`: 0 on floor panels, 0.45 on ceiling, wall and shell panels, and 0.60 on the
-corridor kit. The kit material is matte (roughness 1.0, metallic 0.0), runs rust strength 0.95
-and wear strength 1.0, and its rust glow is 0.72 to 0.84 (ceiling lowest, floor highest). Kit
-parts carry the `GrimeSurface` tag, the kit tag (`GrimeCorridorKit`, `GrimeRoomKit`
+corridor kit. The kit material is brushed steel (roughness 0.55, metallic 0.65), runs rust
+strength 0.38 and wear strength 1.0, and its rust glow is 0.03 to 0.04 (ceiling lowest, floor
+highest). The derelict surface tints and rusty covers use the same rust strength 0.38 with a
+rust glow of 0.04, and the rust stain decals use rust strength 0.95 with a rust glow of 0.01 so a
+stain stays dark in an unlit room. Kit parts carry the `GrimeSurface` tag, the kit tag (`GrimeCorridorKit`, `GrimeRoomKit`
 or `GrimeCargoBayKit`) and a role tag (`GrimeFloor`, `GrimeCeiling`, `GrimeWall`, `GrimeCorridor`,
 `GrimeShell`). Collision boxes and rusty covers use a matching grime tint (`RustySurface`,
 `RustyFloor`, `RustyCeiling`, `RustyWall`, `RustyCover`).
@@ -1375,12 +1408,12 @@ or `GrimeCargoBayKit`) and a role tag (`GrimeFloor`, `GrimeCeiling`, `GrimeWall`
 Rust and grime decal meshes lie on derelict walls and floors: they have no collision, a dynamic
 grime material and the `GrimeDecal` tag. Blood splats from the invasion sit on walls and floors in
 both station styles: no collision, a dynamic blood tint material, the `BloodSplat` tag, and the
-`BloodOnWall` tag on the wall splats. Every room gets at least two wall splats. Interior props
-are imported prop meshes: each has the `StationProp` tag and one `StationProp_<kind>` tag, no
-collision, and a mesh asset. Wall props stand against the room walls, floor props keep clear of
-door openings, Cargo floor props stay in the ring around the cargo bay shell, and tables place
-their two chairs on the long sides facing the table. The check expects at least 6 props per room
-(36 for 6 rooms) and at least 10 different kinds.
+`BloodOnWall` tag on the wall splats. The check expects at least two wall splats per room
+(12 for 6 rooms). Interior props are imported prop meshes: each has the `StationProp` tag and
+one `StationProp_<kind>` tag, no collision, and a mesh asset. Wall props stand against the room
+walls, floor props keep clear of door openings, Cargo floor props stay in the ring around the
+cargo bay shell, and tables place their two chairs on the long sides facing the table. The check
+expects at least 6 props per room (36 for 6 rooms) and at least 10 different kinds.
 
 Last atmosphere run on seed 100: **PASS (26 checks, 0 failed)**. Seed 100 holds 6 rooms: Bridge,
 Medical, Engineering, Hangar, Reactor and Cargo.
@@ -1461,7 +1494,7 @@ and both capture audits have 0 audit failures.
 
 ## Known gaps in M1
 
-- Cover pieces and props are still engine primitives. The Marine uses the rigged 1.85 m `SK_Chr_Marine_Light`, `SK_Chr_Marine_Medium`, and `SK_Chr_Marine_Heavy` meshes on `/Game/Characters/Marine/SK_Chr_Marine_Skeleton` with the shared `M_SR_MarineArmor` material. All three share the `AM_Vault` vault animation. Full locomotion animation is still a later step.
+- Cover pieces are `ASRCoverActor` actors with a scaled engine cube mesh and a clean or rusty surface tint; station props are imported prop meshes. The Marine uses the rigged 1.85 m `SK_Chr_Marine_Light`, `SK_Chr_Marine_Medium`, and `SK_Chr_Marine_Heavy` meshes on `/Game/Characters/Marine/SK_Chr_Marine_Skeleton` with the shared `M_SR_MarineArmor` material. All three share the `AM_Vault` vault animation. Full locomotion animation is still a later step.
 - The vault follows the real `AM_Vault` root motion. The 0.80 s montage plays on the Marine single-node animation instance (`PlayVaultAnimation` and `Multicast_PlayVaultAnimation` in `SRMarineCharacter`), and `USRCoverComponent` fits the `AS_Vault` pelvis root track to the landing point and adds a smooth clearance lift so the capsule bottom stays at cover height + `VaultClearance` (10 cm) above the cover top across the crossover. The old scripted capsule arc is kept only as a fallback when no rigged mesh or valid root motion is present. The old engine cube timing placeholder is gone. `Docs/VaultAnimationPlan.md` records the build and runtime contract.
 - In a standalone (listen server) game the local action and its Server RPC both run, so an input
   executes twice. Both calls are idempotent, but the duplicate is visible in the log.

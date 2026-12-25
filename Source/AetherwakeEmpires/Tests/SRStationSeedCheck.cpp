@@ -269,6 +269,196 @@ namespace
 			}
 		}
 	}
+
+	/** Result of the station prop placement audit: walls, doorways and the cargo bay shell. */
+	struct FPropPlacementAudit
+	{
+		int32 Props = 0;
+		int32 RoomProps = 0;
+		int32 CorridorProps = 0;
+		int32 WallClips = 0;
+		int32 DoorBlocks = 0;
+		int32 CargoShellTouches = 0;
+		int32 Unplaced = 0;
+		FString FirstProblem;
+	};
+
+	/**
+	 * Prop placement rules for one layout. Every prop must stay inside its room or corridor
+	 * walls, clear of the room doorways and clear of the 800 cm cargo bay shell in a Cargo
+	 * room. Room walls are 18 cm thick and centred on the room boundary, so the inner face
+	 * is 9 cm inside it. Corridor walls are 15 cm thick, so the inner face is 15 cm inside
+	 * the cell edge. A doorway zone is the 336 cm opening, 200 cm deep into the room.
+	 */
+	void AuditPropPlacement(const SRStation::FLayout& Layout, const ASRStationGenerator* Generator,
+		FPropPlacementAudit& Out)
+	{
+		Out = FPropPlacementAudit();
+		if (!Generator)
+		{
+			return;
+		}
+		const float WallInsetCm = 9.0f;
+		const float CorridorInsetCm = 15.0f;
+		const float DoorZoneDepthCm = 200.0f;
+		const float HalfDoorCm = SRStation::DoorOpeningWidthCm * 0.5f;
+		const float CargoHalfCm = 400.0f;
+		const float ToleranceCm = 0.5f;
+		const FTransform ToLocal = Generator->GetActorTransform().Inverse();
+		auto Note = [&Out, &Layout](const TCHAR* Kind, const UStaticMeshComponent* Comp, const FBox& Box)
+		{
+			if (!Out.FirstProblem.IsEmpty())
+			{
+				return;
+			}
+			const FString MeshName = Comp && Comp->GetStaticMesh()
+				? Comp->GetStaticMesh()->GetName() : FString(TEXT("None"));
+			const FVector Center = Box.GetCenter();
+			Out.FirstProblem = FString::Printf(
+				TEXT("seed %d: %s %s centre (%.1f,%.1f), box x %.1f..%.1f y %.1f..%.1f"),
+				Layout.Seed, Kind, *MeshName, Center.X, Center.Y,
+				Box.Min.X, Box.Max.X, Box.Min.Y, Box.Max.Y);
+		};
+		for (const UStaticMeshComponent* Comp : Generator->GetStationPropMeshes())
+		{
+			if (!Comp || !Comp->IsRegistered() || Comp->IsBeingDestroyed())
+			{
+				continue;
+			}
+			const UStaticMesh* Mesh = Comp->GetStaticMesh();
+			if (!Mesh)
+			{
+				continue;
+			}
+			++Out.Props;
+			const FBox Box = Mesh->GetBoundingBox().TransformBy(Comp->GetComponentTransform()).TransformBy(ToLocal);
+			const FVector Center = Box.GetCenter();
+			int32 RoomIndex = INDEX_NONE;
+			for (int32 Index = 0; Index < Layout.Rooms.Num(); ++Index)
+			{
+				const FVector Min = SRStation::WorldMin(Layout.Rooms[Index].Cells);
+				const FVector Max = SRStation::WorldMax(Layout.Rooms[Index].Cells);
+				if (Center.X >= Min.X && Center.X <= Max.X && Center.Y >= Min.Y && Center.Y <= Max.Y)
+				{
+					RoomIndex = Index;
+					break;
+				}
+			}
+			if (RoomIndex != INDEX_NONE)
+			{
+				const SRStation::FRoom& Room = Layout.Rooms[RoomIndex];
+				const FVector Min = SRStation::WorldMin(Room.Cells);
+				const FVector Max = SRStation::WorldMax(Room.Cells);
+				++Out.RoomProps;
+				if (Box.Min.X < Min.X + WallInsetCm - ToleranceCm || Box.Max.X > Max.X - WallInsetCm + ToleranceCm
+					|| Box.Min.Y < Min.Y + WallInsetCm - ToleranceCm || Box.Max.Y > Max.Y - WallInsetCm + ToleranceCm)
+				{
+					++Out.WallClips;
+					Note(TEXT("wall clip"), Comp, Box);
+				}
+				for (const SRStation::FGridRect& Door : Room.Doors)
+				{
+					const FVector DMin = SRStation::WorldMin(Door);
+					const FVector DMax = SRStation::WorldMax(Door);
+					FBox2D Zone;
+					if (SRStation::DoorIsOnVerticalWall(Door, Room.Cells))
+					{
+						const float Along = (DMin.Y + DMax.Y) * 0.5f;
+						const bool bMinWall = Door.Min.X == Room.Cells.Min.X;
+						const float Near = bMinWall ? Min.X - WallInsetCm : Max.X - DoorZoneDepthCm;
+						const float Far = bMinWall ? Min.X + DoorZoneDepthCm : Max.X + WallInsetCm;
+						Zone = FBox2D(FVector2D(Near, Along - HalfDoorCm), FVector2D(Far, Along + HalfDoorCm));
+					}
+					else
+					{
+						const float Along = (DMin.X + DMax.X) * 0.5f;
+						const bool bMinWall = Door.Min.Y == Room.Cells.Min.Y;
+						const float Near = bMinWall ? Min.Y - WallInsetCm : Max.Y - DoorZoneDepthCm;
+						const float Far = bMinWall ? Min.Y + DoorZoneDepthCm : Max.Y + WallInsetCm;
+						Zone = FBox2D(FVector2D(Along - HalfDoorCm, Near), FVector2D(Along + HalfDoorCm, Far));
+					}
+					if (Box.Min.X < Zone.Max.X - ToleranceCm && Box.Max.X > Zone.Min.X + ToleranceCm
+						&& Box.Min.Y < Zone.Max.Y - ToleranceCm && Box.Max.Y > Zone.Min.Y + ToleranceCm)
+					{
+						++Out.DoorBlocks;
+						Note(TEXT("door block"), Comp, Box);
+					}
+				}
+				if (Room.Role == SRStation::ERoomRole::Cargo)
+				{
+					const float CenterX = (Min.X + Max.X) * 0.5f;
+					const float CenterY = (Min.Y + Max.Y) * 0.5f;
+					if (Box.Min.X < CenterX + CargoHalfCm && Box.Max.X > CenterX - CargoHalfCm
+						&& Box.Min.Y < CenterY + CargoHalfCm && Box.Max.Y > CenterY - CargoHalfCm)
+					{
+						++Out.CargoShellTouches;
+						Note(TEXT("cargo bay shell touch"), Comp, Box);
+					}
+				}
+				continue;
+			}
+			// Not in a room: the prop must sit inside a corridor, clear of its walls. A straight
+			// corridor has one continuous side wall across its cells, so its wall bounds are the
+			// corridor extents; a bent corridor cell keeps the prop inside that cell.
+			bool bCorridorCell = false;
+			bool bCorridorInside = false;
+			for (const SRStation::FCorridor& Corridor : Layout.Corridors)
+			{
+				if (Corridor.CellList.Num() == 0)
+				{
+					const FVector CMin = SRStation::WorldMin(Corridor.Cells);
+					const FVector CMax = SRStation::WorldMax(Corridor.Cells);
+					if (Center.X < CMin.X || Center.X > CMax.X || Center.Y < CMin.Y || Center.Y > CMax.Y)
+					{
+						continue;
+					}
+					bCorridorCell = true;
+					bCorridorInside = Box.Min.X >= CMin.X + CorridorInsetCm - ToleranceCm
+						&& Box.Max.X <= CMax.X - CorridorInsetCm + ToleranceCm
+						&& Box.Min.Y >= CMin.Y + CorridorInsetCm - ToleranceCm
+						&& Box.Max.Y <= CMax.Y - CorridorInsetCm + ToleranceCm;
+					break;
+				}
+				TArray<FIntPoint> Cells;
+				SRStation::CorridorCells(Corridor, Cells);
+				for (const FIntPoint& Cell : Cells)
+				{
+					const float CellMinX = SRStation::CellToWorld(Cell.X);
+					const float CellMaxX = SRStation::CellToWorld(Cell.X + 1);
+					const float CellMinY = SRStation::CellToWorld(Cell.Y);
+					const float CellMaxY = SRStation::CellToWorld(Cell.Y + 1);
+					if (Center.X < CellMinX || Center.X > CellMaxX || Center.Y < CellMinY || Center.Y > CellMaxY)
+					{
+						continue;
+					}
+					bCorridorCell = true;
+					bCorridorInside = Box.Min.X >= CellMinX + CorridorInsetCm - ToleranceCm
+						&& Box.Max.X <= CellMaxX - CorridorInsetCm + ToleranceCm
+						&& Box.Min.Y >= CellMinY + CorridorInsetCm - ToleranceCm
+						&& Box.Max.Y <= CellMaxY - CorridorInsetCm + ToleranceCm;
+					break;
+				}
+				if (bCorridorCell)
+				{
+					break;
+				}
+			}
+			if (bCorridorCell)
+			{
+				++Out.CorridorProps;
+				if (!bCorridorInside)
+				{
+					++Out.WallClips;
+					Note(TEXT("corridor wall clip"), Comp, Box);
+				}
+			}
+			else
+			{
+								++Out.Unplaced;
+				Note(TEXT("prop outside rooms and corridors"), Comp, Box);
+			}
+		}
+	}
 }
 
 ASRStationSeedCheck::ASRStationSeedCheck()
@@ -346,6 +536,17 @@ void ASRStationSeedCheck::Run()
 	int32 RoleCounts[4] = { 0, 0, 0, 0 };
 	const SRStation::ERoomRole Required[4] = { SRStation::ERoomRole::Bridge, SRStation::ERoomRole::Engineering,
 		SRStation::ERoomRole::Medical, SRStation::ERoomRole::Hangar };
+	int32 PropChecks = 0;
+	int32 PropRoomsChecked = 0;
+	int32 PropCorridorsChecked = 0;
+	int32 PropWallClips = 0;
+	int32 PropDoorBlocks = 0;
+	int32 PropCargoShellTouches = 0;
+	int32 PropUnplaced = 0;
+	FString FirstPropProblem;
+	int32 RoleSeeds[9] = {};
+	int32 RoleRooms[9] = {};
+	TArray<int32> RoleSeedLists[9];
 	TArray<FString> FirstProblems;
 
 	SRStation::FLayout LastLayout;
@@ -353,6 +554,25 @@ void ASRStationSeedCheck::Run()
 	{
 		const SRStation::FLayout Layout = SRStation::GenerateLayout(Seed);
 		LastLayout = Layout;
+
+		bool bRolePresent[9] = {};
+		for (const SRStation::FRoom& Room : Layout.Rooms)
+		{
+			const int32 RoleIndex = static_cast<int32>(Room.Role);
+			if (RoleIndex >= 0 && RoleIndex < UE_ARRAY_COUNT(RoleSeeds))
+			{
+				bRolePresent[RoleIndex] = true;
+				++RoleRooms[RoleIndex];
+			}
+		}
+		for (int32 RoleIndex = 0; RoleIndex < UE_ARRAY_COUNT(RoleSeeds); ++RoleIndex)
+		{
+			if (bRolePresent[RoleIndex])
+			{
+				++RoleSeeds[RoleIndex];
+				RoleSeedLists[RoleIndex].Add(Seed);
+			}
+		}
 
 		TArray<SRStation::FViolation> Problems;
 		SRStation::CheckLayout(Layout, Problems);
@@ -411,6 +631,22 @@ void ASRStationSeedCheck::Run()
 			if (FirstCargoBayProblem.IsEmpty())
 			{
 				FirstCargoBayProblem = CargoAudit.FirstProblem;
+			}
+
+			// Every placed prop stays inside its walls, clear of doorways and clear of the
+			// cargo bay shell.
+			FPropPlacementAudit PropAudit;
+			AuditPropPlacement(Layout, Generator, PropAudit);
+			PropChecks += PropAudit.Props;
+			PropRoomsChecked += PropAudit.RoomProps;
+			PropCorridorsChecked += PropAudit.CorridorProps;
+			PropWallClips += PropAudit.WallClips;
+			PropDoorBlocks += PropAudit.DoorBlocks;
+			PropCargoShellTouches += PropAudit.CargoShellTouches;
+			PropUnplaced += PropAudit.Unplaced;
+			if (FirstPropProblem.IsEmpty())
+			{
+				FirstPropProblem = PropAudit.FirstProblem;
 			}
 		}
 		RoomsMin = FMath::Min(RoomsMin, Layout.Rooms.Num());
@@ -1177,6 +1413,44 @@ void ASRStationSeedCheck::Run()
 			Report.Add(FString::Printf(TEXT("  %s"), *Problem));
 		}
 	}
+	auto RoleSeedsText = [&RoleSeedLists](int32 RoleIndex)
+	{
+		TArray<FString> Parts;
+		for (int32 Index = 0; Index < RoleSeedLists[RoleIndex].Num() && Index < 8; ++Index)
+		{
+			Parts.Add(FString::FromInt(RoleSeedLists[RoleIndex][Index]));
+		}
+		FString Text = Parts.Num() > 0 ? FString::Join(Parts, TEXT(",")) : FString(TEXT("none"));
+		if (RoleSeedLists[RoleIndex].Num() > 8)
+		{
+			Text += TEXT(",...");
+		}
+		return Text;
+	};
+	const int32 BarracksRole = static_cast<int32>(SRStation::ERoomRole::Barracks);
+	const int32 ArmoryRole = static_cast<int32>(SRStation::ERoomRole::Armory);
+	const int32 GalleyRole = static_cast<int32>(SRStation::ERoomRole::Galley);
+	const int32 ReactorRole = static_cast<int32>(SRStation::ERoomRole::Reactor);
+	Check(RoleSeeds[BarracksRole] > 0 && RoleSeeds[ArmoryRole] > 0 && RoleSeeds[GalleyRole] > 0,
+		TEXT("the seed set holds Barracks, Armory and Galley rooms"),
+		FString::Printf(TEXT("Barracks %d seeds (%s), Armory %d seeds (%s), Galley %d seeds (%s)"),
+			RoleSeeds[BarracksRole], *RoleSeedsText(BarracksRole),
+			RoleSeeds[ArmoryRole], *RoleSeedsText(ArmoryRole),
+			RoleSeeds[GalleyRole], *RoleSeedsText(GalleyRole)));
+	Check(PropChecks > 0 && PropWallClips == 0 && PropDoorBlocks == 0 && PropCargoShellTouches == 0 && PropUnplaced == 0,
+		TEXT("no prop clips a wall, blocks a door or touches the cargo bay shell"),
+		FString::Printf(TEXT("%d props (%d room, %d corridor) over %d seeds: %d wall clips, %d door blocks, %d cargo bay shell touches, %d unplaced%s%s"),
+			PropChecks, PropRoomsChecked, PropCorridorsChecked, SeedCount, PropWallClips, PropDoorBlocks,
+			PropCargoShellTouches, PropUnplaced,
+			FirstPropProblem.IsEmpty() ? TEXT("") : TEXT(", first: "), *FirstPropProblem));
+	Report.Add(FString::Printf(TEXT("prop placement over %d seeds: %d props (%d room, %d corridor), %d wall clips, %d door blocks, %d cargo bay shell touches, %d unplaced"),
+		SeedCount, PropChecks, PropRoomsChecked, PropCorridorsChecked, PropWallClips, PropDoorBlocks,
+		PropCargoShellTouches, PropUnplaced));
+	Report.Add(FString::Printf(TEXT("optional room roles over %d seeds: Barracks %d seeds / %d rooms (%s); Armory %d seeds / %d rooms (%s); Galley %d seeds / %d rooms (%s); Reactor %d seeds / %d rooms (%s)"),
+		SeedCount, RoleSeeds[BarracksRole], RoleRooms[BarracksRole], *RoleSeedsText(BarracksRole),
+		RoleSeeds[ArmoryRole], RoleRooms[ArmoryRole], *RoleSeedsText(ArmoryRole),
+		RoleSeeds[GalleyRole], RoleRooms[GalleyRole], *RoleSeedsText(GalleyRole),
+		RoleSeeds[ReactorRole], RoleRooms[ReactorRole], *RoleSeedsText(ReactorRole)));
 	Report.Append(Results);
 	Report.Add(FString::Printf(TEXT("RESULT: %s (%d checks, %d failed)"),
 		Failures == 0 ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures));

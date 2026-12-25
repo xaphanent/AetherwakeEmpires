@@ -1892,7 +1892,7 @@ void ASRStationGenerator::AddAlienDamagePass(const SRStation::FLayout& Layout)
 UMaterialInstanceDynamic* ASRStationGenerator::GetDerelictSurfaceTint(int32 Index)
 {
 	// Derelict surfaces are bare steel with rust spots, not solid rust: the steel colour
-	// carries the surface and the rust noise lays patches over it (RustStrength 0.45).
+	// carries the surface and the rust noise lays patches over it (RustStrength 0.38).
 	static const FLinearColor SurfaceColors[] = {
 		FLinearColor(0.30f, 0.32f, 0.35f),  // steel floor
 		FLinearColor(0.36f, 0.38f, 0.41f),  // steel ceiling
@@ -1909,12 +1909,13 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetDerelictSurfaceTint(int32 Inde
 	}
 	if (!DerelictSurfaceTintMaterials[Index])
 	{
-		// Metal (metallic 0.65, roughness 0.55) with rust spots covering about a third of
-		// the surface. The rust glow is kept low so the spots do not read as lit paint.
-		DerelictSurfaceTintMaterials[Index] = CreateGritMaterial(SurfaceColors[Index], 0.0f, 0.45f, 1.0f, 0.55f, 0.65f);
+		// Metal (metallic 0.65, roughness 0.55) with rust spots covering about a quarter
+		// of the surface. The rust glow is kept low so the spots do not read as lit paint
+		// and the lamp colour stays on the steel.
+		DerelictSurfaceTintMaterials[Index] = CreateGritMaterial(SurfaceColors[Index], 0.0f, 0.38f, 1.0f, 0.55f, 0.65f);
 		if (DerelictSurfaceTintMaterials[Index])
 		{
-			DerelictSurfaceTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), 0.08f);
+			DerelictSurfaceTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), 0.04f);
 		}
 		if (!DerelictSurfaceTintMaterials[Index] && TintBaseMaterial)
 		{
@@ -1948,11 +1949,12 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetGrimeTint(int32 Index)
 	if (!GrimeTintMaterials[Index])
 	{
 		GrimeTintMaterials[Index] = CreateGritMaterial(GrimeColors[Index], 0.0f, 0.95f, 1.0f, 1.0f, 0.0f);
-		if (GrimeTintMaterials[Index] && Index <= 1)
+		if (GrimeTintMaterials[Index])
 		{
-			// Rust stains glow only a little: a strong glow turns the floor streaks
-			// into bright lines that read as neon instead of dirt.
-			GrimeTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), 0.16f);
+			// The rust overlay covers nearly the whole stain, so a panel-level glow
+			// turns a wall stain into a lit orange patch in a dim corridor. Keep the
+			// stain glow very low so it reads only where the lamps light it.
+			GrimeTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), 0.01f);
 		}
 		if (!GrimeTintMaterials[Index] && TintBaseMaterial)
 		{
@@ -1990,10 +1992,10 @@ UMaterialInstanceDynamic* ASRStationGenerator::CreateGritMaterial(const FLinearC
 	Mid->SetScalarParameterValue(TEXT("BaseColorMapStrength"), TextureStrength);
 	Mid->SetScalarParameterValue(TEXT("Roughness"), Roughness);
 	Mid->SetScalarParameterValue(TEXT("Metallic"), Metallic);
-	Mid->SetVectorParameterValue(TEXT("RustColor"), FLinearColor(0.55f, 0.11f, 0.018f));
+	Mid->SetVectorParameterValue(TEXT("RustColor"), FLinearColor(0.40f, 0.09f, 0.02f));
 	Mid->SetScalarParameterValue(TEXT("RustStrength"), RustStrength);
 	Mid->SetScalarParameterValue(TEXT("WearStrength"), WearStrength);
-	Mid->SetScalarParameterValue(TEXT("RustEmissive"), 0.07f);
+	Mid->SetScalarParameterValue(TEXT("RustEmissive"), 0.04f);
 	return Mid;
 }
 
@@ -2040,19 +2042,23 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetGrimeKitMaterial(UMaterialInte
 	// The grime material is derived from the kit material itself, so M_SR_Surface
 	// blends the real kit atlas over PrimaryColor by BaseColorMapStrength and tints
 	// the rust colour with the atlas detail. The base colour is bare steel and the
-	// rust noise lays orange rust spots over it (RustStrength 0.45 covers about a
-	// third of the surface, not the whole wall). The rust glow is kept low so the
+	// rust noise lays orange rust spots over it (RustStrength 0.38 covers about a
+	// quarter of the surface, not the whole wall). The rust glow is kept low so the
 	// spots read as rust on metal and not as lit paint; the dark pits fade that glow.
-	// The floor atlas mix is 0 so the clean checker tile pattern never shows.
+	// The floor atlas mix is 0 so the clean checker tile pattern never shows. The
+	// steel base is dark: a bright albedo washes the walls out to lemon-yellow or
+	// pink under the yellow, red and violet lamps, and the low atlas mix keeps the
+	// clean atlas art from lifting it back up. The corridor kit sits directly under
+	// its own lamp, so its steel and atlas mix are darker than the room panels.
 	static const FLinearColor KitColors[] = {
-		FLinearColor(0.30f, 0.32f, 0.35f),  // steel floor panels
-		FLinearColor(0.36f, 0.38f, 0.41f),  // steel ceiling panels
-		FLinearColor(0.42f, 0.44f, 0.47f),  // steel wall panels
-		FLinearColor(0.36f, 0.38f, 0.41f),  // steel corridor kit
-		FLinearColor(0.31f, 0.33f, 0.36f)   // steel room shells and cargo bay
+		FLinearColor(0.14f, 0.15f, 0.16f),  // steel floor panels
+		FLinearColor(0.16f, 0.17f, 0.19f),  // steel ceiling panels
+		FLinearColor(0.19f, 0.20f, 0.21f),  // steel wall panels
+		FLinearColor(0.05f, 0.055f, 0.065f),  // steel corridor kit
+		FLinearColor(0.14f, 0.15f, 0.16f)   // steel room shells and cargo bay
 	};
-	static const float KitTextureStrength[] = { 0.0f, 0.25f, 0.25f, 0.25f, 0.25f };
-	static const float KitRustEmissive[] = { 0.08f, 0.06f, 0.06f, 0.07f, 0.06f };
+	static const float KitTextureStrength[] = { 0.0f, 0.12f, 0.12f, 0.03f, 0.12f };
+	static const float KitRustEmissive[] = { 0.04f, 0.03f, 0.03f, 0.035f, 0.03f };
 	// How much of the kit atlas artwork shows inside the rust. The floor is 0 so
 	// the clean checker tile never shows; walls and the corridor keep the panel
 	// seams at reduced strength so the rust spots sit on the panel artwork.
@@ -2061,7 +2067,7 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetGrimeKitMaterial(UMaterialInte
 	// Steel brushed metal: moderately metallic and not mirror smooth, so the coloured
 	// lamps light the steel and the rust spots stay matte patches on top of it.
 	UMaterialInstanceDynamic* Mid = CreateGritMaterial(KitColors[RoleIndex], KitTextureStrength[RoleIndex],
-		0.45f, 1.0f, 0.55f, 0.65f, Source);
+		0.38f, 1.0f, 0.55f, 0.65f, Source);
 	if (!Mid)
 	{
 		return nullptr;
