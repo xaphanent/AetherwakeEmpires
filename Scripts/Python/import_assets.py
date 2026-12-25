@@ -259,7 +259,6 @@ def texture_variant_packages(plan):
     return sorted(packages)
 
 
-REFERENCER_SWITCH = "Editor.UseLegacyGetReferencersForDeletion"
 DELETE_ACCESS = 0x00010000
 SHARE_ALL = 0x00000007
 OPEN_EXISTING = 3
@@ -270,42 +269,6 @@ ERROR_PATH_NOT_FOUND = 3
 ERROR_SHARING_VIOLATION = 32
 RM_ERROR_MORE_DATA = 234
 WINDOWS_LOCK_API = None
-
-
-def keep_modern_reference_check():
-    """Keep the modern referencer check on while old assets are deleted.
-
-    The station generator class defaults load the station kit and prop meshes at
-    startup. The legacy referencer check keeps those packages alive after delete,
-    so Windows reports the package file as in use (WinError 32). Set the switch
-    from the console before the first delete: the editor falls back to the legacy
-    check on some assets, and a console setting has a higher priority than that
-    fallback, so the switch stays off. Return the value the editor uses now.
-    """
-    try:
-        unreal.SystemLibrary.execute_console_command(None, REFERENCER_SWITCH + " 0")
-    except Exception as error:  # noqa: BLE001
-        warn("could not keep the modern referencer check on: %s" % error)
-    try:
-        return int(unreal.SystemLibrary.get_console_variable_int_value(REFERENCER_SWITCH))
-    except Exception:  # noqa: BLE001
-        return 0
-
-
-def set_referencer_switch(legacy):
-    """Choose the referencer check the editor uses while it deletes a package.
-
-    legacy=False keeps the modern check (0): it unloads packages that the editor
-    loaded at startup (station kit and props), so Windows can remove their files.
-    legacy=True uses the old check (1): it fully removes a package that was not
-    loaded, including its asset registry entry. With the modern check such a
-    package can stay in the registry after delete when the registry cache is on.
-    """
-    try:
-        unreal.SystemLibrary.execute_console_command(
-            None, "%s %d" % (REFERENCER_SWITCH, 1 if legacy else 0))
-    except Exception as error:  # noqa: BLE001
-        warn("could not set %s: %s" % (REFERENCER_SWITCH, error))
 
 
 def windows_lock_api():
@@ -2100,10 +2063,6 @@ def main():
                                                 or verify_textures_only or fix_scale_only or verify_scale_only):
         library = unreal.EditorAssetLibrary
         cleanup_errors = []
-        referencer_switch = keep_modern_reference_check()
-        if referencer_switch != 0:
-            cleanup_errors.append("replace: editor keeps old packages loaded (%s=%d)" % (
-                REFERENCER_SWITCH, referencer_switch))
         preflight_replace_cleanup(plans, cleanup_errors)
         preflight_failed = bool(cleanup_errors)
         backup_entries = []
@@ -2117,11 +2076,6 @@ def main():
                     nested = plan["folder"] + "/" + plan["id"]
                     if strict_delete_directory(nested, cleanup_errors, plan["id"]):
                         log("%s: removed old import folder %s" % (plan["id"], nested))
-                    # Packages loaded at startup (station kit, props) need the modern
-                    # referencer check to unload. For a package that is not loaded the
-                    # legacy check is correct: it clears the registry entry as well.
-                    plan_loaded = any(loaded for _path, loaded in cleanup_file_targets(plan))
-                    set_referencer_switch(not plan_loaded)
                     # Delete the mesh first: loading it can pull its material instance
                     # and re-register an old texture that was already deleted.
                     registry_packages.append(plan["asset_path"])
@@ -2138,8 +2092,6 @@ def main():
                 ensure_unregistered(sorted(set(registry_packages)), cleanup_errors, "replace")
             except Exception as error:  # noqa: BLE001
                 cleanup_errors.append("replace: cleanup stopped with an error: %s" % error)
-            finally:
-                set_referencer_switch(False)
         rollback_errors = []
         if cleanup_errors and not preflight_failed:
             rollback_replace_cleanup(backup_entries, plans, rollback_errors)
