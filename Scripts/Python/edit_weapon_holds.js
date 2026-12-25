@@ -1,0 +1,392 @@
+// Re-author both arms of every weapon-holding animation so the right hand grips the
+// handle and the left hand supports the barrel. The body, legs and head stay animated.
+// glTF axes for these clips: +X = character left, +Y = up, +Z = character forward.
+// Run with Bun:
+//   bun edit_weapon_holds.js <input.glb> <output.glb>
+const fs = require('fs');
+
+const compSize = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4};
+const compCount = {SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16};
+
+// Right-hand grip from Walk_Forward_While_Shooting_inplace, sampled with the pelvis root
+// rotation locked to its reference pose (Unreal root lock). The old fixed left-hand world
+// rotation REF_HAND_L kinked the wrist against the forearm, so the long-gun support hand
+// is now built from the forearm (see makeSupportHand).
+const REF_HAND_R = qnorm([-0.7660, -0.1927, 0.1422, -0.5966]);
+const REF_HAND_L = qnorm([-0.6122, 0.5523, 0.4909, -0.2814]);
+
+// Support hand on the weapon fore-end: palm up, fingers along the barrel, wrist bend capped.
+const SUPPORT_MAX_WRIST_BEND_DEG = 32;
+
+// Right wrist target relative to the shoulder midpoint [left, up, forward] in metres.
+// The left wrist sits d metres forward of the right wrist, on the same line. An optional
+// drop lowers the left wrist by that many metres so the weapon line points at the deck.
+const HOLDS = {
+  Idle: { grip: [-0.05, -0.18, 0.10], d: 0.16 },
+  Combat_Stance: { grip: [-0.04, 0.00, 0.14], d: 0.16 },
+  Crouch_and_Step_Back: { grip: [-0.05, -0.14, 0.12], d: 0.16 },
+  // Sniper cover low-ready: the trigger grip sits far back on the long sniper body, so the
+  // weapon is held closer and the muzzle drops toward the deck to stay behind the cover face.
+  Cautious_Crouch_Walk_Backward_inplace: { grip: [-0.05, -0.24, 0.07], d: 0.16, drop: 0.12 },
+  Cautious_Crouch_Walk_Forward_inplace: { grip: [-0.05, -0.18, 0.12], d: 0.16 },
+  Crouch_Walk_Left_with_Gun_inplace: { grip: [-0.04, -0.04, 0.13], d: 0.16 },
+  Rifle_Charge_inplace: { grip: [-0.05, -0.20, 0.12], d: 0.16 },
+  Walk_Backward_with_Gun_inplace: { grip: [-0.04, -0.04, 0.13], d: 0.16 },
+  Walk_Fight_Forward_inplace: { grip: [-0.05, -0.10, 0.13], d: 0.16 },
+  Walk_Forward_While_Shooting_inplace: { grip: [-0.04, -0.02, 0.14], d: 0.16 },
+};
+const DEFAULT_HOLD = { grip: [-0.05, -0.10, 0.12], d: 0.16 };
+
+// Kubold rifle clips keep their retargeted body and legs, but the Kubold arm poses carry
+// the rifle across the chest: the left hand sits 16 cm to the left of the right hand, so
+// the barrel points 26 degrees left of the facing in the idle and the left hand leaves
+// the weapon in the run. Re-solve both arms to the shared rifle hold for the idle, walk
+// and run clips so the left wrist sits d metres straight ahead of the right wrist. The
+// sprint and low-cover aim clips keep their Kubold arm poses.
+const KUBOLD_HOLDS = {
+  Kubold_Rifle_Idle: { grip: [-0.05, -0.18, 0.10], d: 0.16 },
+  Kubold_Rifle_WalkFwdLoop: { grip: [-0.05, -0.10, 0.13], d: 0.16 },
+  Kubold_Rifle_RunFwdLoop: { grip: [-0.05, -0.20, 0.12], d: 0.16 },
+};
+
+// Pistol two-hand hold: the left hand wraps the right hand at the grip instead of
+// supporting a long gun from below. The left wrist sits just ahead of, below and left
+// of the right wrist, and the left hand is the sagittal mirror of the right grip hand
+// so its palm faces the right hand and the fingers wrap around it.
+const PISTOL_LEFT_OFFSET = [0.010, -0.010, 0.020];
+const PISTOL_HAND_L = qnorm([REF_HAND_R[0], -REF_HAND_R[1], -REF_HAND_R[2], REF_HAND_R[3]]);
+// Pistol-only clips: the source clip supplies the body motion, the right-hand grip target
+// matches the clip's long-gun hold so the weapon stays where it was, and the left arm is
+// re-solved into the two-hand pistol wrap.
+const PISTOL_CLIPS = [
+  { name: 'Pistol_Idle', source: 'Idle', grip: [-0.05, -0.18, 0.10] },
+  { name: 'Pistol_Walk', source: 'Walk_Fight_Forward_inplace', grip: [-0.05, -0.10, 0.13] },
+  { name: 'Pistol_Run', source: 'Rifle_Charge_inplace', grip: [-0.05, -0.20, 0.12] },
+  { name: 'Pistol_CoverCrouching', source: 'Crouch_Walk_Left_with_Gun_inplace', grip: [-0.04, -0.04, 0.13] },
+];
+
+function loadGlb(path) {
+  const data = fs.readFileSync(path);
+  let off = 12, j = null, bin = null;
+  while (off < data.length) {
+    const clen = data.readUInt32LE(off), ctype = data.readUInt32LE(off + 4);
+    off += 8;
+    const c = data.slice(off, off + clen);
+    if (ctype === 0x4E4F534A) j = JSON.parse(c.toString('utf8'));
+    else bin = Buffer.from(c);
+    off += clen;
+  }
+  const parent = {};
+  j.nodes.forEach((n, i) => (n.children || []).forEach(c => parent[c] = i));
+  return { j, bin, parent };
+}
+
+function readAcc(g, idx) {
+  const a = g.j.accessors[idx], bv = g.j.bufferViews[a.bufferView];
+  const n = compCount[a.type], cs = compSize[a.componentType];
+  const base = (bv.byteOffset || 0) + (a.byteOffset || 0), stride = bv.byteStride || n * cs;
+  const out = [];
+  for (let i = 0; i < a.count; i++) {
+    const row = [];
+    for (let k = 0; k < n; k++) {
+      const o = base + i * stride + k * cs;
+      let v;
+      if (a.componentType === 5126) v = g.bin.readFloatLE(o);
+      else if (a.componentType === 5123) v = g.bin.readUInt16LE(o);
+      else if (a.componentType === 5125) v = g.bin.readUInt32LE(o);
+      else v = g.bin.readInt16LE(o);
+      row.push(v);
+    }
+    out.push(n === 1 ? row[0] : row);
+  }
+  return out;
+}
+
+function writeAcc(g, idx, index, val) {
+  const a = g.j.accessors[idx], bv = g.j.bufferViews[a.bufferView];
+  const n = compCount[a.type], cs = compSize[a.componentType];
+  const base = (bv.byteOffset || 0) + (a.byteOffset || 0), stride = bv.byteStride || n * cs;
+  for (let k = 0; k < n; k++) {
+    const o = base + index * stride + k * cs;
+    if (a.componentType === 5126) g.bin.writeFloatLE(val[k], o);
+    else if (a.componentType === 5123) g.bin.writeUInt16LE(val[k], o);
+    else if (a.componentType === 5125) g.bin.writeUInt32LE(val[k], o);
+    else g.bin.writeInt16LE(val[k], o);
+  }
+}
+
+function qAxisAngle(axis, angle) {
+  const s = Math.sin(angle / 2), c = Math.cos(angle / 2);
+  return [axis[0] * s, axis[1] * s, axis[2] * s, c];
+}
+const qmul = (a, b) => [
+  a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+  a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+  a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+const qconj = q => [-q[0], -q[1], -q[2], q[3]];
+function qnorm(q) { const l = Math.hypot(...q) || 1; return q.map(v => v / l); }
+function qrot(q, v) {
+  const r = qmul(qmul(q, [v[0], v[1], v[2], 0]), qconj(q));
+  return [r[0], r[1], r[2]];
+}
+function qslerp(a, b, t) {
+  let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  let bb = b;
+  if (d < 0) { d = -d; bb = b.map(v => -v); }
+  if (d > 0.9995) return qnorm(a.map((v, i) => v + (bb[i] - v) * t));
+  const th = Math.acos(Math.min(1, Math.max(-1, d))), s = Math.sin(th);
+  const wa = Math.sin((1 - t) * th) / s, wb = Math.sin(t * th) / s;
+  return qnorm(a.map((v, i) => v * wa + bb[i] * wb));
+}
+function qFromTo(a, b) {
+  const v = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const w = 1 + a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  return w < 1e-6 ? [1, 0, 0, 0] : qnorm([v[0], v[1], v[2], w]);
+}
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const len = a => Math.hypot(...a);
+const norm = a => mul(a, 1 / (len(a) || 1));
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+function makeHelpers(g) {
+  const nameToIndex = new Map(g.j.nodes.map((n, i) => [n.name, i]));
+  const nm = name => nameToIndex.get(name);
+  function world(vals, name) {
+    const start = nm(name);
+    if (start === undefined) return null;
+    let idx = start, chain = [];
+    while (idx !== undefined) { chain.unshift(idx); idx = g.parent[idx]; }
+    let pos = [0, 0, 0], rot = [0, 0, 0, 1];
+    for (const id of chain) {
+      const n = g.j.nodes[id], ch = vals[id] || {};
+      pos = add(pos, qrot(rot, ch.translation || n.translation || [0, 0, 0]));
+      rot = qnorm(qmul(rot, ch.rotation || n.rotation || [0, 0, 0, 1]));
+    }
+    return { pos, rot };
+  }
+  function solveArm(vals, prefix, target, poleHint, handTargetRot) {
+    const upper = world(vals, 'upperarm_' + prefix);
+    const lower = world(vals, 'lowerarm_' + prefix);
+    const hand = world(vals, 'hand_' + prefix);
+    const clav = world(vals, 'clavicle_' + prefix);
+    const S = upper.pos, E = lower.pos, H = hand.pos;
+    const L1 = len(sub(E, S)), L2 = len(sub(H, E));
+    const toT = sub(target, S);
+    const wanted = len(toT);
+    const d = Math.min(Math.max(wanted, Math.abs(L1 - L2) + 0.001), L1 + L2 - 0.001);
+    const dir = norm(toT);
+    let pole = sub(poleHint, mul(dir, dot(poleHint, dir)));
+    if (len(pole) < 1e-4) pole = [1, 0, 0];
+    pole = norm(pole);
+    const cosA = Math.min(1, Math.max(-1, (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d)));
+    const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+    const newElbow = add(S, add(mul(dir, cosA * L1), mul(pole, sinA * L1)));
+    const newWrist = add(S, mul(dir, d));
+    const upperRot = qnorm(qmul(qFromTo(norm(sub(E, S)), norm(sub(newElbow, S))), upper.rot));
+    vals[nm('upperarm_' + prefix)] = { ...(vals[nm('upperarm_' + prefix)] || {}), rotation: qnorm(qmul(qconj(clav.rot), upperRot)) };
+    const lowerDelta = qFromTo(norm(sub(H, E)), norm(sub(newWrist, newElbow)));
+    const lowerRot = qnorm(qmul(lowerDelta, lower.rot));
+    vals[nm('lowerarm_' + prefix)] = { ...(vals[nm('lowerarm_' + prefix)] || {}), rotation: qnorm(qmul(qconj(upperRot), lowerRot)) };
+    const handRot = typeof handTargetRot === 'function'
+      ? handTargetRot(newWrist, newElbow)
+      : (handTargetRot || qnorm(qmul(lowerDelta, hand.rot)));
+    vals[nm('hand_' + prefix)] = { ...(vals[nm('hand_' + prefix)] || {}), rotation: qnorm(qmul(qconj(lowerRot), handRot)) };
+    return { wrist: newWrist, shortfall: wanted - d };
+  }
+  return { nm, world, solveArm };
+}
+
+// Support hand on the barrel: the palm faces up under the fore-end and the fingers point
+// forward along the barrel. The fingers turn toward the forearm by the amount that keeps
+// the wrist bend at SUPPORT_MAX_WRIST_BEND_DEG or less, so the hand never kinks sideways
+// against the forearm whatever pose the arm solver finds.
+function makeSupportHand(helpers) {
+  const rest = helpers.world({}, 'hand_l');
+  const fingerWorld = norm(sub(helpers.world({}, 'middle_01_l').pos, rest.pos));
+  const knuckle = sub(helpers.world({}, 'index_01_l').pos, helpers.world({}, 'pinky_01_l').pos);
+  const palmWorld = norm(cross(fingerWorld, knuckle));
+  const fingerLocal = qrot(qconj(rest.rot), fingerWorld);
+  const palmLocal = norm(qrot(qconj(rest.rot), palmWorld));
+  const thirdLocal = cross(fingerLocal, palmLocal);
+  const maxBend = SUPPORT_MAX_WRIST_BEND_DEG * Math.PI / 180;
+  return (newWrist, newElbow) => {
+    const fore = norm(sub(newWrist, newElbow));
+    const ideal = norm([0, 0.10, 1]);
+    let f = ideal;
+    const bend = Math.acos(Math.max(-1, Math.min(1, dot(ideal, fore))));
+    if (bend > maxBend) {
+      const side = norm(sub(fore, mul(ideal, dot(ideal, fore))));
+      f = norm(add(mul(ideal, Math.cos(bend - maxBend)), mul(side, Math.sin(bend - maxBend))));
+    }
+    const n = norm(sub([0, 1, 0], mul(f, dot([0, 1, 0], f))));
+    const thirdWorld = cross(f, n);
+    // Rotation R = world * local^T, columns of local are (finger, palm, third).
+    const w = [f, n, thirdWorld], l = [fingerLocal, palmLocal, thirdLocal];
+    const m = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) m[i][j] += w[k][i] * l[k][j];
+    const tr = m[0][0] + m[1][1] + m[2][2];
+    let x, y, z, qw;
+    if (tr > 0) { const s = Math.sqrt(tr + 1) * 2; qw = 0.25 * s; x = (m[2][1] - m[1][2]) / s; y = (m[0][2] - m[2][0]) / s; z = (m[1][0] - m[0][1]) / s; }
+    else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) { const s = Math.sqrt(1 + m[0][0] - m[1][1] - m[2][2]) * 2; qw = (m[2][1] - m[1][2]) / s; x = 0.25 * s; y = (m[0][1] + m[1][0]) / s; z = (m[0][2] + m[2][0]) / s; }
+    else if (m[1][1] > m[2][2]) { const s = Math.sqrt(1 + m[1][1] - m[0][0] - m[2][2]) * 2; qw = (m[0][2] - m[2][0]) / s; x = (m[0][1] + m[1][0]) / s; y = 0.25 * s; z = (m[1][2] + m[2][1]) / s; }
+    else { const s = Math.sqrt(1 + m[2][2] - m[0][0] - m[1][1]) * 2; qw = (m[1][0] - m[0][1]) / s; x = (m[0][2] + m[2][0]) / s; y = (m[1][2] + m[2][1]) / s; z = 0.25 * s; }
+    return qnorm([x, y, z, qw]);
+  };
+}
+
+function sampleChannel(c, t) {
+  const inp = c.input, out = c.output;
+  if (inp.length === 1 || t <= inp[0]) return out[0];
+  if (t >= inp[inp.length - 1]) return out[out.length - 1];
+  let lo = 0, hi = inp.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (inp[mid] <= t) lo = mid; else hi = mid;
+  }
+  const a = out[lo], b = out[hi];
+  const alpha = (t - inp[lo]) / Math.max(1e-6, inp[hi] - inp[lo]);
+  if (c.path === 'rotation') {
+    return Array.isArray(a) ? qslerp(a, b, alpha) : a;
+  }
+  if (!Array.isArray(a)) return a + (b - a) * alpha;
+  return a.map((v, i) => v + (b[i] - v) * alpha);
+}
+
+function processAnimation(g, helpers, anim, hold, pistol, lockPelvis) {
+  hold = hold || HOLDS[anim.name] || DEFAULT_HOLD;
+  const leftOffset = pistol ? PISTOL_LEFT_OFFSET : [0, -(hold.drop || 0), hold.d];
+  const channels = anim.channels.map(ch => {
+    const sampler = anim.samplers[ch.sampler];
+    return {
+      node: ch.target.node,
+      nodeName: g.j.nodes[ch.target.node].name,
+      path: ch.target.path,
+      samplerIndex: ch.sampler,
+      outputIndex: sampler.output,
+      input: readAcc(g, sampler.input),
+      output: readAcc(g, sampler.output),
+    };
+  });
+  const armChannels = {};
+  for (const bone of ['upperarm_l', 'lowerarm_l', 'hand_l', 'upperarm_r', 'lowerarm_r', 'hand_r']) {
+    const c = channels.find(ch => ch.nodeName === bone && ch.path === 'rotation');
+    if (!c) { console.log('  missing rotation channel for', bone, 'in', anim.name); return; }
+    armChannels[bone] = c;
+  }
+  const times = armChannels.hand_r.input;
+  for (const bone of Object.keys(armChannels)) {
+    if (armChannels[bone].input.length !== times.length) {
+      console.log('  key count mismatch', bone, armChannels[bone].input.length, 'vs', times.length, 'in', anim.name);
+      return;
+    }
+  }
+  const pelvisIndex = helpers.nm('pelvis');
+  const pelvisRestRotation = g.j.nodes[pelvisIndex].rotation || [0, 0, 0, 1];
+  const supportHand = makeSupportHand(helpers);
+  let maxShortfallR = 0, maxShortfallL = 0, maxSepError = 0;
+  for (let f = 0; f < times.length; f++) {
+    const t = times[f];
+    const vals = {};
+    for (const c of channels) {
+      (vals[c.node] ||= {})[c.path] = sampleChannel(c, t);
+    }
+    // Unreal plays these clips with the pelvis root locked to the reference pose, which
+    // removes the clip's root yaw. Solve the arms in that same root-locked pose so the
+    // weapon points along the character's facing at runtime. The retargeted Kubold clips
+    // already face forward and keep their own pelvis sway, so they pass lockPelvis=false.
+    if (lockPelvis !== false) {
+      (vals[pelvisIndex] ||= {}).rotation = pelvisRestRotation;
+    }
+    const shoulderMid = mul(add(helpers.world(vals, 'upperarm_l').pos, helpers.world(vals, 'upperarm_r').pos), 0.5);
+    const targetR = add(shoulderMid, hold.grip);
+    const solvedR = helpers.solveArm(vals, 'r', targetR, [-0.45, -1.0, 0.15], REF_HAND_R);
+    const targetL = add(solvedR.wrist, leftOffset);
+    const solvedL = helpers.solveArm(vals, 'l', targetL, [0.45, -1.0, 0.15], pistol ? PISTOL_HAND_L : supportHand);
+    maxShortfallR = Math.max(maxShortfallR, solvedR.shortfall);
+    maxShortfallL = Math.max(maxShortfallL, solvedL.shortfall);
+    const sep = sub(solvedL.wrist, solvedR.wrist);
+    maxSepError = Math.max(maxSepError, Math.abs(sep[0] - leftOffset[0]) + Math.abs(sep[1] - leftOffset[1])
+      + Math.abs(sep[2] - leftOffset[2]));
+    for (const bone of Object.keys(armChannels)) {
+      const local = vals[helpers.nm(bone)].rotation;
+      writeAcc(g, armChannels[bone].outputIndex, f, local);
+    }
+  }
+  console.log('  ' + anim.name.padEnd(40), 'frames=' + times.length,
+    'shortR=' + maxShortfallR.toFixed(3), 'shortL=' + maxShortfallL.toFixed(3),
+    'sepErr=' + maxSepError.toFixed(3));
+}
+
+function saveGlb(g, outPath) {
+  let jbuf = Buffer.from(JSON.stringify(g.j), 'utf8');
+  const jpad = (4 - (jbuf.length % 4)) % 4;
+  if (jpad) jbuf = Buffer.concat([jbuf, Buffer.alloc(jpad, 0x20)]);
+  const bpad = (4 - (g.bin.length % 4)) % 4;
+  const bbuf = bpad ? Buffer.concat([g.bin, Buffer.alloc(bpad, 0)]) : g.bin;
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0x46546C67, 0);
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(12 + 8 + jbuf.length + 8 + bbuf.length, 8);
+  const jh = Buffer.alloc(8);
+  jh.writeUInt32LE(jbuf.length, 0);
+  jh.writeUInt32LE(0x4E4F534A, 4);
+  const bh = Buffer.alloc(8);
+  bh.writeUInt32LE(bbuf.length, 0);
+  bh.writeUInt32LE(0x004E4942, 4);
+  fs.writeFileSync(outPath, Buffer.concat([header, jh, jbuf, bh, bbuf]));
+  console.log('wrote', outPath, fs.statSync(outPath).size);
+}
+
+const inPath = process.argv[2], outPath = process.argv[3], third = process.argv[4];
+if (!inPath || !outPath) {
+  console.error('usage: bun edit_weapon_holds.js <input.glb> <output.glb> [pistol_output.glb | --kubold]');
+  process.exit(1);
+}
+const g = loadGlb(inPath);
+if (third === '--kubold') {
+  // Kubold rifle GLB: edit only the idle, walk and run clips and keep every other clip.
+  const helpers = makeHelpers(g);
+  let edited = 0;
+  for (const anim of g.j.animations || []) {
+    const hold = KUBOLD_HOLDS[anim.name];
+    if (!hold) continue;
+    processAnimation(g, helpers, anim, hold, false, false);
+    edited++;
+  }
+  if (!edited) {
+    console.error('no Kubold rifle hold clips found in', inPath);
+    process.exit(1);
+  }
+  saveGlb(g, outPath);
+  process.exit(0);
+}
+const helpers = makeHelpers(g);
+console.log('editing', inPath, 'animations', (g.j.animations || []).length);
+for (const anim of g.j.animations || []) {
+  processAnimation(g, helpers, anim, null, false);
+}
+saveGlb(g, outPath);
+
+const pistolOutPath = third;
+if (pistolOutPath) {
+  const pg = loadGlb(inPath);
+  const ph = makeHelpers(pg);
+  console.log('building pistol clips ->', pistolOutPath);
+  const clips = [];
+  for (const c of PISTOL_CLIPS) {
+    const src = (pg.j.animations || []).find(a => a.name === c.source);
+    if (!src) {
+      console.error('missing pistol source clip', c.source);
+      process.exit(1);
+    }
+    src.name = c.name;
+    processAnimation(pg, ph, src, { grip: c.grip, d: 0.16 }, true);
+    clips.push(src);
+  }
+  pg.j.animations = clips;
+  saveGlb(pg, pistolOutPath);
+}

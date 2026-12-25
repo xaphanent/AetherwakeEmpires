@@ -269,16 +269,42 @@ static int32 CountFingerBones(const USkeletalMesh* Mesh)
 	return Count;
 }
 
-// Counts the shared finger bones that carry real skin weight on the imported mesh.
-// Weight bone indices address the owning render section's BoneMap (see
-// GetTypedSkinnedVertexPosition in SkinnedMeshComponent.cpp), and BoneMap maps them
-// to the mesh reference skeleton. A placeholder bone has no weight at all.
-static int32 CountWeightedFingerBones(const USkeletalMesh* Mesh)
+// A finger bone counts as weighted when its summed skin weight is at least half a vertex.
+static constexpr float MinWeightedFingerBoneWeight = 0.5f;
+
+// The 30 shared finger bones in a fixed order: thumb, index, middle, ring and pinky, three
+// bones each, left hand then right hand. Every rig in the shared enemy skeleton has all 30;
+// a rig whose source mesh has no geometry for a digit gets unweighted placeholder bones from
+// normalize_shared_skeleton.js.
+static void GetSharedFingerBoneNames(TArray<FString>& OutNames)
 {
-	constexpr float MinFingerBoneWeight = 0.5f; // Total influence weight; one full vertex is 1.0.
+	static const TCHAR* FingerNames[] = { TEXT("thumb"), TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky") };
+	static const TCHAR* SideNames[] = { TEXT("l"), TEXT("r") };
+	OutNames.Reset(30);
+	for (const TCHAR* Side : SideNames)
+	{
+		for (const TCHAR* Finger : FingerNames)
+		{
+			for (int32 Segment = 1; Segment <= 3; ++Segment)
+			{
+				OutNames.Add(FString::Printf(TEXT("%s_0%d_%s"), Finger, Segment, Side));
+			}
+		}
+	}
+}
+
+// Sums the skin weight of each shared finger bone on the imported mesh (same order as
+// GetSharedFingerBoneNames). Weight bone indices address the owning render section's BoneMap
+// (see GetTypedSkinnedVertexPosition in SkinnedMeshComponent.cpp), and BoneMap maps them to
+// the mesh reference skeleton. A placeholder bone has no weight at all.
+static void SumSharedFingerBoneWeights(const USkeletalMesh* Mesh, TArray<float>& OutWeights)
+{
+	TArray<FString> FingerNames;
+	GetSharedFingerBoneNames(FingerNames);
+	OutWeights.Init(0.0f, FingerNames.Num());
 	if (!Mesh)
 	{
-		return 0;
+		return;
 	}
 	const FReferenceSkeleton& RefSkeleton = Mesh->GetRefSkeleton();
 	TArray<float> BoneWeight;
@@ -318,25 +344,14 @@ static int32 CountWeightedFingerBones(const USkeletalMesh* Mesh)
 			}
 		}
 	}
-	static const TCHAR* FingerNames[] = { TEXT("thumb"), TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky") };
-	static const TCHAR* SideNames[] = { TEXT("l"), TEXT("r") };
-	int32 Count = 0;
-	for (const TCHAR* Side : SideNames)
+	for (int32 Index = 0; Index < FingerNames.Num(); ++Index)
 	{
-		for (const TCHAR* Finger : FingerNames)
+		const int32 BoneIndex = RefSkeleton.FindBoneIndex(FName(*FingerNames[Index]));
+		if (RefSkeleton.IsValidIndex(BoneIndex))
 		{
-			for (int32 Segment = 1; Segment <= 3; ++Segment)
-			{
-				const FName BoneName(*FString::Printf(TEXT("%s_0%d_%s"), Finger, Segment, Side));
-				const int32 BoneIndex = RefSkeleton.FindBoneIndex(BoneName);
-				if (RefSkeleton.IsValidIndex(BoneIndex) && BoneWeight[BoneIndex] >= MinFingerBoneWeight)
-				{
-					++Count;
-				}
-			}
+			OutWeights[Index] = BoneWeight[BoneIndex];
 		}
 	}
-	return Count;
 }
 
 bool ASRWeaponHoldCaptureTest::CheckAllBodyMontageAssets(FString& OutDetail) const
@@ -510,6 +525,238 @@ static FEnemyMaterialInfo ReadEnemyMaterialInfo(UMaterialInterface* Material)
 	return Info;
 }
 
+// Enemy rig names map to asset ids: SK_Chr_AlienRobot_Boss -> alien_robot_boss,
+// SK_Chr_Pirate_Raider -> pirate_raider.
+static FString EnemyRigAssetId(const FString& RigName)
+{
+	FString Id = RigName;
+	Id.RemoveFromStart(TEXT("SK_Chr_"));
+	Id.ReplaceInline(TEXT("AlienRobot_"), TEXT("alien_robot_"));
+	return Id.ToLower();
+}
+
+// Reads the skin joint names of a source rig GLB (Saved/AssetGen/enemy_rigs/<id>_rigged.glb)
+// before normalize_shared_skeleton.js adds the unweighted placeholder finger bones. A shared
+// finger bone that is missing from this joint list has no real geometry on the rig and its
+// weight is not required.
+static bool ReadSourceRigJointNames(const FString& GlbPath, TSet<FString>& OutJointNames)
+{
+	OutJointNames.Reset();
+	TArray<uint8> Bytes;
+	if (!FFileHelper::LoadFileToArray(Bytes, *GlbPath) || Bytes.Num() < 20)
+	{
+		return false;
+	}
+	// GLB container: 12-byte header, then chunks of [uint32 length][uint32 type][data].
+	// The first chunk is the JSON scene; chunk type 0x4E4F534A is "JSON".
+	uint32 JsonLength = 0;
+	uint32 ChunkType = 0;
+	FMemory::Memcpy(&JsonLength, Bytes.GetData() + 12, sizeof(uint32));
+	FMemory::Memcpy(&ChunkType, Bytes.GetData() + 16, sizeof(uint32));
+	if (ChunkType != 0x4E4F534A || static_cast<int64>(20) + static_cast<int64>(JsonLength) > Bytes.Num())
+	{
+		return false;
+	}
+	const FUTF8ToTCHAR Converted(reinterpret_cast<const ANSICHAR*>(Bytes.GetData() + 20), static_cast<int32>(JsonLength));
+	const FString JsonText(Converted.Length(), Converted.Get());
+	TSharedPtr<FJsonObject> Root;
+	const TSharedRef<TJsonReader<TCHAR>> Reader = TJsonReaderFactory<TCHAR>::Create(JsonText);
+	if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
+	{
+		return false;
+	}
+	const TArray<TSharedPtr<FJsonValue>>* NodeValues = nullptr;
+	const TArray<TSharedPtr<FJsonValue>>* SkinValues = nullptr;
+	if (!Root->TryGetArrayField(TEXT("nodes"), NodeValues) || !NodeValues
+		|| !Root->TryGetArrayField(TEXT("skins"), SkinValues) || !SkinValues || SkinValues->Num() == 0)
+	{
+		return false;
+	}
+	TArray<FString> NodeNames;
+	NodeNames.SetNum(NodeValues->Num());
+	for (int32 Index = 0; Index < NodeValues->Num(); ++Index)
+	{
+		const TSharedPtr<FJsonObject>* NodeObject = nullptr;
+		FString NodeName;
+		if ((*NodeValues)[Index].IsValid() && (*NodeValues)[Index]->TryGetObject(NodeObject)
+			&& NodeObject && NodeObject->IsValid() && (*NodeObject)->TryGetStringField(TEXT("name"), NodeName))
+		{
+			NodeNames[Index] = NodeName;
+		}
+	}
+	const TSharedPtr<FJsonObject>* SkinObject = nullptr;
+	const TArray<TSharedPtr<FJsonValue>>* JointValues = nullptr;
+	if (!(*SkinValues)[0].IsValid() || !(*SkinValues)[0]->TryGetObject(SkinObject) || !SkinObject || !SkinObject->IsValid()
+		|| !(*SkinObject)->TryGetArrayField(TEXT("joints"), JointValues) || !JointValues)
+	{
+		return false;
+	}
+	for (const TSharedPtr<FJsonValue>& JointValue : *JointValues)
+	{
+		double JointNumber = -1.0;
+		if (JointValue.IsValid() && JointValue->TryGetNumber(JointNumber))
+		{
+			const int32 NodeIndex = FMath::RoundToInt(JointNumber);
+			if (NodeNames.IsValidIndex(NodeIndex) && !NodeNames[NodeIndex].IsEmpty())
+			{
+				OutJointNames.Add(NodeNames[NodeIndex]);
+			}
+		}
+	}
+	return OutJointNames.Num() > 0;
+}
+
+// Reads rig.includeFingers from the rig state file Saved/AssetGen/enemy_rigs/<id>_state.json.
+// A rig made with includeFingers=false has no finger bones by design (gun arms).
+static bool ReadRigIncludeFingers(const FString& StatePath, bool& bOutIncludeFingers)
+{
+	bOutIncludeFingers = false;
+	FString JsonText;
+	if (!FFileHelper::LoadFileToString(JsonText, *StatePath))
+	{
+		return false;
+	}
+	TSharedPtr<FJsonObject> Root;
+	const TSharedRef<TJsonReader<TCHAR>> Reader = TJsonReaderFactory<TCHAR>::Create(JsonText);
+	if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
+	{
+		return false;
+	}
+	const TSharedPtr<FJsonObject>* RigObject = nullptr;
+	bool bValue = false;
+	if (!Root->TryGetObjectField(TEXT("rig"), RigObject) || !RigObject || !RigObject->IsValid()
+		|| !(*RigObject)->TryGetBoolField(TEXT("includeFingers"), bValue))
+	{
+		return false;
+	}
+	bOutIncludeFingers = bValue;
+	return true;
+}
+
+// Finger weight audit rule. A finger bone counts only when it is a real bone of the rig's
+// source GLB: a skin joint that the rig task made for the model. The shared skeleton adds
+// the missing finger bones as placeholders when the imports are normalized; those have no
+// geometry, so no skin weight is required on them.
+// - A rig made with fingers (rig state includeFingers=true) must weight every finger joint
+//   that exists in its source rig. Five-digit rigs have 30 finger joints and need 30/30.
+//   The Boss model has 4-digit hands (thumb, index, middle, ring): its source rig has 24
+//   finger joints and no pinky bones, so it needs 24/24. The 6 pinky placeholders on the
+//   Boss mesh are not required.
+// - A rig made without fingers (rig state includeFingers=false) has no finger joints by
+//   design: the Heavy arms end in gun arms. It passes with 0/0 only when the rig state says
+//   includeFingers=false and the mesh has no weight on any placeholder finger bone.
+FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
+{
+	bOutOk = false;
+	TArray<FString> FingerNames;
+	GetSharedFingerBoneNames(FingerNames);
+	const int32 RigTotal = UE_ARRAY_COUNT(GEnemyRigMaterialPairs);
+	int32 RigsWithWeightedFingers = 0;
+	FString Recorded;
+	FString NoFingerRigs;
+	FString Problems;
+	for (const FEnemyRigMaterialPair& Pair : GEnemyRigMaterialPairs)
+	{
+		const FString RigName(Pair.RigName);
+		const FString SourcePath = FPaths::ProjectSavedDir() / TEXT("AssetGen/enemy_rigs")
+			/ (EnemyRigAssetId(RigName) + TEXT("_rigged.glb"));
+		TSet<FString> SourceJoints;
+		const bool bSourceRead = ReadSourceRigJointNames(SourcePath, SourceJoints);
+		bool bIncludeFingers = false;
+		const bool bStateRead = ReadRigIncludeFingers(
+			FPaths::ProjectSavedDir() / TEXT("AssetGen/enemy_rigs") / (EnemyRigAssetId(RigName) + TEXT("_state.json")),
+			bIncludeFingers);
+		const FString MeshPath = FString::Printf(TEXT("/Game/Characters/EnemyRigs/%s.%s"), *RigName, *RigName);
+		const USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, *MeshPath);
+		if (!bSourceRead || !Mesh)
+		{
+			const FString State = bSourceRead ? TEXT("mesh-missing") : TEXT("source-rig-missing");
+			Recorded += FString::Printf(TEXT("%s=%s "), *RigName, *State);
+			Problems += FString::Printf(TEXT("%s=%s "), *RigName, *State);
+			continue;
+		}
+		TArray<float> BoneWeights;
+		SumSharedFingerBoneWeights(Mesh, BoneWeights);
+		int32 SourceFingers = 0;
+		int32 WeightedSourceFingers = 0;
+		int32 PinkyPlaceholders = 0;
+		bool bAnyFingerWeighted = false;
+		FString UnweightedSource;
+		for (int32 Index = 0; Index < FingerNames.Num(); ++Index)
+		{
+			bAnyFingerWeighted = bAnyFingerWeighted || BoneWeights[Index] >= MinWeightedFingerBoneWeight;
+			if (!SourceJoints.Contains(FingerNames[Index]))
+			{
+				if (FingerNames[Index].StartsWith(TEXT("pinky")))
+				{
+					++PinkyPlaceholders;
+				}
+				continue;
+			}
+			++SourceFingers;
+			if (BoneWeights[Index] >= MinWeightedFingerBoneWeight)
+			{
+				++WeightedSourceFingers;
+			}
+			else
+			{
+				UnweightedSource += FingerNames[Index] + TEXT(" ");
+			}
+		}
+		const int32 PlaceholderCount = FingerNames.Num() - SourceFingers;
+		FString Shape;
+		if (PlaceholderCount == 0)
+		{
+			Shape = TEXT("5 digits");
+		}
+		else if (SourceFingers == 0)
+		{
+			Shape = TEXT("no fingers by design, rig made without fingers");
+		}
+		else if (PinkyPlaceholders == PlaceholderCount)
+		{
+			Shape = FString::Printf(TEXT("4-digit hands, %d pinky placeholders skipped"), PlaceholderCount);
+		}
+		else
+		{
+			Shape = FString::Printf(TEXT("%d digit bones, %d placeholders skipped"), SourceFingers, PlaceholderCount);
+		}
+		Recorded += FString::Printf(TEXT("%s=%d/%d(%s) "), *RigName, WeightedSourceFingers, SourceFingers, *Shape);
+		if (SourceFingers == 0)
+		{
+			// A rig made without fingers (includeFingers=false) has no finger bones to weight.
+			// A rig made with fingers must not end up fingerless, and a no-finger rig must
+			// not carry weight on the placeholder finger bones.
+			if (!bStateRead || bIncludeFingers)
+			{
+				Problems += FString::Printf(TEXT("%s=source rig has no finger joints but rig state %s "),
+					*RigName, bStateRead ? TEXT("says includeFingers=true") : TEXT("is missing or unreadable"));
+			}
+			else if (bAnyFingerWeighted)
+			{
+				Problems += FString::Printf(TEXT("%s=no-finger rig has weight on placeholder finger bones "), *RigName);
+			}
+			else
+			{
+				NoFingerRigs += RigName + TEXT(" ");
+				++RigsWithWeightedFingers;
+			}
+		}
+		else if (!UnweightedSource.IsEmpty())
+		{
+			Problems += FString::Printf(TEXT("%s=%d/%d source finger bones weighted, unweighted [%s] "),
+				*RigName, WeightedSourceFingers, SourceFingers, *UnweightedSource.TrimEnd());
+		}
+		else
+		{
+			++RigsWithWeightedFingers;
+		}
+	}
+	bOutOk = RigsWithWeightedFingers == RigTotal && Problems.IsEmpty();
+	return FString::Printf(TEXT("fingers=%d/%d noFingerRigs=[%s] weights=[%s] problems=[%s]"), RigsWithWeightedFingers,
+		RigTotal, *NoFingerRigs.TrimEnd(), *Recorded.TrimEnd(), *Problems.TrimEnd());
+}
+
 bool ASRWeaponHoldCaptureTest::CheckAllEnemyAssets(FString& OutDetail) const
 {
 	const USkeleton* Shared = LoadObject<USkeleton>(nullptr,
@@ -520,14 +767,12 @@ bool ASRWeaponHoldCaptureTest::CheckAllEnemyAssets(FString& OutDetail) const
 		TEXT("Rifle_Charge_inplace"), TEXT("Walk_Fight_Forward_inplace"), TEXT("Walk_Forward_While_Shooting_inplace")
 	};
 	int32 RigsOk = 0;
-	int32 FingerRigsOk = 0;
 	int32 ClipsOk = 0;
 	int32 MaterialSlots = 0;
 	int32 MaterialsOk = 0;
 	int32 StaticRefsOk = 0;
 	FString Missing;
 	FString MaterialProblems;
-	FString FingerProblems;
 	for (const FEnemyRigMaterialPair& Pair : GEnemyRigMaterialPairs)
 	{
 		const FString RigName(Pair.RigName);
@@ -536,15 +781,6 @@ bool ASRWeaponHoldCaptureTest::CheckAllEnemyAssets(FString& OutDetail) const
 		if (Shared && Mesh && Mesh->GetSkeleton() == Shared)
 		{
 			++RigsOk;
-			const int32 WeightedFingers = CountWeightedFingerBones(Mesh);
-			if (WeightedFingers == 30)
-			{
-				++FingerRigsOk;
-			}
-			else
-			{
-				FingerProblems += FString::Printf(TEXT("%s=%d/30 "), *RigName, WeightedFingers);
-			}
 		}
 		else
 		{
@@ -596,10 +832,10 @@ bool ASRWeaponHoldCaptureTest::CheckAllEnemyAssets(FString& OutDetail) const
 			Missing += FString(Clip) + TEXT(" ");
 		}
 	}
-	OutDetail = FString::Printf(TEXT("rigs=%d/9 fingers=%d/9 materials=%d/%d staticRefs=%d/9 clips=%d/8 skeleton=%s missing=[%s] materialProblems=[%s] fingerProblems=[%s]"),
-		RigsOk, FingerRigsOk, MaterialsOk, MaterialSlots, StaticRefsOk, ClipsOk, Shared ? *Shared->GetName() : TEXT("none"),
-		*Missing.TrimEnd(), *MaterialProblems.TrimEnd(), *FingerProblems.TrimEnd());
-	return Shared && RigsOk == 9 && FingerRigsOk == 9 && StaticRefsOk == 9 && ClipsOk == 8
+	OutDetail = FString::Printf(TEXT("rigs=%d/9 materials=%d/%d staticRefs=%d/9 clips=%d/8 skeleton=%s missing=[%s] materialProblems=[%s]"),
+		RigsOk, MaterialsOk, MaterialSlots, StaticRefsOk, ClipsOk, Shared ? *Shared->GetName() : TEXT("none"),
+		*Missing.TrimEnd(), *MaterialProblems.TrimEnd());
+	return Shared && RigsOk == 9 && StaticRefsOk == 9 && ClipsOk == 8
 		&& MaterialsOk >= 9 && MaterialsOk == MaterialSlots && Missing.IsEmpty();
 }
 
@@ -1320,6 +1556,9 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		FString EnemyAssetDetail;
 		const bool bEnemyAssetsOk = CheckAllEnemyAssets(EnemyAssetDetail);
 		Check(bEnemyAssetsOk, TEXT("all rigged enemies and shared clips load"), EnemyAssetDetail);
+		bool bFingerWeightsOk = false;
+		const FString FingerWeightDetail = CheckEnemyFingerWeights(bFingerWeightsOk);
+		Check(bFingerWeightsOk, TEXT("enemy rig finger skin weights match the source rigs"), FingerWeightDetail);
 		StartWeaponCase();
 		return;
 	}

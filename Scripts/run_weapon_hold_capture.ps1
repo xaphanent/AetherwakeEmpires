@@ -1,11 +1,16 @@
 # Live held-weapon pose capture for the Pistol, Rifle, Shotgun and Sniper families,
 # run once per Marine armor tier, plus a line-up frame and one closeup frame of each
 # of the nine enemy rigs. Saves, per tier:
-#   Saved/WeaponHold_<Tier>_<Family>_Locomotion.png, _Sprint.png, _CoverStanding.png,
+#   Saved/WeaponHold_<Tier>_<Family>_Idle.png, _Locomotion.png, _Sprint.png, _HighCover.png,
 #   _CoverCrouching.png, _TallCover.png
+# The standing and sprint holds of Pistol (one-handed at chest height), Shotgun
+# (two-handed across the chest) and Sniper (low across the body) are checked against
+# their reference holds; the Rifle keeps the shared two-hand shoulder-line hold.
 #   Saved/WeaponHoldCapture_<Tier>Report.txt
 # and Saved/EnemyHold_AlienRobot_Pirate.png plus two frames per enemy rig: a three-quarter
-# front view EnemyHold_<Rig>.png and a right-side view EnemyHold_<Rig>_Side.png (the same
+# front view EnemyHold_<Rig>.png and a right-side view EnemyHold_<Rig>_Side.png, plus tight
+# hand closeups of the Boss and Miniboss during AS_Combat_Stance:
+# Saved/EnemyHands_AlienRobot_Boss_Front.png, _Side.png and the MiniBoss pair (the same
 # enemy frames are written again by each tier run).
 # Light uses preset light_recon, Medium uses line_marine and Heavy uses siege_breaker.
 # Use -Tiers to limit the presets, for example -Tiers Medium,Heavy. Add -Headless to run the
@@ -24,13 +29,17 @@ $Presets = @(
     @{ Id = "siege_breaker"; Tier = "Heavy" }
 )
 $Families = @("Pistol", "Rifle", "Shotgun", "Sniper")
-$Shots = @("Locomotion", "Sprint", "CoverStanding", "CoverCrouching", "TallCover")
+$Shots = @("Idle", "Locomotion", "Sprint", "HighCover", "CoverCrouching", "TallCover")
 $EnemyRigs = @("AlienRobot_Trooper", "AlienRobot_Marksman", "AlienRobot_Heavy", "AlienRobot_MiniBoss",
     "AlienRobot_Boss", "Pirate_Raider", "Pirate_Gunner", "Pirate_Brute", "Pirate_Captain")
 $EnemyFrames = @("EnemyHold_AlienRobot_Pirate.png")
 foreach ($Rig in $EnemyRigs) {
     $EnemyFrames += "EnemyHold_${Rig}.png"
     $EnemyFrames += "EnemyHold_${Rig}_Side.png"
+}
+foreach ($HandRig in @("AlienRobot_Boss", "AlienRobot_MiniBoss")) {
+    $EnemyFrames += "EnemyHands_${HandRig}_Front.png"
+    $EnemyFrames += "EnemyHands_${HandRig}_Side.png"
 }
 $WantedTiers = @($Tiers.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
 $RenderArgs = if ($Headless) { @("-nullrhi") } else { @("-windowed", "-ResX=1280", "-ResY=720") }

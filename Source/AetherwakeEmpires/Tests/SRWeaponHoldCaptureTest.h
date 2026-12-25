@@ -123,6 +123,7 @@ protected:
 	bool CheckAllBodyMontageAssets(FString& OutDetail) const;
 	bool CheckAllWeaponModels(FString& OutDetail) const;
 	bool CheckAllEnemyAssets(FString& OutDetail) const;
+	FString CheckEnemyFingerWeights(bool& bOutOk) const;
 	FVector BodyBoneSignature() const;
 	FVector EnemyBoneSignature(const ASREnemyCharacter* Enemy) const;
 	FString FallbackGunmetalDetail(const ASRWeaponBase* Weapon, bool& bOutGunmetalOk) const;
