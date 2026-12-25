@@ -196,6 +196,150 @@ def import_glb_task(source, folder, name):
     unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
 
 
+# Finger weight expectations for the normalized rig GLBs, keyed by rig asset id. Each value
+# is the number of weighted shared finger bones out of the 30 in SK_Chr_Enemy_Skeleton: five
+# digits x three joints x two hands. This is the same rule as the in-engine audit: a finger
+# bone counts when its summed skin weight is at least half a vertex (0.5). A rig made with
+# fingers must weight every finger it has. The Heavy arms end in gun arms, so its rig is made
+# without fingers (includeFingers=false) and all 30 bones are unweighted placeholders. The
+# Boss has 4-digit hands, so its 6 pinky placeholders hold no weight.
+SHARED_FINGER_BONES = tuple(
+    "%s_%02d_%s" % (finger, segment, side)
+    for side in ("l", "r")
+    for finger in ("thumb", "index", "middle", "ring", "pinky")
+    for segment in (1, 2, 3)
+)
+FINGER_WEIGHT_TOTAL = len(SHARED_FINGER_BONES)
+FINGER_WEIGHT_EXPECTATIONS = {
+    "alien_robot_trooper": 30,    # five digits, both hands
+    "alien_robot_marksman": 30,   # five digits, both hands
+    "alien_robot_heavy": 0,       # gun arms: rig made without fingers
+    "alien_robot_miniboss": 30,   # five digits, both hands
+    "alien_robot_boss": 24,       # 4-digit hands: 6 pinky placeholders hold no weight
+    "pirate_raider": 30,          # five digits, both hands
+    "pirate_gunner": 30,          # five digits, both hands
+    "pirate_brute": 30,           # five digits, both hands
+    "pirate_captain": 30,         # five digits, both hands
+}
+MIN_WEIGHTED_FINGER_BONE_WEIGHT = 0.5
+GLB_COMPONENT_FORMATS = {
+    5120: ("b", 1), 5121: ("B", 1), 5122: ("h", 2), 5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4),
+}
+GLB_NORMALIZED_SCALE = {5120: 127.0, 5121: 255.0, 5122: 32767.0, 5123: 65535.0}
+GLB_TYPE_COUNTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
+
+
+def read_glb_chunks(path):
+    """Return (json document, binary chunk) of a GLB file, or (None, b"") when unreadable."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None, b""
+    if data[:4] != b"glTF":
+        return None, b""
+    offset = 12
+    doc = None
+    binary = b""
+    while offset + 8 <= len(data):
+        length = struct.unpack_from("<I", data, offset)[0]
+        kind = data[offset + 4:offset + 8]
+        chunk = data[offset + 8:offset + 8 + length]
+        if kind == b"JSON":
+            doc = json.loads(chunk.decode("utf-8"))
+        elif kind == b"BIN\x00":
+            binary = chunk
+        offset += 8 + length
+    return doc, binary
+
+
+def read_glb_accessor(doc, binary, accessor_index):
+    """Return the rows of one VEC accessor as tuples of numbers."""
+    accessor = doc["accessors"][accessor_index]
+    count = GLB_TYPE_COUNTS[accessor["type"]]
+    fmt, size = GLB_COMPONENT_FORMATS[accessor["componentType"]]
+    view = doc["bufferViews"][accessor["bufferView"]]
+    stride = view.get("byteStride") or size * count
+    start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+    unpack = struct.Struct("<" + fmt * count).unpack_from
+    return [unpack(binary, start + row * stride) for row in range(accessor["count"])]
+
+
+def enemy_finger_weight_count(rig_glb):
+    """Count weighted shared finger bones in one normalized rig GLB.
+
+    Returns (weighted, total) or None when the GLB has no skinned mesh. A finger bone counts
+    when the sum of its skin weights over all vertices is at least 0.5, the same rule as the
+    in-engine audit. Finger bones that normalize_shared_skeleton.js added as placeholders
+    hold no weight and stay out of the count.
+    """
+    doc, binary = read_glb_chunks(rig_glb)
+    if doc is None:
+        return None
+    nodes = doc.get("nodes") or []
+    skins = doc.get("skins") or []
+    meshes = doc.get("meshes") or []
+    if not skins or not meshes:
+        return None
+    mesh_skin = {}
+    for node in nodes:
+        mesh_index = node.get("mesh")
+        if mesh_index is not None and "skin" in node:
+            mesh_skin.setdefault(mesh_index, node["skin"])
+    weight_sum = dict.fromkeys(SHARED_FINGER_BONES, 0.0)
+    skinned = False
+    for mesh_index, mesh in enumerate(meshes):
+        skin = skins[mesh_skin.get(mesh_index, 0)]
+        joint_names = [nodes[joint].get("name", "") for joint in skin.get("joints", [])]
+        for primitive in mesh.get("primitives") or []:
+            attributes = primitive.get("attributes") or {}
+            if "JOINTS_0" not in attributes or "WEIGHTS_0" not in attributes:
+                continue
+            skinned = True
+            weight_accessor = doc["accessors"][attributes["WEIGHTS_0"]]
+            scale = GLB_NORMALIZED_SCALE.get(weight_accessor.get("componentType"), 1.0) \
+                if weight_accessor.get("normalized") else 1.0
+            joint_rows = read_glb_accessor(doc, binary, attributes["JOINTS_0"])
+            weight_rows = read_glb_accessor(doc, binary, attributes["WEIGHTS_0"])
+            for joint_row, weight_row in zip(joint_rows, weight_rows):
+                for joint, weight in zip(joint_row, weight_row):
+                    if weight <= 0.0 or joint >= len(joint_names):
+                        continue
+                    name = joint_names[joint]
+                    if name in weight_sum:
+                        weight_sum[name] += weight * scale
+    if not skinned:
+        return None
+    weighted = sum(1 for value in weight_sum.values() if value >= MIN_WEIGHTED_FINGER_BONE_WEIGHT)
+    return weighted, FINGER_WEIGHT_TOTAL
+
+
+def check_enemy_finger_weights(rig_glbs):
+    """Check every normalized rig GLB against the finger weight expectations.
+
+    Returns (ok, detail, problems). detail lists '<id>=weighted/30' for every rig, the same
+    count the in-engine audit reports. problems names each rig that misses its expectation.
+    """
+    recorded = []
+    problems = []
+    for asset_id in sorted(rig_glbs.keys()):
+        expected = FINGER_WEIGHT_EXPECTATIONS.get(asset_id)
+        if expected is None:
+            problems.append("%s=no finger weight expectation" % asset_id)
+            recorded.append("%s=?/30" % asset_id)
+            continue
+        counts = enemy_finger_weight_count(rig_glbs[asset_id])
+        if counts is None:
+            problems.append("%s=rig GLB has no skinned mesh with finger weights" % asset_id)
+            recorded.append("%s=missing" % asset_id)
+            continue
+        weighted, total = counts
+        recorded.append("%s=%d/%d" % (asset_id, weighted, total))
+        if weighted != expected or total != FINGER_WEIGHT_TOTAL:
+            problems.append("%s=%d/%d expected %d/%d" % (
+                asset_id, weighted, total, expected, FINGER_WEIGHT_TOTAL))
+    return (not problems), " ".join(recorded), problems
+
+
 def static_material_for(asset_id):
     library = unreal.EditorAssetLibrary
     path = enemy_static_mesh_path(asset_id)
@@ -754,6 +898,15 @@ def main():
             return 1
         shared_rigs[asset_id] = normalized
     rig_states = shared_rigs
+
+    # The in-engine audit checks the same finger weights on the imported meshes. Stop the
+    # import first when a normalized rig GLB does not carry the expected finger weights.
+    finger_ok, finger_detail, finger_problems = check_enemy_finger_weights(rig_states)
+    if not finger_ok:
+        warn("enemy finger weight check failed: %s (problems: %s)" % (
+            finger_detail, "; ".join(finger_problems)))
+        return 1
+    log("enemy finger weights ok: %s" % finger_detail)
 
     imported_ids = list(rig_states.keys())
 
