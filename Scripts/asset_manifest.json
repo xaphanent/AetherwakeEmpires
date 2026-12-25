@@ -1,0 +1,422 @@
+{
+  "defaults": {
+    "ai_model": "meshy-7.5",
+    "should_texture": true,
+    "texture_model": "meshy-7",
+    "texture_resolution": "2k",
+    "target_formats": ["glb", "fbx"],
+    "origin_at": "bottom",
+    "credits": 30
+  },
+  "categories": {
+    "marine_armor": "Space Marine player character, one model per armor tier",
+    "alien_robots": "Robot alien faction: four archetypes, mini-boss and boss",
+    "pirate_enemies": "Pirate faction: raider, gunner, brute and captain",
+    "station_biomes": "One set piece per station room theme",
+    "cover": "Usable cover pieces, low and high",
+    "props": "Small station props and dressing",
+    "station_kit": "Modular space station pieces on a repeatable grid for procedural layout",
+    "planets": "Complete planet bodies for procedural space scenes",
+    "weapons": "Twelve catalog weapons across pistol, rifle, shotgun and sniper families"
+  },
+  "assets": [
+    {
+      "id": "marine_armor_light",
+      "category": "marine_armor",
+      "pose_mode": "a-pose",
+      "prompt": "Full body sci-fi space marine soldier in light recon armor, slim segmented carapace plates, streamlined helmet with narrow glowing visor, small shoulder pads, flexible dark under-suit, no backpack, standing upright in an A-pose, stylized realistic game character, hard surface armor, neutral grey background"
+    },
+    {
+      "id": "marine_armor_medium",
+      "category": "marine_armor",
+      "pose_mode": "a-pose",
+      "prompt": "Full body sci-fi space marine soldier in medium tactical armor, layered chest cuirass, rounded pauldrons, full enclosed helmet with pale blue visor, utility belt and thigh plates, armored boots, compact back unit, standing upright in an A-pose, stylized realistic game character, hard surface armor, neutral grey background"
+    },
+    {
+      "id": "marine_armor_heavy",
+      "category": "marine_armor",
+      "pose_mode": "a-pose",
+      "prompt": "Full body sci-fi space marine soldier in heavy siege armor, thick layered slab plates, huge shoulder guards, heavy gorget collar, massive armored boots and gauntlets, bulky power backpack, helmet with twin small visor lights, standing upright in an A-pose, stylized realistic game character, hard surface armor, neutral grey background"
+    },
+    {
+      "id": "alien_robot_drone",
+      "category": "alien_robots",
+      "pose_mode": "a-pose",
+      "prompt": "Sci-fi alien combat robot drone, small squat hovering chassis with three spindly legs folded under it, one large glowing amber sensor eye, scratched dark teal plating, antenna stubs, stylized realistic game enemy, hard surface, full body, neutral grey background"
+    },
+    {
+      "id": "alien_robot_trooper",
+      "category": "alien_robots",
+      "pose_mode": "a-pose",
+      "prompt": "Sci-fi alien combat robot trooper, bipedal humanoid machine with angular teal and bone-white armor plates, narrow sensor slit head, plasma rifle fused to its right forearm, exposed cable bundles at the joints, standing upright, stylized realistic game enemy, hard surface, full body, neutral grey background"
+    },
+    {
+      "id": "alien_robot_heavy",
+      "category": "alien_robots",
+      "pose_mode": "a-pose",
+      "prompt": "Sci-fi alien combat robot heavy walker, wide four-legged assault mech with a bulky armored turret torso, twin heavy plasma cannons, thick hydraulic legs, weathered teal plating with orange warning stripes, stylized realistic game enemy, hard surface, full body, neutral grey background"
+    },
+    {
+      "id": "alien_robot_marksman",
+      "category": "alien_robots",
+      "pose_mode": "a-pose",
+      "prompt": "Sci-fi alien combat robot marksman, tall thin bipedal sniper machine with long angular head and multi-lens eye cluster, very long rail rifle held across its body, slim skeletal limbs with teal armor strips, standing upright, stylized realistic game enemy, hard surface, full body, neutral grey background"
+    },
+    {
+      "id": "alien_robot_miniboss",
+      "category": "alien_robots",
+      "pose_mode": "a-pose",
+      "prompt": "Sci-fi alien robot elite mini-boss, heavy humanoid war machine with four weapon arms, broad armored chest with glowing amber core, horned sensor head, layered teal and rusted steel plates, standing upright, intimidating, stylized realistic game enemy, hard surface, full body, neutral grey background"
+    },
+    {
+      "id": "alien_robot_boss",
+      "category": "alien_robots",
+      "pose_mode": "a-pose",
+      "prompt": "Sci-fi alien robot boss, towering command walker with a chess-piece crown-like sensor tower, huge armored torso on two thick digitigrade legs, shoulder missile pods, glowing amber core in the chest, teal and weathered steel armor, stylized realistic game boss enemy, hard surface, full body, neutral grey background"
+    },
+    {
+      "id": "pirate_raider",
+      "category": "pirate_enemies",
+      "pose_mode": "a-pose",
+      "prompt": "Sci-fi space pirate raider, lean scruffy human in a patched pressure suit and worn leather harness, rebreather mask and one glowing eye lens, ragged scarf, scrap armor plates on shoulders and knees, short carbine at the hip, standing upright, stylized realistic shooter enemy, full body, neutral grey background"
+    },
+    {
+      "id": "pirate_gunner",
+      "category": "pirate_enemies",
+      "pose_mode": "a-pose",
+      "prompt": "Sci-fi space pirate gunner, stocky human in mismatched welded scrap armor over a padded suit, welding mask helmet with glowing slit, heavy belt-fed rotary cannon held low, bandolier of shells, standing upright, stylized realistic shooter enemy, full body, neutral grey background"
+    },
+    {
+      "id": "pirate_brute",
+      "category": "pirate_enemies",
+      "pose_mode": "a-pose",
+      "prompt": "Sci-fi space pirate brute, huge muscular enforcer in heavy scrap plate armor, crude metal shoulder guard, bare tattooed arms with cybernetic left arm, battered helmet with horn stubs, large boarding axe, standing upright, stylized realistic shooter enemy, full body, neutral grey background"
+    },
+    {
+      "id": "pirate_captain",
+      "category": "pirate_enemies",
+      "pose_mode": "a-pose",
+      "prompt": "Sci-fi space pirate captain, tall human in a long armored trench coat over a spacesuit, tricorn hat on a cybernetic eyepiece, glowing red ocular implant, cutlass at the hip and ornate plasma pistol, standing upright, stylized realistic shooter enemy, full body, neutral grey background"
+    },
+    {
+      "id": "biome_bridge",
+      "category": "station_biomes",
+      "prompt": "Sci-fi space station command bridge set piece, compact two-level command deck, broad circular lower platform with holographic tactical console bank and captain chair pedestal, raised upper gallery with curved status displays above, railings and steps, dark steel and navy blue panels with glowing blue screens, game environment set piece, broad compact silhouette, neutral grey background"
+    },
+    {
+      "id": "biome_engineering",
+      "category": "station_biomes",
+      "prompt": "Sci-fi space station engineering bay set piece, large generator block with thick power conduits, coolant tanks, warning stripes and glowing orange indicator lights, industrial steel and yellow paint, game environment prop, neutral grey background"
+    },
+    {
+      "id": "biome_medical",
+      "category": "station_biomes",
+      "prompt": "Sci-fi space station medical bay set piece, glass-topped treatment pod with robotic surgeon arms, white and pale green panels, glowing cyan monitors, medicine cabinet and IV stand, clean sci-fi game environment prop, neutral grey background"
+    },
+    {
+      "id": "biome_hangar",
+      "category": "station_biomes",
+      "prompt": "Sci-fi space station hangar set piece, heavy maintenance cradle and fuel loader with docking clamps, striped deck plating, orange crane arm and stacked tool crates, worn grey steel, game environment prop, neutral grey background"
+    },
+    {
+      "id": "biome_barracks",
+      "category": "station_biomes",
+      "prompt": "Sci-fi space station barracks set piece, bank of metal bunk beds with lockers, folded blankets, wall lamp and foot locker, olive green and gunmetal panels, game environment prop, neutral grey background"
+    },
+    {
+      "id": "biome_cargo",
+      "category": "station_biomes",
+      "prompt": "Sci-fi space station cargo bay set piece, stack of heavy cargo containers on a pallet lifter, straps and stencil marks, yellow forklift frame, scuffed grey and orange metal, game environment prop, neutral grey background"
+    },
+    {
+      "id": "biome_armory",
+      "category": "station_biomes",
+      "prompt": "Sci-fi space station armory set piece, weapon rack wall with several unloaded rifles, ammo presses, locked red tool cabinets and workbench, gunmetal and red panels, game environment prop, neutral grey background"
+    },
+    {
+      "id": "biome_galley",
+      "category": "station_biomes",
+      "prompt": "Sci-fi space station galley set piece, long metal mess table with bolted benches, food dispenser machine with glowing trays and stacked trays, stainless steel and warm yellow light panels, game environment prop, neutral grey background"
+    },
+    {
+      "id": "biome_reactor",
+      "category": "station_biomes",
+      "prompt": "Sci-fi space station reactor room set piece, tall cylindrical reactor core column with glowing blue coolant rings, heavy containment base and control panel, dark steel with hazard stripes, game environment prop, neutral grey background"
+    },
+    {
+      "id": "cover_low_crate",
+      "category": "cover",
+      "prompt": "Sci-fi waist-high cargo crate used as low cover in a shooter, single solid reinforced metal box with ribbed corners, latches and scuffed grey paint with small warning sticker, game cover prop, neutral grey background"
+    },
+    {
+      "id": "cover_low_barricade",
+      "category": "cover",
+      "prompt": "Sci-fi waist-high metal barricade used as low cover, angled welded steel panel on two sturdy feet with a small view notch and bolted plates, scuffed dark grey and yellow stripes, game cover prop, neutral grey background"
+    },
+    {
+      "id": "cover_low_console",
+      "category": "cover",
+      "prompt": "Sci-fi waist-high control console desk used as low cover, thick metal desk base with slanted top, a row of small glowing buttons and dark screen, cables at the back, grey and blue panels, game cover prop, neutral grey background"
+    },
+    {
+      "id": "cover_high_bulkhead",
+      "category": "cover",
+      "prompt": "Sci-fi chest-high steel bulkhead panel used as high cover, tall solid riveted wall segment with reinforced frame, cable conduit and small warning lamp, industrial grey paint with scratches, game cover prop, neutral grey background"
+    },
+    {
+      "id": "cover_high_pillar",
+      "category": "cover",
+      "prompt": "Sci-fi chest-high reinforced pillar section used as high cover, thick square support column with bolted armor plates, pipe running up one side and a hazard stripe band, dark steel, game cover prop, neutral grey background"
+    },
+    {
+      "id": "cover_high_cargo_stack",
+      "category": "cover",
+      "prompt": "Sci-fi chest-high stack of heavy containers used as high cover, two large metal crates stacked with straps and corner castings, scuffed blue-grey paint and small labels, game cover prop, neutral grey background"
+    },
+    {
+      "id": "prop_barrel",
+      "category": "props",
+      "prompt": "Sci-fi industrial barrel prop, ribbed metal drum with hazard band and valve cap, scuffed yellow and grey paint, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_ammo_crate",
+      "category": "props",
+      "prompt": "Sci-fi small ammo crate prop, flat olive-green metal box with carry handle, latches and bullet stencil, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_medkit",
+      "category": "props",
+      "prompt": "Sci-fi medkit case prop, white and red hard case with cross emblem, handle and sealed clamps, slightly worn, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_wall_terminal",
+      "category": "props",
+      "prompt": "Sci-fi wall-mounted terminal prop, angled dark screen with glowing blue interface, keypad and cable conduit, grey metal housing, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_pipe_bundle",
+      "category": "props",
+      "prompt": "Sci-fi pipe and cable bundle prop, cluster of three metal pipes with insulated blue and orange cables strapped together, brackets at both ends, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_floor_lamp",
+      "category": "props",
+      "prompt": "Sci-fi industrial emergency floor lamp prop, tripod stand with a caged glowing amber light head and hanging power cable, worn yellow-grey metal, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_locker",
+      "category": "props",
+      "prompt": "Sci-fi space station crew locker, tall two-door steel cabinet with vent slats, handle, hazard label and rust at the base, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_crate",
+      "category": "props",
+      "prompt": "Sci-fi space station supply crate, olive-green metal box with steel corner braces, latches, hazard band and stencil plate, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_cargo_container",
+      "category": "props",
+      "prompt": "Sci-fi space station cargo container, large ribbed rusty steel freight box with hazard band, corner castings and door seam, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_terminal",
+      "category": "props",
+      "prompt": "Sci-fi standing computer terminal, pedestal console with glowing blue screen, keypad deck and side vents in grey steel housing, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_console_desk",
+      "category": "props",
+      "prompt": "Sci-fi control console desk, wide steel desk with three glowing blue monitor screens, keyboard deck, drawers and hazard trim, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_table",
+      "category": "props",
+      "prompt": "Sci-fi space station mess table, rectangular laminate top on steel legs with cross brace, worn metal frame, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_chair",
+      "category": "props",
+      "prompt": "Sci-fi space station chair, padded fabric seat and backrest on steel frame with armrests and swivel pedestal, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_workbench",
+      "category": "props",
+      "prompt": "Sci-fi engineering workbench, steel bench with tool board, hanging tools, vice, drawer unit and lower shelf with parts box, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_shelf",
+      "category": "props",
+      "prompt": "Sci-fi storage shelf, steel rack with four shelves loaded with supply boxes, cases and canisters, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_bunk",
+      "category": "props",
+      "prompt": "Sci-fi crew bunk bed, two-tier steel frame with fabric mattresses, white pillows, ladder and storage boxes underneath, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_med_cabinet",
+      "category": "props",
+      "prompt": "Sci-fi medical cabinet, tall white storage cabinet with glass door, shelves of supplies and red cross emblem, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_galley_counter",
+      "category": "props",
+      "prompt": "Sci-fi galley kitchen counter, steel cabinet unit with sink, faucet, hotplate burners, upper shelf with cans and hazard trim, game environment prop, neutral grey background"
+    },
+    {
+      "id": "prop_server_rack",
+      "category": "props",
+      "prompt": "Sci-fi server rack, dark steel computer cabinet stacked with six glowing green server blades, vents, cables and rust at the base, game environment prop, neutral grey background"
+    },
+    {
+      "id": "planet_rocky_desert",
+      "category": "planets",
+      "prompt": "Sci-fi planet asset, full spherical rocky desert world, ochre and rust canyons, impact craters, wind-carved mesas, thin dusty atmosphere haze baked into the surface, high-detail stylized realistic PBR game asset, complete sphere, clean game-ready topology for real-time 60 fps, no baked lighting, neutral dark background"
+    },
+    {
+      "id": "planet_ice_world",
+      "category": "planets",
+      "prompt": "Sci-fi planet asset, full spherical frozen ice world, pale blue and white cracked ice sheets, dark ocean fractures, snow-covered ridges, faint polar cloud bands, high-detail stylized realistic PBR game asset, complete sphere, clean game-ready topology for real-time 60 fps, no baked lighting, neutral dark background"
+    },
+    {
+      "id": "planet_volcanic",
+      "category": "planets",
+      "prompt": "Sci-fi planet asset, full spherical volcanic world, black basalt ridges, glowing orange lava fissures, dark ash plains and smoky calderas, high-detail stylized realistic PBR game asset, complete sphere, clean game-ready topology for real-time 60 fps, no baked lighting, neutral dark background"
+    },
+    {
+      "id": "planet_gas_giant",
+      "category": "planets",
+      "prompt": "Sci-fi planet asset, full spherical gas giant, swirling teal and amber cloud bands, one large pale storm oval, smooth atmospheric stripes, high-detail stylized realistic PBR game asset, complete sphere, clean game-ready topology for real-time 60 fps, no baked lighting, neutral dark background"
+    },
+    {
+      "id": "planet_ocean",
+      "category": "planets",
+      "prompt": "Sci-fi planet asset, full spherical ocean world, deep blue seas, scattered green and brown island continents, thin white cloud wisps, polar ice caps, high-detail stylized realistic PBR game asset, complete sphere, clean game-ready topology for real-time 60 fps, no baked lighting, neutral dark background"
+    },
+    {
+      "id": "station_corridor_straight",
+      "category": "station_kit",
+      "prompt": "Sci-fi space station modular straight corridor piece, square 5 meter long segment with open ends, ribbed metal frames, wall panels, floor grating and ceiling light strips, dark grey and blue steel, repeatable grid module, high-detail PBR materials, clean game-ready topology for real-time 60 fps, no baked lighting, neutral grey background"
+    },
+    {
+      "id": "station_corridor_corner",
+      "category": "station_kit",
+      "prompt": "Sci-fi space station modular corner corridor piece, 5 meter grid module, 90 degree bend with matching open ends, ribbed metal frames, wall panels, floor grating and ceiling light strips, dark grey and blue steel, repeatable grid module, high-detail PBR materials, clean game-ready topology for real-time 60 fps, no baked lighting, neutral grey background"
+    },
+    {
+      "id": "station_junction_t",
+      "category": "station_kit",
+      "prompt": "Sci-fi space station modular T-junction corridor piece, 5 meter grid module, three matching open ends at 90 degrees, ribbed metal frames, floor grating and ceiling light strips, dark grey and blue steel, repeatable grid module, high-detail PBR materials, clean game-ready topology for real-time 60 fps, no baked lighting, neutral grey background"
+    },
+    {
+      "id": "station_junction_cross",
+      "category": "station_kit",
+      "prompt": "Sci-fi space station modular four-way cross junction corridor piece, 5 meter grid module, four matching open ends at 90 degrees, central floor hatch, ribbed metal frames and ceiling lights, dark grey and blue steel, repeatable grid module, high-detail PBR materials, clean game-ready topology for real-time 60 fps, no baked lighting, neutral grey background"
+    },
+    {
+      "id": "station_airlock",
+      "category": "station_kit",
+      "prompt": "Sci-fi space station modular airlock piece, 5 meter grid module, heavy double sliding blast door in thick frame, hazard stripes, small control panel and pressure status light, matching corridor openings, dark grey and blue steel, repeatable grid module, high-detail PBR materials, clean game-ready topology for real-time 60 fps, no baked lighting, neutral grey background"
+    },
+    {
+      "id": "station_airlock_door",
+      "category": "station_kit",
+      "prompt": "Sci-fi space station airlock double sliding blast door leaves with dark centre seal, hazard bands and blue inset panels, matches the 5 meter station airlock frame, dark grey and blue steel, game-ready topology for real-time 60 fps, no baked lighting, neutral grey background"
+    },
+    {
+      "id": "station_cargo_bay",
+      "category": "station_kit",
+      "prompt": "Sci-fi space station modular cargo bay room piece, open rectangular room shell with four corridor wall ports, cargo straps and reinforced floor panels, dark grey and orange industrial steel, repeatable grid module, high-detail PBR materials, clean game-ready topology for real-time 60 fps, no baked lighting, neutral grey background"
+    },
+    {
+      "id": "station_reactor_room",
+      "category": "station_kit",
+      "prompt": "Sci-fi space station modular reactor room piece, open room shell with central cylindrical core socket, coolant pipes, wall access panels and corridor connection points, dark steel and blue glow accents, repeatable grid module, high-detail PBR materials, clean game-ready topology for real-time 60 fps, no baked lighting, neutral grey background"
+    },
+    {
+      "id": "station_reactor_room_shell",
+      "category": "station_kit",
+      "prompt": "Sci-fi space station modular reactor room empty shell, 800 x 800 x 400 cm open room with four corridor ports, wall access panels, coolant pipes and blue accents, no central reactor core and no roof cap, dark steel, clean game-ready topology for real-time 60 fps, no baked lighting, neutral grey background"
+    },
+    {
+      "id": "station_wall_bulkhead",
+      "category": "station_kit",
+      "prompt": "Sci-fi space station modular wall bulkhead piece, 5 meter grid wall panel with lockers, cable conduit, vent grille and small warning lamp, dark grey and blue steel, repeatable grid module, high-detail PBR materials, clean game-ready topology for real-time 60 fps, no baked lighting, neutral grey background"
+    },
+    {
+      "id": "station_floor_panel",
+      "category": "station_kit",
+      "prompt": "Sci-fi space station modular floor panel piece, 5 meter square grid tile with anti-slip deck plating, recessed grating and hazard trim edge, dark steel, repeatable grid module, high-detail PBR materials, clean game-ready topology for real-time 60 fps, no baked lighting, neutral grey background"
+    },
+    {
+      "id": "station_ceiling_panel",
+      "category": "station_kit",
+      "prompt": "Sci-fi space station modular ceiling panel piece, 5 meter square grid tile with recessed light strip, vent grille and cable tray, dark grey steel with cool white glow, repeatable grid module, high-detail PBR materials, clean game-ready topology for real-time 60 fps, no baked lighting, neutral grey background"
+    },
+    {
+      "id": "station_wall_door_frame",
+      "category": "station_kit",
+      "prompt": "Sci-fi space station modular wall panel with centered door frame, 5 meter grid module, heavy reinforced door frame with hazard stripes and status light, side wall panels, dark grey and blue steel, repeatable grid module, high-detail PBR materials, clean game-ready topology for real-time 60 fps, no baked lighting, neutral grey background"
+    },
+    {
+      "id": "viper_compact",
+      "category": "weapons",
+      "prompt": "Far-future sci-fi compact plasma sidearm, sleek alien-alloy casing, short emitter barrel with a glowing cyan plasma coil, glowing cyan energy cell in the grip, vent ribs and a glowing sight ring, matte blue-grey finish, futuristic energy weapon, not a modern real-world firearm, single isolated handheld weapon, horizontal side profile with barrel pointing right, trigger guard and grip clearly visible, clean game-ready 3D weapon model, PBR materials, neutral grey background, no hands, no character"
+    },
+    {
+      "id": "service_mag_pistol",
+      "category": "weapons",
+      "prompt": "Far-future sci-fi military plasma service pistol, blocky armored shell, glowing blue power cell under the barrel, accelerator rail along the emitter barrel, glowing charge indicator strip, olive drab and gunmetal finish, futuristic energy weapon, not a modern real-world firearm, single isolated handheld weapon, horizontal side profile with barrel pointing right, trigger guard and grip clearly visible, clean game-ready 3D weapon model, PBR materials, neutral grey background, no hands, no character"
+    },
+    {
+      "id": "crusher_magnum",
+      "category": "weapons",
+      "prompt": "Far-future sci-fi heavy hand cannon, massive revolving plasma cylinder with glowing orange coils, thick finned emitter barrel with a glowing muzzle ring, armored bronze and dark steel casing, futuristic energy weapon, not a modern real-world revolver, single isolated handheld weapon, horizontal side profile with barrel pointing right, trigger guard and grip clearly visible, clean game-ready 3D weapon model, PBR materials, neutral grey background, no hands, no character"
+    },
+    {
+      "id": "scout_carbine",
+      "category": "weapons",
+      "prompt": "Far-future sci-fi lightweight scout pulse carbine, short emitter barrel with glowing cyan coil rings, glowing energy cell magazine, compact angular shell, skeletal folding stock, teal and blue-grey finish, futuristic energy rifle, not a modern real-world firearm, single isolated long gun, horizontal side profile with barrel pointing right, stock and energy cell clearly visible, clean game-ready 3D weapon model, PBR materials, neutral grey background, no hands, no character"
+    },
+    {
+      "id": "standard_assault_rifle",
+      "category": "weapons",
+      "prompt": "Far-future sci-fi standard pulse assault rifle, armored angular shell, ribbed emitter rail barrel with glowing blue coil rings, glowing blue energy cell magazine, top carry rail, gunmetal grey with muted blue glow accents, futuristic energy rifle, not a modern real-world firearm, single isolated long gun, horizontal side profile with barrel pointing right, stock and energy cell clearly visible, clean game-ready 3D weapon model, PBR materials, neutral grey background, no hands, no character"
+    },
+    {
+      "id": "heavy_assault_cannon",
+      "category": "weapons",
+      "prompt": "Far-future sci-fi heavy plasma assault cannon, oversized armored receiver, thick long finned emitter barrel with glowing orange heat vents and coil rings, large glowing energy cell magazine, reinforced stock, rust-bronze and dark steel finish, futuristic energy weapon, not a modern real-world firearm, single isolated long gun, horizontal side profile with barrel pointing right, stock and energy cell clearly visible, clean game-ready 3D weapon model, PBR materials, neutral grey background, no hands, no character"
+    },
+    {
+      "id": "tactical_auto_shotgun",
+      "category": "weapons",
+      "prompt": "Far-future sci-fi automatic scatter blaster, boxy armored shell, large cylindrical glowing energy cell drum with coil rings, short wide emitter mouth with a glowing core, collapsible stock, olive green and black finish, futuristic energy shotgun, not a modern real-world firearm, single isolated long gun, horizontal side profile with barrel pointing right, stock and energy cell clearly visible, clean game-ready 3D weapon model, PBR materials, neutral grey background, no hands, no character"
+    },
+    {
+      "id": "breach_shotgun",
+      "category": "weapons",
+      "prompt": "Far-future sci-fi breach pulse shotgun, wide emitter muzzle with glowing arcs and coil rings, glowing energy tube under the barrel, composite armored stock, reinforced riot-breaker muzzle guard, tan and gunmetal finish, futuristic energy shotgun, not a modern real-world firearm, single isolated long gun, horizontal side profile with barrel pointing right, stock and energy tube clearly visible, clean game-ready 3D weapon model, PBR materials, neutral grey background, no hands, no character"
+    },
+    {
+      "id": "devastator_shotgun",
+      "category": "weapons",
+      "prompt": "Far-future sci-fi heavy scatter cannon, massive twin emitter muzzles with glowing cores, thick armored body, glowing orange heat vents, pistol grip, heavy stock, scorched red-brown and dark steel finish, futuristic energy shotgun, not a modern real-world firearm, single isolated long gun, horizontal side profile with barrel pointing right, stock and grip clearly visible, clean game-ready 3D weapon model, PBR materials, neutral grey background, no hands, no character"
+    },
+    {
+      "id": "marksman_carbine",
+      "category": "weapons",
+      "prompt": "Far-future sci-fi marksman pulse rifle, long emitter rail barrel with glowing blue coil rings, angular scope with glowing lens, straight glowing energy cell magazine, fixed precision stock, blue-grey and black finish, futuristic energy rifle, not a modern real-world firearm, single isolated long gun, horizontal side profile with barrel pointing right, stock and scope clearly visible, clean game-ready 3D weapon model, PBR materials, neutral grey background, no hands, no character"
+    },
+    {
+      "id": "bolt_action_sniper",
+      "category": "weapons",
+      "prompt": "Far-future sci-fi long rail sniper rifle, very long segmented accelerator barrel with glowing cyan coil rings and a glowing emitter tip, large scope with glowing lens, thumbhole stock, side energy capacitor, two-tone charcoal and slate finish, futuristic energy weapon, not a modern real-world bolt-action rifle, single isolated long gun, horizontal side profile with barrel pointing right, stock and scope clearly visible, clean game-ready 3D weapon model, PBR materials, neutral grey background, no hands, no character"
+    },
+    {
+      "id": "anti_materiel_rifle",
+      "category": "weapons",
+      "prompt": "Far-future sci-fi heavy anti-materiel rail sniper rifle, enormous long twin-rail accelerator barrel with huge glowing orange capacitor coils, folded bipod under the barrel, massive recoil pad stock, large scope with glowing lens, red-brown and black finish, futuristic energy weapon, not a modern real-world firearm, single isolated long gun, horizontal side profile with barrel pointing right, stock and scope clearly visible, clean game-ready 3D weapon model, PBR materials, neutral grey background, no hands, no character"
+    }
+  ]
+}
