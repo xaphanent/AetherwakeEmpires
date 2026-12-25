@@ -14,7 +14,8 @@ class ASRStationGenerator;
  *
  * What a violation means here: nav covers room overlap, a sealed shared wall, a corridor that
  * runs through a room, a room with no door, a door narrower than 200 cm, a room the bridge cannot
- * reach, and a wall that blocks a door in the built kit. Cover covers a piece outside its room, a
+ * reach, a wall that blocks a door in the built kit, and a room wall that is open where no door
+ * sits or closed across a door opening. Cover covers a piece outside its room, a
  * piece within 120 cm of a door, two pieces that overlap, and a room with no cover. These are
  * layout and geometry rules; no navmesh is built.
  */

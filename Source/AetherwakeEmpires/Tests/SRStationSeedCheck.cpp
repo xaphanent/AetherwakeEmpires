@@ -513,6 +513,12 @@ void ASRStationSeedCheck::Run()
 	int32 CorridorProblems = 0;
 	int32 CorridorsChecked = 0;
 	int32 CorridorPartsChecked = 0;
+	int32 RoomWallProblems = 0;
+	int32 RoomWallsChecked = 0;
+	FString FirstRoomWallProblem;
+	int32 DoorlessWallProblems = 0;
+	int32 DoorlessWallsChecked = 0;
+	FString FirstDoorlessWallGap;
 	int32 SeedsWithBothRooms = 0;
 	int32 SeedsWithBentT = 0;
 	int32 CornerCellsTotal = 0;
@@ -604,11 +610,28 @@ void ASRStationSeedCheck::Run()
 			SRStation::CheckCorridorParts(Layout, Generator->GetBuiltParts(), PartProblems, &LayoutCorridorPartsChecked);
 			CorridorsChecked += Layout.Corridors.Num();
 			CorridorPartsChecked += LayoutCorridorPartsChecked;
+			SRStation::FRoomWallAudit WallAudit;
+			SRStation::CheckRoomWalls(Layout, Generator->GetBuiltParts(), PartProblems, &WallAudit);
+			RoomWallsChecked += WallAudit.Walls;
+			DoorlessWallsChecked += WallAudit.DoorlessWalls;
+			DoorlessWallProblems += WallAudit.DoorlessGaps;
+			if (FirstDoorlessWallGap.IsEmpty() && !WallAudit.FirstDoorlessGap.IsEmpty())
+			{
+				FirstDoorlessWallGap = FString::Printf(TEXT("seed %d: %s"), Layout.Seed, *WallAudit.FirstDoorlessGap);
+			}
 			for (const SRStation::FViolation& Problem : PartProblems)
 			{
 				if (Problem.Kind == TEXT("corridor"))
 				{
 					++CorridorProblems;
+				}
+				if (Problem.Kind == TEXT("wall"))
+				{
+					++RoomWallProblems;
+					if (FirstRoomWallProblem.IsEmpty())
+					{
+						FirstRoomWallProblem = Problem.Text;
+					}
 				}
 				if (FirstProblems.Num() < 8)
 				{
@@ -1145,6 +1168,53 @@ void ASRStationSeedCheck::Run()
 				TEXT("self-test: CheckParts reports a Y corridor with no Max X side wall"),
 				!bRemovedMaxX ? FString(TEXT("Max X side wall part not found to remove"))
 					: (bMissingMaxX ? (bAlsoMissingMinX ? FString::Printf(TEXT("%s; Min X also reported"), *Hit) : Hit) : Hit));
+
+			// A missing wall part on the wall opposite the door is a hole where no door
+			// sits. Medical has its only door on the Max X wall, so take away its Min X wall.
+			Generator->BuildLayout(Bad);
+			TArray<SRStation::FPart> GapParts = Generator->GetBuiltParts();
+			const FVector MedicalMin = SRStation::WorldMin(Medical.Cells);
+			const FVector MedicalMax = SRStation::WorldMax(Medical.Cells);
+			TArray<SRStation::FViolation> CleanWallFindings;
+			SRStation::FRoomWallAudit CleanWallAudit;
+			SRStation::CheckRoomWalls(Bad, GapParts, CleanWallFindings, &CleanWallAudit);
+			Check(CleanWallAudit.DoorlessWalls > 0 && CleanWallAudit.DoorlessGaps == 0,
+				TEXT("self-test: doorless room walls are closed end to end on the clean kit"),
+				FString::Printf(TEXT("%d doorless walls, %d open"), CleanWallAudit.DoorlessWalls, CleanWallAudit.DoorlessGaps));
+			const bool bRemovedWall = GapParts.RemoveAll([&MedicalMin, &MedicalMax](const SRStation::FPart& Part)
+			{
+				return Part.bWall && FMath::Abs((Part.Box.Min.X + Part.Box.Max.X) * 0.5 - MedicalMin.X) <= 1.0
+					&& FMath::Abs((Part.Box.Max.X - Part.Box.Min.X) - SRStation::WallThicknessCm) <= 2.0
+					&& Part.Box.Min.Y >= MedicalMin.Y - 1.0 && Part.Box.Max.Y <= MedicalMax.Y + 1.0
+					&& Part.Box.Min.Z <= 1.0 && Part.Box.Max.Z >= SRStation::RoomHeightCm - 1.0;
+			}) > 0;
+			TArray<SRStation::FViolation> GapFindings;
+			SRStation::FRoomWallAudit GapAudit;
+			SRStation::CheckRoomWalls(Bad, GapParts, GapFindings, &GapAudit);
+			const bool bGapReported = HasFinding(GapFindings, TEXT("Medical Min X wall has a gap"), Hit);
+			FString OtherWallHit;
+			const bool bDoorGapReported = HasFinding(GapFindings, TEXT("Medical Max X wall has a gap"), OtherWallHit);
+			Check(bRemovedWall && bGapReported && !bDoorGapReported && GapAudit.DoorlessGaps == 1,
+				TEXT("self-test: CheckRoomWalls reports a gap on the wall opposite a door"),
+				!bRemovedWall ? FString(TEXT("Medical Min X wall part not found to remove"))
+					: (bGapReported ? (bDoorGapReported ? FString::Printf(TEXT("%s; door wall also reported"), *Hit)
+						: (GapAudit.DoorlessGaps == 1 ? Hit : FString::Printf(TEXT("%s; doorless audit reports %d gaps, want 1"), *Hit, GapAudit.DoorlessGaps))) : Hit));
+
+			// A full-height wall part that fills a door opening closes the door.
+			Generator->BuildLayout(Bad);
+			TArray<SRStation::FPart> SealedParts = Generator->GetBuiltParts();
+			const SRStation::FGridRect Door = Medical.Doors[0];
+			const float DoorCenterY = (SRStation::CellToWorld(Door.Min.Y) + SRStation::CellToWorld(Door.Max.Y + 1)) * 0.5f;
+			const float HalfOpening = SRStation::DoorOpeningWidthCm * 0.5f;
+			SRStation::FPart SealedDoor;
+			SealedDoor.bWall = true;
+			SealedDoor.Box = FBox(FVector(MedicalMax.X - SRStation::WallThicknessCm * 0.5f, DoorCenterY - HalfOpening, 0.0f),
+				FVector(MedicalMax.X + SRStation::WallThicknessCm * 0.5f, DoorCenterY + HalfOpening, SRStation::RoomHeightCm));
+			SealedParts.Add(SealedDoor);
+			TArray<SRStation::FViolation> SealedFindings;
+			SRStation::CheckRoomWalls(Bad, SealedParts, SealedFindings);
+			const bool bSealedReported = HasFinding(SealedFindings, TEXT("Medical Max X wall is closed over a door opening"), Hit);
+			Check(bSealedReported, TEXT("self-test: CheckRoomWalls reports a wall over a door opening"), Hit);
 		}
 		else
 		{
@@ -1326,6 +1396,16 @@ void ASRStationSeedCheck::Run()
 	Check(CorridorProblems == 0, TEXT("every corridor has its floor, ceiling and closed side walls"),
 		FString::Printf(TEXT("%d corridors, %d shell parts checked over %d seeds, %d missing"),
 			CorridorsChecked, CorridorPartsChecked, SeedCount, CorridorProblems));
+	Check(RoomWallsChecked > 0 && RoomWallProblems == 0,
+		TEXT("every room wall is closed except at its doors"),
+		FString::Printf(TEXT("%d room walls checked over %d seeds, %d gaps or closed doors%s%s"),
+			RoomWallsChecked, SeedCount, RoomWallProblems,
+			FirstRoomWallProblem.IsEmpty() ? TEXT("") : TEXT(", first: "), *FirstRoomWallProblem));
+	Check(DoorlessWallsChecked > 0 && DoorlessWallProblems == 0,
+		TEXT("every room wall without a door is closed end to end"),
+		FString::Printf(TEXT("%d doorless room walls checked over %d seeds, %d open%s%s"),
+			DoorlessWallsChecked, SeedCount, DoorlessWallProblems,
+			FirstDoorlessWallGap.IsEmpty() ? TEXT("") : TEXT(", first: "), *FirstDoorlessWallGap));
 	Check(PartsBuilt > 0 && CoverParts == LastLayout.Cover.Num(),
 		TEXT("the kit builds a part for every cover piece"),
 		FString::Printf(TEXT("%d parts, %d walls, %d cover pieces of %d"),

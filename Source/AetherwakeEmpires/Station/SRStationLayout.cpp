@@ -1231,6 +1231,195 @@ namespace SRStation
 		}
 	}
 
+	void CheckRoomWalls(const FLayout& Layout, const TArray<FPart>& Parts, TArray<FViolation>& OutViolations,
+		FRoomWallAudit* OutAudit)
+	{
+		auto Add = [&OutViolations, &Layout](const TCHAR* Kind, const FString& Text)
+		{
+			FViolation& Violation = OutViolations.AddDefaulted_GetRef();
+			Violation.Kind = Kind;
+			Violation.Text = FString::Printf(TEXT("seed %d: %s"), Layout.Seed, *Text);
+		};
+		auto Merge = [](TArray<FVector2D> Intervals)
+		{
+			Intervals.Sort([](const FVector2D& A, const FVector2D& B) { return A.X < B.X; });
+			TArray<FVector2D> Out;
+			for (const FVector2D& Interval : Intervals)
+			{
+				if (Out.Num() > 0 && Interval.X <= Out.Last().Y + 1.0f)
+				{
+					Out.Last().Y = FMath::Max(Out.Last().Y, Interval.Y);
+				}
+				else
+				{
+					Out.Add(Interval);
+				}
+			}
+			return Out;
+		};
+
+		const float HalfOpening = DoorOpeningWidthCm * 0.5f;
+		FRoomWallAudit Audit;
+		for (const FRoom& Room : Layout.Rooms)
+		{
+			const FVector Min = WorldMin(Room.Cells);
+			const FVector Max = WorldMax(Room.Cells);
+			const TCHAR* Role = RoleName(Room.Role);
+			// Walls 0 and 1 run along Y at the Min X and Max X planes; walls 2 and 3 run
+			// along X at the Min Y and Max Y planes.
+			struct FWallSide
+			{
+				const TCHAR* Name;
+				bool bVertical;
+				float Plane;
+				float AlongStart;
+				float AlongEnd;
+			};
+			const FWallSide Sides[4] = {
+				{ TEXT("Min X"), true, static_cast<float>(Min.X), static_cast<float>(Min.Y), static_cast<float>(Max.Y) },
+				{ TEXT("Max X"), true, static_cast<float>(Max.X), static_cast<float>(Min.Y), static_cast<float>(Max.Y) },
+				{ TEXT("Min Y"), false, static_cast<float>(Min.Y), static_cast<float>(Min.X), static_cast<float>(Max.X) },
+				{ TEXT("Max Y"), false, static_cast<float>(Max.Y), static_cast<float>(Min.X), static_cast<float>(Max.X) }
+			};
+			for (int32 SideIndex = 0; SideIndex < 4; ++SideIndex)
+			{
+				const FWallSide& Side = Sides[SideIndex];
+				++Audit.Walls;
+
+				// Door gaps on this wall: the centred opening of each door that sits on it.
+				TArray<FVector2D> Gaps;
+				for (const FGridRect& Door : Room.Doors)
+				{
+					const bool bVerticalDoor = DoorIsOnVerticalWall(Door, Room.Cells);
+					const int32 DoorSide = bVerticalDoor
+						? (Door.Min.X == Room.Cells.Min.X ? 0 : 1)
+						: (Door.Min.Y == Room.Cells.Min.Y ? 2 : 3);
+					if (DoorSide != SideIndex)
+					{
+						continue;
+					}
+					const float DoorCenter = bVerticalDoor
+						? (CellToWorld(Door.Min.Y) + CellToWorld(Door.Max.Y + 1)) * 0.5f
+						: (CellToWorld(Door.Min.X) + CellToWorld(Door.Max.X + 1)) * 0.5f;
+					Gaps.Add(FVector2D(FMath::Max(Side.AlongStart, DoorCenter - HalfOpening),
+						FMath::Min(Side.AlongEnd, DoorCenter + HalfOpening)));
+				}
+				Gaps = Merge(Gaps);
+				// A wall side with no door on it must be closed along its whole length.
+				const bool bDoorless = Gaps.Num() == 0;
+				bool bSideHasGap = false;
+
+				// Full-height wall parts on this wall line. Door headers start at the 450 cm
+				// clear height, so they do not count as wall and do not close a door.
+				TArray<FVector2D> Spans;
+				for (const FPart& Part : Parts)
+				{
+					if (!Part.bWall || Part.Box.Min.Z > 1.0f || Part.Box.Max.Z < RoomHeightCm - 1.0f)
+					{
+						continue;
+					}
+					const float PartPlane = Side.bVertical
+						? static_cast<float>((Part.Box.Min.X + Part.Box.Max.X) * 0.5)
+						: static_cast<float>((Part.Box.Min.Y + Part.Box.Max.Y) * 0.5);
+					const float Thickness = Side.bVertical
+						? static_cast<float>(Part.Box.Max.X - Part.Box.Min.X)
+						: static_cast<float>(Part.Box.Max.Y - Part.Box.Min.Y);
+					if (FMath::Abs(PartPlane - Side.Plane) > 1.0f || FMath::Abs(Thickness - WallThicknessCm) > 2.0f)
+					{
+						continue;
+					}
+					const float From = FMath::Max(Side.AlongStart,
+						static_cast<float>(Side.bVertical ? Part.Box.Min.Y : Part.Box.Min.X));
+					const float To = FMath::Min(Side.AlongEnd,
+						static_cast<float>(Side.bVertical ? Part.Box.Max.Y : Part.Box.Max.X));
+					if (To > From + 1.0f)
+					{
+						Spans.Add(FVector2D(From, To));
+					}
+				}
+				Spans = Merge(Spans);
+
+				// A door opening must stay open: no full-height wall inside it.
+				for (const FVector2D& Gap : Gaps)
+				{
+					for (const FVector2D& Span : Spans)
+					{
+						if (FMath::Min(Span.Y, Gap.Y) - FMath::Max(Span.X, Gap.X) > 1.0f)
+						{
+							Add(TEXT("wall"), FString::Printf(TEXT("%s %s wall is closed over a door opening at %.0f..%.0f"),
+								Role, Side.Name, Gap.X, Gap.Y));
+							break;
+						}
+					}
+				}
+
+				// Every stretch of wall that holds no door must be covered by wall parts.
+				TArray<FVector2D> ClosedStretches;
+				float GapCursor = Side.AlongStart;
+				for (const FVector2D& Gap : Gaps)
+				{
+					if (Gap.X > GapCursor + 1.0f)
+					{
+						ClosedStretches.Add(FVector2D(GapCursor, Gap.X));
+					}
+					GapCursor = FMath::Max(GapCursor, Gap.Y);
+				}
+				if (Side.AlongEnd > GapCursor + 1.0f)
+				{
+					ClosedStretches.Add(FVector2D(GapCursor, Side.AlongEnd));
+				}
+				for (const FVector2D& Stretch : ClosedStretches)
+				{
+					float Cursor = Stretch.X;
+					for (const FVector2D& Span : Spans)
+					{
+						if (Span.Y <= Cursor + 1.0f)
+						{
+							continue;
+						}
+						if (Span.X >= Stretch.Y - 1.0f)
+						{
+							break;
+						}
+						if (Span.X > Cursor + 1.0f)
+						{
+							bSideHasGap = true;
+							Add(TEXT("wall"), FString::Printf(TEXT("%s %s wall has a gap from %.0f to %.0f"),
+								Role, Side.Name, Cursor, FMath::Min(Span.X, Stretch.Y)));
+						}
+						Cursor = FMath::Max(Cursor, Span.Y);
+						if (Cursor >= Stretch.Y - 1.0f)
+						{
+							break;
+						}
+					}
+					if (Stretch.Y > Cursor + 1.0f)
+					{
+						bSideHasGap = true;
+						Add(TEXT("wall"), FString::Printf(TEXT("%s %s wall has a gap from %.0f to %.0f"),
+							Role, Side.Name, Cursor, Stretch.Y));
+					}
+				}
+				if (bDoorless)
+				{
+					++Audit.DoorlessWalls;
+					if (bSideHasGap)
+					{
+						++Audit.DoorlessGaps;
+						if (Audit.FirstDoorlessGap.IsEmpty())
+						{
+							Audit.FirstDoorlessGap = FString::Printf(TEXT("%s %s wall"), Role, Side.Name);
+						}
+					}
+				}
+			}
+		}
+		if (OutAudit)
+		{
+			*OutAudit = Audit;
+		}
+	}
+
 	void CheckParts(const FLayout& Layout, const TArray<FPart>& Parts, TArray<FViolation>& OutViolations)
 	{
 		auto Add = [&OutViolations, &Layout](const TCHAR* Kind, const FString& Text)
@@ -1278,5 +1467,6 @@ namespace SRStation
 		}
 
 		CheckCorridorParts(Layout, Parts, OutViolations);
+		CheckRoomWalls(Layout, Parts, OutViolations);
 	}
 }
