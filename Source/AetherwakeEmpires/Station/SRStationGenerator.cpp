@@ -1896,16 +1896,18 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetDerelictSurfaceTint(int32 Inde
 	// The floor tint matches the room floor panels (GetGrimeKitMaterial role 0). The
 	// collision floor top shows through the seams between the floor panels; a brighter
 	// bare steel seam read as light tile grout lines that made the whole floor look
-	// like clean tiles, so the seam is the same dirty rust-brown as the panels.
+	// like clean tiles, so the seam is the same dark dirty brown as the panels.
 	static const FLinearColor SurfaceColors[] = {
-		FLinearColor(0.26f, 0.13f, 0.075f),  // dirty rust-brown floor
+		FLinearColor(0.105f, 0.08f, 0.062f),  // dark dirty brown floor
 		FLinearColor(0.36f, 0.38f, 0.41f),  // steel ceiling
 		FLinearColor(0.42f, 0.44f, 0.47f),  // steel wall
 		FLinearColor(0.34f, 0.36f, 0.38f)   // steel cover
 	};
-	static const float SurfaceRustStrength[] = { 0.58f, 0.38f, 0.38f, 0.38f };
-	static const float SurfaceMetallic[] = { 0.30f, 0.65f, 0.65f, 0.65f };
+	static const float SurfaceRustStrength[] = { 0.62f, 0.38f, 0.38f, 0.38f };
+	static const float SurfaceMetallic[] = { 0.25f, 0.65f, 0.65f, 0.65f };
+	static const float SurfaceRoughness[] = { 0.72f, 0.55f, 0.55f, 0.55f };
 	static const float SurfaceRustDetail[] = { 0.0f, 1.0f, 1.0f, 1.0f };
+	static const float SurfaceRustEmissive[] = { 0.02f, 0.04f, 0.04f, 0.04f };
 	if (Index < 0 || Index >= UE_ARRAY_COUNT(SurfaceColors))
 	{
 		return nullptr;
@@ -1916,14 +1918,15 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetDerelictSurfaceTint(int32 Inde
 	}
 	if (!DerelictSurfaceTintMaterials[Index])
 	{
-		// Metal (metallic 0.65, roughness 0.55) with rust spots covering about a quarter
-		// of the surface. The rust glow is kept low so the spots do not read as lit paint
-		// and the lamp colour stays on the steel.
+		// Ceiling, wall and cover are brushed steel (metallic 0.65, roughness 0.55); the
+		// floor is matte (metallic 0.25, roughness 0.72) with more rust so it stays dark
+		// under the lamps. The rust glow is kept low so the spots do not read as lit
+		// paint and the lamp colour stays on the steel.
 		DerelictSurfaceTintMaterials[Index] = CreateGritMaterial(SurfaceColors[Index], 0.0f,
-			SurfaceRustStrength[Index], 1.0f, 0.55f, SurfaceMetallic[Index]);
+			SurfaceRustStrength[Index], 1.0f, SurfaceRoughness[Index], SurfaceMetallic[Index]);
 		if (DerelictSurfaceTintMaterials[Index])
 		{
-			DerelictSurfaceTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), 0.04f);
+			DerelictSurfaceTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), SurfaceRustEmissive[Index]);
 			DerelictSurfaceTintMaterials[Index]->SetScalarParameterValue(TEXT("RustDetailStrength"), SurfaceRustDetail[Index]);
 		}
 		if (!DerelictSurfaceTintMaterials[Index] && TintBaseMaterial)
@@ -2060,29 +2063,29 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetGrimeKitMaterial(UMaterialInte
 	// clean atlas art from lifting it back up. The corridor kit sits directly under
 	// its own lamp, so its steel and atlas mix are darker than the room panels.
 	static const FLinearColor KitColors[] = {
-		FLinearColor(0.26f, 0.13f, 0.075f),  // dirty rust-brown floor panels
+		FLinearColor(0.105f, 0.08f, 0.062f),  // dark dirty brown floor panels
 		FLinearColor(0.16f, 0.17f, 0.19f),  // steel ceiling panels
 		FLinearColor(0.19f, 0.20f, 0.21f),  // steel wall panels
 		FLinearColor(0.05f, 0.055f, 0.065f),  // steel corridor kit
 		FLinearColor(0.14f, 0.15f, 0.16f)   // steel room shells and cargo bay
 	};
 	static const float KitTextureStrength[] = { 0.0f, 0.12f, 0.12f, 0.03f, 0.12f };
-	static const float KitRustEmissive[] = { 0.04f, 0.03f, 0.03f, 0.035f, 0.03f };
+	static const float KitRustEmissive[] = { 0.02f, 0.03f, 0.03f, 0.035f, 0.03f };
 	// How much of the kit atlas artwork shows inside the rust. The floor is 0 so
 	// the clean checker tile never shows; walls and the corridor keep the panel
 	// seams at reduced strength so the rust spots sit on the panel artwork.
 	static const float KitRustDetail[] = { 0.0f, 0.45f, 0.45f, 0.60f, 0.45f };
-	// The room floor is looked at from above, so its metallic steel base mostly
-	// reflects the cold sky and reads blue-violet under every lamp. The floor gets
-	// a matte warm rust-brown base and more rust coverage so it reads as dirty rust
-	// like the walls. Other roles keep the brushed steel look.
-	static const float KitRustStrength[] = { 0.58f, 0.38f, 0.38f, 0.38f, 0.38f };
-	static const float KitMetallic[] = { 0.30f, 0.65f, 0.65f, 0.65f, 0.65f };
+	// The room floor takes the most direct light from the lamps, so it gets a dark
+	// matte brown base, more rust, less metal and a lower rust glow than the other
+	// roles, which keep the brushed steel look.
+	static const float KitRustStrength[] = { 0.62f, 0.38f, 0.38f, 0.38f, 0.38f };
+	static const float KitMetallic[] = { 0.25f, 0.65f, 0.65f, 0.65f, 0.65f };
+	static const float KitRoughness[] = { 0.72f, 0.55f, 0.55f, 0.55f, 0.55f };
 	const int32 RoleIndex = FMath::Clamp(SurfaceRole, 0, 4);
 	// Steel brushed metal: moderately metallic and not mirror smooth, so the coloured
 	// lamps light the steel and the rust spots stay matte patches on top of it.
 	UMaterialInstanceDynamic* Mid = CreateGritMaterial(KitColors[RoleIndex], KitTextureStrength[RoleIndex],
-		KitRustStrength[RoleIndex], 1.0f, 0.55f, KitMetallic[RoleIndex], Source);
+		KitRustStrength[RoleIndex], 1.0f, KitRoughness[RoleIndex], KitMetallic[RoleIndex], Source);
 	if (!Mid)
 	{
 		return nullptr;
