@@ -8,6 +8,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/PointLight.h"
 #include "Components/PointLightComponent.h"
+#include "GameFramework/GameStateBase.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInterface.h"
@@ -27,12 +28,6 @@
 
 namespace
 {
-	UStaticMesh* FindStationMeshAsset(const TCHAR* Path)
-	{
-		ConstructorHelpers::FObjectFinder<UStaticMesh> Finder(Path);
-		return Finder.Succeeded() ? Finder.Object.Get() : nullptr;
-	}
-
 	// Reactor fit from the ReactorFit scan (Saved/ReactorFitScanReport.txt): Biome_Reactor
 	// inside the empty 800 x 800 x 400 reactor room shell. The best fit is uniform scale 1.00
 	// at offset (+40, -40, 0) cm from the shell centre: 8 cm under the wall top and 217 cm to
@@ -173,97 +168,40 @@ ASRStationGenerator::ASRStationGenerator()
 	{
 		CubeMesh = Cube.Object;
 	}
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> StraightCorridor(
-		TEXT("/Game/Environment/StationKit/SM_Env_Station_CorridorStraight.SM_Env_Station_CorridorStraight"));
-	if (StraightCorridor.Succeeded())
-	{
-		VisualCorridorMesh = StraightCorridor.Object;
-	}
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CornerCorridor(
-		TEXT("/Game/Environment/StationKit/SM_Env_Station_CorridorCorner.SM_Env_Station_CorridorCorner"));
-	if (CornerCorridor.Succeeded())
-	{
-		VisualCornerMesh = CornerCorridor.Object;
-	}
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> TeeCorridor(
-		TEXT("/Game/Environment/StationKit/SM_Env_Station_JunctionT.SM_Env_Station_JunctionT"));
-	if (TeeCorridor.Succeeded())
-	{
-		VisualTeeMesh = TeeCorridor.Object;
-	}
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CrossCorridor(
-		TEXT("/Game/Environment/StationKit/SM_Env_Station_JunctionCross.SM_Env_Station_JunctionCross"));
-	if (CrossCorridor.Succeeded())
-	{
-		VisualCrossMesh = CrossCorridor.Object;
-	}
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> AirlockCorridor(
-		TEXT("/Game/Environment/StationKit/SM_Env_Station_Airlock.SM_Env_Station_Airlock"));
-	if (AirlockCorridor.Succeeded())
-	{
-		VisualAirlockMesh = AirlockCorridor.Object;
-	}
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> AirlockDoor(
-		TEXT("/Game/Environment/StationKit/SM_Env_Station_AirlockDoor.SM_Env_Station_AirlockDoor"));
-	if (AirlockDoor.Succeeded())
-	{
-		VisualAirlockDoorMesh = AirlockDoor.Object;
-	}
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CargoBay(
-		TEXT("/Game/Environment/StationKit/SM_Env_Station_CargoBay.SM_Env_Station_CargoBay"));
-	if (CargoBay.Succeeded())
-	{
-		VisualCargoBayMesh = CargoBay.Object;
-	}
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Reactor(
-		TEXT("/Game/Environment/StationBiomes/SM_Env_Biome_Reactor.SM_Env_Biome_Reactor"));
-	if (Reactor.Succeeded())
-	{
-		VisualReactorMesh = Reactor.Object;
-	}
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> FloorPanel(
-		TEXT("/Game/Environment/StationKit/SM_Env_Station_FloorPanel.SM_Env_Station_FloorPanel"));
-	if (FloorPanel.Succeeded())
-	{
-		VisualFloorPanelMesh = FloorPanel.Object;
-	}
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CeilingPanel(
-		TEXT("/Game/Environment/StationKit/SM_Env_Station_CeilingPanel.SM_Env_Station_CeilingPanel"));
-	if (CeilingPanel.Succeeded())
-	{
-		VisualCeilingPanelMesh = CeilingPanel.Object;
-	}
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> WallPanel(
-		TEXT("/Game/Environment/StationKit/SM_Env_Station_WallBulkhead.SM_Env_Station_WallBulkhead"));
-	if (WallPanel.Succeeded())
-	{
-		VisualWallPanelMesh = WallPanel.Object;
-	}
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> DoorFrame(
-		TEXT("/Game/Environment/StationKit/SM_Env_Station_WallDoorFrame.SM_Env_Station_WallDoorFrame"));
-	if (DoorFrame.Succeeded())
-	{
-		VisualDoorFrameMesh = DoorFrame.Object;
-	}
-	PropLockerMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Locker.SM_Env_Prop_Locker"));
-	PropCrateMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Crate.SM_Env_Prop_Crate"));
-	PropCargoContainerMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_CargoContainer.SM_Env_Prop_CargoContainer"));
-	PropTerminalMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Terminal.SM_Env_Prop_Terminal"));
-	PropConsoleDeskMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_ConsoleDesk.SM_Env_Prop_ConsoleDesk"));
-	PropTableMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Table.SM_Env_Prop_Table"));
-	PropChairMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Chair.SM_Env_Prop_Chair"));
-	PropWorkbenchMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Workbench.SM_Env_Prop_Workbench"));
-	PropShelfMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Shelf.SM_Env_Prop_Shelf"));
-	PropBunkMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Bunk.SM_Env_Prop_Bunk"));
-	PropMedCabinetMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_MedCabinet.SM_Env_Prop_MedCabinet"));
-	PropGalleyCounterMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_GalleyCounter.SM_Env_Prop_GalleyCounter"));
-	PropServerRackMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_ServerRack.SM_Env_Prop_ServerRack"));
-	PropBarrelMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Barrel.SM_Env_Prop_Barrel"));
-	PropAmmoCrateMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_AmmoCrate.SM_Env_Prop_AmmoCrate"));
-	PropMedkitMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_Medkit.SM_Env_Prop_Medkit"));
-	PropFloorLampMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_FloorLamp.SM_Env_Prop_FloorLamp"));
-	PropPipeBundleMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_PipeBundle.SM_Env_Prop_PipeBundle"));
-	PropWallTerminalMesh = FindStationMeshAsset(TEXT("/Game/Environment/Props/SM_Env_Prop_WallTerminal.SM_Env_Prop_WallTerminal"));
+	// Station kit, biome and prop meshes are soft references only. Setting a soft path does not
+	// load the asset, so the class default object does not load or lock those packages when the
+	// editor starts. LoadStationMeshes loads them on demand when a station is built or rebuilt.
+	SoftCorridorStraight = FSoftObjectPath(TEXT("/Game/Environment/StationKit/SM_Env_Station_CorridorStraight.SM_Env_Station_CorridorStraight"));
+	SoftCorridorCorner = FSoftObjectPath(TEXT("/Game/Environment/StationKit/SM_Env_Station_CorridorCorner.SM_Env_Station_CorridorCorner"));
+	SoftJunctionT = FSoftObjectPath(TEXT("/Game/Environment/StationKit/SM_Env_Station_JunctionT.SM_Env_Station_JunctionT"));
+	SoftJunctionCross = FSoftObjectPath(TEXT("/Game/Environment/StationKit/SM_Env_Station_JunctionCross.SM_Env_Station_JunctionCross"));
+	SoftAirlock = FSoftObjectPath(TEXT("/Game/Environment/StationKit/SM_Env_Station_Airlock.SM_Env_Station_Airlock"));
+	SoftAirlockDoor = FSoftObjectPath(TEXT("/Game/Environment/StationKit/SM_Env_Station_AirlockDoor.SM_Env_Station_AirlockDoor"));
+	SoftCargoBay = FSoftObjectPath(TEXT("/Game/Environment/StationKit/SM_Env_Station_CargoBay.SM_Env_Station_CargoBay"));
+	SoftReactor = FSoftObjectPath(TEXT("/Game/Environment/StationBiomes/SM_Env_Biome_Reactor.SM_Env_Biome_Reactor"));
+	SoftFloorPanel = FSoftObjectPath(TEXT("/Game/Environment/StationKit/SM_Env_Station_FloorPanel.SM_Env_Station_FloorPanel"));
+	SoftCeilingPanel = FSoftObjectPath(TEXT("/Game/Environment/StationKit/SM_Env_Station_CeilingPanel.SM_Env_Station_CeilingPanel"));
+	SoftWallBulkhead = FSoftObjectPath(TEXT("/Game/Environment/StationKit/SM_Env_Station_WallBulkhead.SM_Env_Station_WallBulkhead"));
+	SoftWallDoorFrame = FSoftObjectPath(TEXT("/Game/Environment/StationKit/SM_Env_Station_WallDoorFrame.SM_Env_Station_WallDoorFrame"));
+	SoftPropLocker = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_Locker.SM_Env_Prop_Locker"));
+	SoftPropCrate = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_Crate.SM_Env_Prop_Crate"));
+	SoftPropCargoContainer = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_CargoContainer.SM_Env_Prop_CargoContainer"));
+	SoftPropTerminal = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_Terminal.SM_Env_Prop_Terminal"));
+	SoftPropConsoleDesk = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_ConsoleDesk.SM_Env_Prop_ConsoleDesk"));
+	SoftPropTable = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_Table.SM_Env_Prop_Table"));
+	SoftPropChair = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_Chair.SM_Env_Prop_Chair"));
+	SoftPropWorkbench = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_Workbench.SM_Env_Prop_Workbench"));
+	SoftPropShelf = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_Shelf.SM_Env_Prop_Shelf"));
+	SoftPropBunk = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_Bunk.SM_Env_Prop_Bunk"));
+	SoftPropMedCabinet = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_MedCabinet.SM_Env_Prop_MedCabinet"));
+	SoftPropGalleyCounter = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_GalleyCounter.SM_Env_Prop_GalleyCounter"));
+	SoftPropServerRack = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_ServerRack.SM_Env_Prop_ServerRack"));
+	SoftPropBarrel = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_Barrel.SM_Env_Prop_Barrel"));
+	SoftPropAmmoCrate = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_AmmoCrate.SM_Env_Prop_AmmoCrate"));
+	SoftPropMedkit = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_Medkit.SM_Env_Prop_Medkit"));
+	SoftPropFloorLamp = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_FloorLamp.SM_Env_Prop_FloorLamp"));
+	SoftPropPipeBundle = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_PipeBundle.SM_Env_Prop_PipeBundle"));
+	SoftPropWallTerminal = FSoftObjectPath(TEXT("/Game/Environment/Props/SM_Env_Prop_WallTerminal.SM_Env_Prop_WallTerminal"));
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	if (Sphere.Succeeded())
@@ -284,6 +222,50 @@ ASRStationGenerator::ASRStationGenerator()
 	}
 }
 
+void ASRStationGenerator::LoadStationMeshes()
+{
+	// Resolve the soft references on demand. A mesh is loaded once; the hard mesh member then
+	// keeps it for the build code.
+	auto Resolve = [](TObjectPtr<UStaticMesh>& Mesh, const TSoftObjectPtr<UStaticMesh>& Soft)
+	{
+		if (!Mesh)
+		{
+			Mesh = Soft.LoadSynchronous();
+		}
+	};
+	Resolve(VisualCorridorMesh, SoftCorridorStraight);
+	Resolve(VisualCornerMesh, SoftCorridorCorner);
+	Resolve(VisualTeeMesh, SoftJunctionT);
+	Resolve(VisualCrossMesh, SoftJunctionCross);
+	Resolve(VisualAirlockMesh, SoftAirlock);
+	Resolve(VisualAirlockDoorMesh, SoftAirlockDoor);
+	Resolve(VisualCargoBayMesh, SoftCargoBay);
+	Resolve(VisualReactorMesh, SoftReactor);
+	Resolve(VisualFloorPanelMesh, SoftFloorPanel);
+	Resolve(VisualCeilingPanelMesh, SoftCeilingPanel);
+	Resolve(VisualWallPanelMesh, SoftWallBulkhead);
+	Resolve(VisualDoorFrameMesh, SoftWallDoorFrame);
+	Resolve(PropLockerMesh, SoftPropLocker);
+	Resolve(PropCrateMesh, SoftPropCrate);
+	Resolve(PropCargoContainerMesh, SoftPropCargoContainer);
+	Resolve(PropTerminalMesh, SoftPropTerminal);
+	Resolve(PropConsoleDeskMesh, SoftPropConsoleDesk);
+	Resolve(PropTableMesh, SoftPropTable);
+	Resolve(PropChairMesh, SoftPropChair);
+	Resolve(PropWorkbenchMesh, SoftPropWorkbench);
+	Resolve(PropShelfMesh, SoftPropShelf);
+	Resolve(PropBunkMesh, SoftPropBunk);
+	Resolve(PropMedCabinetMesh, SoftPropMedCabinet);
+	Resolve(PropGalleyCounterMesh, SoftPropGalleyCounter);
+	Resolve(PropServerRackMesh, SoftPropServerRack);
+	Resolve(PropBarrelMesh, SoftPropBarrel);
+	Resolve(PropAmmoCrateMesh, SoftPropAmmoCrate);
+	Resolve(PropMedkitMesh, SoftPropMedkit);
+	Resolve(PropFloorLampMesh, SoftPropFloorLamp);
+	Resolve(PropPipeBundleMesh, SoftPropPipeBundle);
+	Resolve(PropWallTerminalMesh, SoftPropWallTerminal);
+}
+
 void ASRStationGenerator::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
@@ -294,6 +276,7 @@ void ASRStationGenerator::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 void ASRStationGenerator::BeginPlay()
 {
 	Super::BeginPlay();
+	LoadStationMeshes();
 
 	if (bBuildOnBeginPlay && HasAuthority())
 	{
@@ -338,6 +321,7 @@ void ASRStationGenerator::MulticastPlayAirlockDoorCue_Implementation(ESRStationS
 
 void ASRStationGenerator::RebuildPartsFromGeometrySnapshot()
 {
+	LoadStationMeshes();
 	for (UStaticMeshComponent* Part : Parts)
 	{
 		if (Part)
@@ -458,7 +442,14 @@ void ASRStationGenerator::Tick(float DeltaSeconds)
 	{
 		return;
 	}
-	const float Time = GetWorld()->GetTimeSeconds();
+	// Flicker on the synced server clock on both copies. On the host the server world time equals
+	// the local world time; on a client the game state carries the server time, so the rebuilt
+	// station shows the same flicker as the host at the same server time.
+	float Time = GetWorld()->GetTimeSeconds();
+	if (const AGameStateBase* GameState = GetWorld()->GetGameState<AGameStateBase>())
+	{
+		Time = static_cast<float>(GameState->GetServerWorldTimeSeconds());
+	}
 	for (FFlickerLight& Flicker : FlickerLights)
 	{
 		if (!Flicker.Light || !Flicker.Light->IsRegistered())
@@ -1259,7 +1250,11 @@ void ASRStationGenerator::AddVisualRoomPass(const SRStation::FLayout& Layout)
 	{
 		return;
 	}
-	if (!VisualFloorPanelMesh || !VisualCeilingPanelMesh || !VisualWallPanelMesh || !VisualDoorFrameMesh)
+	// Floor panels are drawn in corporate rooms only. On a derelict deck the flat collision floor
+	// is the visible floor, so the 500 cm floor tiles are left out and no tile grid shows.
+	const bool bDrawFloorPanels = bCorporate;
+	if (!VisualCeilingPanelMesh || !VisualWallPanelMesh || !VisualDoorFrameMesh
+		|| (bDrawFloorPanels && !VisualFloorPanelMesh))
 	{
 		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Station] room visual panels are missing; visual room pass skipped."));
 		return;
@@ -1308,8 +1303,9 @@ void ASRStationGenerator::AddVisualRoomPass(const SRStation::FLayout& Layout)
 		return Group;
 	};
 
-	UInstancedStaticMeshComponent* FloorPanels = CreatePanelGroup(
-		VisualFloorPanelMesh.Get(), FName(TEXT("RoomPanelFloor")), 0);
+	UInstancedStaticMeshComponent* FloorPanels = bDrawFloorPanels
+		? CreatePanelGroup(VisualFloorPanelMesh.Get(), FName(TEXT("RoomPanelFloor")), 0)
+		: nullptr;
 	UInstancedStaticMeshComponent* CeilingPanels = CreatePanelGroup(
 		VisualCeilingPanelMesh.Get(), FName(TEXT("RoomPanelCeiling")), 1);
 	UInstancedStaticMeshComponent* WallPanels = CreatePanelGroup(
@@ -1895,19 +1891,22 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetDerelictSurfaceTint(int32 Inde
 	// carries the surface and the rust noise lays patches over it (RustStrength 0.38).
 	// The floor tint matches the room floor panels (GetGrimeKitMaterial role 0). The
 	// collision floor top shows through the seams between the floor panels; a brighter
-	// bare steel seam read as light tile grout lines that made the whole floor look
-	// like clean tiles, so the seam is the same dark dirty brown as the panels.
+	// seam read as light tile grout lines that made the whole floor look like clean
+	// tiles, so the seam is the same dark dirty steel as the panels.
 	static const FLinearColor SurfaceColors[] = {
-		FLinearColor(0.105f, 0.08f, 0.062f),  // dark dirty brown floor
+		FLinearColor(0.06f, 0.057f, 0.055f),  // dark dirty steel floor
 		FLinearColor(0.36f, 0.38f, 0.41f),  // steel ceiling
 		FLinearColor(0.42f, 0.44f, 0.47f),  // steel wall
 		FLinearColor(0.34f, 0.36f, 0.38f)   // steel cover
 	};
-	static const float SurfaceRustStrength[] = { 0.62f, 0.38f, 0.38f, 0.38f };
-	static const float SurfaceMetallic[] = { 0.25f, 0.65f, 0.65f, 0.65f };
-	static const float SurfaceRoughness[] = { 0.72f, 0.55f, 0.55f, 0.55f };
-	static const float SurfaceRustDetail[] = { 0.0f, 1.0f, 1.0f, 1.0f };
-	static const float SurfaceRustEmissive[] = { 0.02f, 0.04f, 0.04f, 0.04f };
+	// The floor, wall and ceiling rows follow the kit panels: less rust and fewer wear pits
+	// so the bare steel shows. The cover row (index 3) keeps its checked 0.38 rust value
+	// (SRStationCoverRecord.h MatchesStationCoverTint). Rust is a plain dull brown with no
+	// self-glow and no atlas detail.
+	static const float SurfaceRustStrength[] = { 0.42f, 0.26f, 0.24f, 0.38f };
+	static const float SurfaceWearStrength[] = { 0.70f, 0.45f, 0.40f, 1.0f };
+	static const float SurfaceMetallic[] = { 0.20f, 0.72f, 0.72f, 0.65f };
+	static const float SurfaceRoughness[] = { 0.78f, 0.50f, 0.50f, 0.55f };
 	if (Index < 0 || Index >= UE_ARRAY_COUNT(SurfaceColors))
 	{
 		return nullptr;
@@ -1919,16 +1918,10 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetDerelictSurfaceTint(int32 Inde
 	if (!DerelictSurfaceTintMaterials[Index])
 	{
 		// Ceiling, wall and cover are brushed steel (metallic 0.65, roughness 0.55); the
-		// floor is matte (metallic 0.25, roughness 0.72) with more rust so it stays dark
-		// under the lamps. The rust glow is kept low so the spots do not read as lit
-		// paint and the lamp colour stays on the steel.
+		// floor is matte (metallic 0.20, roughness 0.78), darker and with more rust so
+		// the lamps above do not turn it into bright orange tiles.
 		DerelictSurfaceTintMaterials[Index] = CreateGritMaterial(SurfaceColors[Index], 0.0f,
-			SurfaceRustStrength[Index], 1.0f, SurfaceRoughness[Index], SurfaceMetallic[Index]);
-		if (DerelictSurfaceTintMaterials[Index])
-		{
-			DerelictSurfaceTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), SurfaceRustEmissive[Index]);
-			DerelictSurfaceTintMaterials[Index]->SetScalarParameterValue(TEXT("RustDetailStrength"), SurfaceRustDetail[Index]);
-		}
+			SurfaceRustStrength[Index], SurfaceWearStrength[Index], SurfaceRoughness[Index], SurfaceMetallic[Index]);
 		if (!DerelictSurfaceTintMaterials[Index] && TintBaseMaterial)
 		{
 			DerelictSurfaceTintMaterials[Index] = UMaterialInstanceDynamic::Create(TintBaseMaterial, this);
@@ -1961,13 +1954,6 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetGrimeTint(int32 Index)
 	if (!GrimeTintMaterials[Index])
 	{
 		GrimeTintMaterials[Index] = CreateGritMaterial(GrimeColors[Index], 0.0f, 0.95f, 1.0f, 1.0f, 0.0f);
-		if (GrimeTintMaterials[Index])
-		{
-			// The rust overlay covers nearly the whole stain, so a panel-level glow
-			// turns a wall stain into a lit orange patch in a dim corridor. Keep the
-			// stain glow very low so it reads only where the lamps light it.
-			GrimeTintMaterials[Index]->SetScalarParameterValue(TEXT("RustEmissive"), 0.01f);
-		}
 		if (!GrimeTintMaterials[Index] && TintBaseMaterial)
 		{
 			GrimeTintMaterials[Index] = UMaterialInstanceDynamic::Create(TintBaseMaterial, this);
@@ -1995,19 +1981,17 @@ UMaterialInstanceDynamic* ASRStationGenerator::CreateGritMaterial(const FLinearC
 	{
 		return nullptr;
 	}
-	// M_SR_Surface blends the kit atlas over PrimaryColor (BaseColorMapStrength)
-	// and tints the rust colour with the atlas detail, then breaks the surface
-	// into world-space rust blotches (RustStrength), sparse pitted grime speckle
-	// (WearStrength) and a warm rust glow (RustEmissive). The glow keeps the
-	// orange rust hue readable under the green, red, yellow and violet lamps.
+	// M_SR_Surface blends the kit atlas over PrimaryColor (BaseColorMapStrength),
+	// then breaks the surface into world-space rust blotches of a plain dull brown
+	// (RustStrength) and sparse pitted grime speckle (WearStrength). The rust has
+	// no self-glow and no atlas detail; only the station lamps light it.
 	Mid->SetVectorParameterValue(TEXT("PrimaryColor"), BaseColor);
 	Mid->SetScalarParameterValue(TEXT("BaseColorMapStrength"), TextureStrength);
 	Mid->SetScalarParameterValue(TEXT("Roughness"), Roughness);
 	Mid->SetScalarParameterValue(TEXT("Metallic"), Metallic);
-	Mid->SetVectorParameterValue(TEXT("RustColor"), FLinearColor(0.40f, 0.09f, 0.02f));
+	Mid->SetVectorParameterValue(TEXT("RustColor"), FLinearColor(0.32f, 0.17f, 0.10f));
 	Mid->SetScalarParameterValue(TEXT("RustStrength"), RustStrength);
 	Mid->SetScalarParameterValue(TEXT("WearStrength"), WearStrength);
-	Mid->SetScalarParameterValue(TEXT("RustEmissive"), 0.04f);
 	return Mid;
 }
 
@@ -2052,46 +2036,56 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetGrimeKitMaterial(UMaterialInte
 		}
 	}
 	// The grime material is derived from the kit material itself, so M_SR_Surface
-	// blends the real kit atlas over PrimaryColor by BaseColorMapStrength and tints
-	// the rust colour with the atlas detail. The base colour is bare steel and the
-	// rust noise lays orange rust spots over it (RustStrength 0.38 covers about a
-	// quarter of the surface, not the whole wall). The rust glow is kept low so the
-	// spots read as rust on metal and not as lit paint; the dark pits fade that glow.
-	// The floor atlas mix is 0 so the clean checker tile pattern never shows. The
+	// blends the real kit atlas over PrimaryColor by BaseColorMapStrength. The rust
+	// is a plain dull brown with no atlas detail. The base colour is bare steel and
+	// the rust noise lays dull brown rust spots over it (RustStrength 0.38 covers
+	// about a quarter of the surface, not the whole wall). The rust has no
+	// self-glow, so the spots read only where the station lamps light them. The
+	// floor base atlas mix is 0 so the clean checker tile pattern never shows. The
 	// steel base is dark: a bright albedo washes the walls out to lemon-yellow or
 	// pink under the yellow, red and violet lamps, and the low atlas mix keeps the
 	// clean atlas art from lifting it back up. The corridor kit sits directly under
-	// its own lamp, so its steel and atlas mix are darker than the room panels.
+	// its own lamp, so its steel and atlas mix are darker than the room panels. The
+	// room floor faces the lamps directly and shows large tiles, so it has a dark
+	// dirty steel base and a matte finish with more rust so it reads as rusty dirt
+	// instead of bright tiles.
+	// The corridor and Bridge view frames of 12-25 showed the walls covered almost everywhere with
+	// rust mottling and dark wear pits, so the steel never read: rust strength came down from
+	// 0.38 and the wear pits from 1.0, the steel base came up a little, and the steel is a touch
+	// more metallic and smoother so the lamps leave a metal sheen on the bare panels.
+	// The 12-25 lighting capture then showed the corridor kit (role 3) and the room shells and
+	// cargo bay (role 4) as pale green with dark speckles under their lamps: the metallic steel
+	// caught the green lamp while only a quarter of the surface was rust, so the rust read as
+	// dark spots on pale metal. Those two roles now use a warm dirty steel base with no clean
+	// atlas mix, matte (metallic 0.22, roughness 0.78), with rust over most of the surface
+	// (0.62 and 0.60) and shallow wear (0.62 and 0.60), so they read rusty and dirty like the
+	// floor. Corporate stations do not use this material; their kit keeps the clean surface.
 	static const FLinearColor KitColors[] = {
-		FLinearColor(0.105f, 0.08f, 0.062f),  // dark dirty brown floor panels
-		FLinearColor(0.16f, 0.17f, 0.19f),  // steel ceiling panels
-		FLinearColor(0.19f, 0.20f, 0.21f),  // steel wall panels
-		FLinearColor(0.05f, 0.055f, 0.065f),  // steel corridor kit
-		FLinearColor(0.14f, 0.15f, 0.16f)   // steel room shells and cargo bay
+		FLinearColor(0.06f, 0.057f, 0.055f),  // dark dirty steel floor panels
+		FLinearColor(0.18f, 0.19f, 0.21f),  // steel ceiling panels
+		FLinearColor(0.21f, 0.22f, 0.24f),  // steel wall panels
+		FLinearColor(0.11f, 0.09f, 0.07f),  // dirty rusty steel corridor kit
+		FLinearColor(0.14f, 0.115f, 0.09f)  // dirty rusty room shells and cargo bay
 	};
-	static const float KitTextureStrength[] = { 0.0f, 0.12f, 0.12f, 0.03f, 0.12f };
-	static const float KitRustEmissive[] = { 0.02f, 0.03f, 0.03f, 0.035f, 0.03f };
-	// How much of the kit atlas artwork shows inside the rust. The floor is 0 so
-	// the clean checker tile never shows; walls and the corridor keep the panel
-	// seams at reduced strength so the rust spots sit on the panel artwork.
-	static const float KitRustDetail[] = { 0.0f, 0.45f, 0.45f, 0.60f, 0.45f };
+	static const float KitTextureStrength[] = { 0.0f, 0.12f, 0.12f, 0.0f, 0.0f };
 	// The room floor takes the most direct light from the lamps, so it gets a dark
-	// matte brown base, more rust, less metal and a lower rust glow than the other
-	// roles, which keep the brushed steel look.
-	static const float KitRustStrength[] = { 0.62f, 0.38f, 0.38f, 0.38f, 0.38f };
-	static const float KitMetallic[] = { 0.25f, 0.65f, 0.65f, 0.65f, 0.65f };
-	static const float KitRoughness[] = { 0.72f, 0.55f, 0.55f, 0.55f, 0.55f };
+	// matte dirty steel base and more rust than the other roles, which keep the
+	// brushed steel look. Rust spots and wear pits cover part of the walls so the
+	// bare steel shows between them. The corridor kit and the room shells and cargo
+	// bay sit in the same matte rusty group as the floor.
+	static const float KitRustStrength[] = { 0.42f, 0.26f, 0.24f, 0.62f, 0.60f };
+	static const float KitWearStrength[] = { 0.70f, 0.45f, 0.40f, 0.62f, 0.60f };
+	static const float KitMetallic[] = { 0.20f, 0.72f, 0.72f, 0.22f, 0.22f };
+	static const float KitRoughness[] = { 0.78f, 0.50f, 0.50f, 0.78f, 0.78f };
 	const int32 RoleIndex = FMath::Clamp(SurfaceRole, 0, 4);
 	// Steel brushed metal: moderately metallic and not mirror smooth, so the coloured
 	// lamps light the steel and the rust spots stay matte patches on top of it.
 	UMaterialInstanceDynamic* Mid = CreateGritMaterial(KitColors[RoleIndex], KitTextureStrength[RoleIndex],
-		KitRustStrength[RoleIndex], 1.0f, KitRoughness[RoleIndex], KitMetallic[RoleIndex], Source);
+		KitRustStrength[RoleIndex], KitWearStrength[RoleIndex], KitRoughness[RoleIndex], KitMetallic[RoleIndex], Source);
 	if (!Mid)
 	{
 		return nullptr;
 	}
-	Mid->SetScalarParameterValue(TEXT("RustEmissive"), KitRustEmissive[RoleIndex]);
-	Mid->SetScalarParameterValue(TEXT("RustDetailStrength"), KitRustDetail[RoleIndex]);
 	GrimeKitSources.Add(Key);
 	GrimeKitMaterials.Add(Mid);
 	return Mid;
@@ -3571,6 +3565,7 @@ void ASRStationGenerator::SpawnStationCover(const SRStation::FLayout& Layout, in
 
 void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 {
+	LoadStationMeshes();
 	ClearParts();
 	BuiltSeed = Layout.Seed;
 	LayoutSeedForCrates = Layout.Seed;
@@ -3579,13 +3574,14 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 
 	const float HalfHeight = SRStation::RoomHeightCm * 0.5f;
 
-	// Derelict stations use small pools of sickly colored light with dark gaps between them.
+	// Derelict stations use small pools of dim, muted, low-saturation colored light with dark gaps
+	// between them, so the bright orange and green wash does not cover the rust and steel.
 	// Corporate stations use normal bright white power and leave the rooms clean.
 	static const FLinearColor CreepyPalette[] = {
-		FLinearColor(1.0f, 0.08f, 0.05f),
-		FLinearColor(0.32f, 0.95f, 0.18f),
-		FLinearColor(1.0f, 0.68f, 0.10f),
-		FLinearColor(0.52f, 0.18f, 0.72f)
+		FLinearColor(0.88f, 0.42f, 0.38f),
+		FLinearColor(0.52f, 0.78f, 0.44f),
+		FLinearColor(0.90f, 0.76f, 0.50f),
+		FLinearColor(0.66f, 0.46f, 0.74f)
 	};
 	const FLinearColor CorporateColor(0.94f, 0.97f, 1.0f);
 	const int32 PaletteOffset = FMath::Abs(Layout.Seed) % UE_ARRAY_COUNT(CreepyPalette);
@@ -3602,11 +3598,12 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 	};
 	// Clean white surfaces reflect much more light than the dark blockout. These values
 	// keep normal bright white power and wide coverage without clipping the room surfaces.
-	const float CorridorIntensity = bCorporate ? 8000.0f : 7000.0f;
+	// Derelict pools are lower again (corridor 2500, was 3500 then 7000; room 3500, was 4000 then
+	// 8000) so the rust reads as rusty metal and not as a blown-out orange or green ceiling.
+	// Corporate power is unchanged.
+	const float CorridorIntensity = bCorporate ? 8000.0f : 2500.0f;
 	const float CorridorRadius = bCorporate ? 2000.0f : 1100.0f;
-	// Room pools stay below the corridor wash-out level so the rust reads as orange
-	// metal and not as a blown-out yellow ceiling; the rust glow then carries the hue.
-	const float RoomIntensity = bCorporate ? 6000.0f : 8000.0f;
+	const float RoomIntensity = bCorporate ? 6000.0f : 3500.0f;
 	const float RoomRadius = bCorporate ? 2600.0f : 1300.0f;
 
 	auto AddAreaLights = [this](const FVector& Min, const FVector& Max, float Intensity, float Radius, float Spacing, const FLinearColor& Color)

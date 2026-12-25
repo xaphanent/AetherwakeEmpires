@@ -883,13 +883,72 @@ then close the fingers and put the clips on the shared 52-bone skeleton.
 | --- | --- | --- | --- |
 | `Pistol_Idle` | `AS_Pistol_Idle` | `Idle` | -0.05, -0.18, 0.10 |
 | `Pistol_Walk` | `AS_Pistol_Walk` | `Walk_Fight_Forward_inplace` | -0.05, -0.10, 0.13 |
-| `Pistol_Run` | `AS_Pistol_Run` | `Rifle_Charge_inplace` | -0.05, -0.20, 0.12 |
-| `Pistol_CoverCrouching` | `AS_Pistol_CoverCrouching` | `Crouch_Walk_Left_with_Gun_inplace` | -0.04, -0.04, 0.13 |
+| `Pistol_Backpedal` | `AS_Pistol_Backpedal` | `Walk_Backward_with_Gun_inplace` | -0.04, -0.04, 0.13 |
+| `Pistol_Run` | `AS_Pistol_Run` | `Rifle_Charge_inplace` | -0.05, -0.13, 0.12 |
+| `Pistol_CoverCrouching` | `AS_Pistol_CoverCrouching` | `Crouch_Walk_Left_with_Gun_inplace` | -0.04, -0.085, 0.13 |
+
+On 12-25 `Pistol_Walk` and the new `Pistol_Backpedal` take the two-hand wrap above. The idle
+and run/sprint holds (`Pistol_Idle`, `Pistol_Run`) keep the one-handed reference carry with
+the left hand at the side (`PISTOL_FREE_LEFT`). `AM_Backpedal_Pistol` now plays
+`AS_Pistol_Backpedal` (1.00 s, rate 1.10).
 
 The body montages that play these clips are `AM_Idle_Pistol`, `AM_Run_Pistol`,
-`AM_Sprint_Pistol`, `AM_Walk_Pistol` and `AM_CoverCrouching_Pistol`.
+`AM_Sprint_Pistol`, `AM_Walk_Pistol`, `AM_Backpedal_Pistol` and `AM_CoverCrouching_Pistol`.
 The network weapon test plays the pistol body montages on the host and the client copy
 (cases 15 to 19: Idle, Run, Sprint, Walk, CoverCrouching) and both copies pass.
+
+Net weapon test short lane and 300 ms / 45% run (12-25). In the 300 ms, 45 percent loss run
+the client copy kept Sprint held past the west turn point: the turn was commanded at X -1600
+and arrived late, so the Marine reached X -1935, only 45 cm from the west wall face at
+X -1980. The west turn point `AnimTurnWestX` in `SRNetWeaponObserver.cpp` is now -1000, the
+mirror of the east turn point at +1000: 980 cm to each wall face. With the same 335 cm
+overshoot the turn now ends about 645 cm from the wall. The first rerun then failed the host
+`catalog weapon net test completes` check (timeout after 240 s) although all 34 cases passed:
+the client wrote its report and quit as the all-cases-done flag arrived, and the host wait
+sat below the client lookup, so a null client copy stalled the host to the timeout. The wait
+now runs before the client lookup and the timeout check. Second rerun
+(`-LagMs 300 -HostLagMs 300 -LossPct 45 -HostLossPct 45`, `Saved/NetWeaponCheck.txt`): host
+**PASS (34 checks, 0 failed)**, client **PASS (34 checks, 0 failed)**, exit 0. In that clean
+rerun each moving case settled within 1 s, so the Marine never reached a turn point (no turn
+lines in the client log); the new west point was not exercised there.
+
+One done with the real turn points (12-25). The host now takes `-SRLaneHold=<s>` (script
+option `-LaneHoldSeconds`): a moving body case (Run, Sprint, Walk) stays live for that many
+seconds after its acknowledgement before the host checks it, so the client copy, with W
+still held, runs the open lane to the turn points. The total time limit grows by 3 s per
+family for each hold second. Run with `-LagMs 300 -HostLagMs 300 -LossPct 45 -HostLossPct 45
+-LaneHoldSeconds 13`: host **PASS (34 checks, 0 failed)**, client **PASS (34 checks, 0
+failed)**, exit 0, all 34 cases done at 270.03 s (`Saved/NetWeaponCheck.txt`, same saved
+logs). Client turn log (`Saved/NetWeaponCheck_Client.log`): the east turn point +1000
+triggered 13 times at X 1001..1023; the west turn point -1000 triggered 4 times (cases 17,
+22, 27, 32) at X -1007..-1022, each followed by the east turn again 3.0..3.1 s later. The
+Walk cases (~130 cm/s crouch-aim walk) cover about 1700 cm in 13 s and stay short of the
+turn point. The "yaw 0" lines near X -1896..-1935 are the next case's runway reset teleport
+landing (the runway start is -1850), not a drive turn; the closest is 45 cm from the west
+wall face.
+
+Final done acknowledgement (12-25). The host no longer waits a fixed 8 s after the last case.
+When the client writes its report (`NetWeaponClientReport.txt`) it sends `DoneAckSeq` (1000000)
+on the reliable `Server_ConfirmCustomizationStep` RPC and repeats it every second. The host
+waits for that acknowledgement with a 20 s timeout (`DoneAckTimeoutSeconds`); a timeout adds
+a failed `client final done acknowledgement` check. When the host gets the ack it sets the
+replicated `bDoneAckConfirmed` flag on the test actor, keeps the host open 5 s so the flag
+reaches the client, then writes the host report and exits. The client exits when it sees the
+flag, and a core ticker exits the client process 20 s after the report as a backstop (the
+observer stops ticking if the host quits first and the client travels to L_Station). First
+test of the handshake at 300 ms / 45 percent (an ack-seq echo was tried first: the ack seq
+is not replicated back to the client, so the client lost the host, travelled to L_Station and
+stayed open until the script deadline, although both reports passed). Second run
+(`-LagMs 300 -HostLagMs 300 -LossPct 45 -HostLossPct 45`): host **PASS (34 checks, 0
+failed)**, client **PASS (34 checks, 0 failed)**, exit 0, all 34 cases done at 144.53 s; the
+client wrote its report and sent the done ack, the host got it 5.90 s after the last case,
+the client saw the confirmation 4.8 s later and exited normally (no map travel in the client
+log); the host exited 5 s after the ack.
+
+On 12-25 the `Pistol_CoverCrouching` grip target moved down from -0.04 to -0.085 m (up axis).
+The pistol keeps the low-ready crouch at tall cover because it is too short for the raised
+standing hold, and its top must sit at least 12 cm under the 160 cm `Cover_High_B` rim. The
+numbers in the 12-23 run below were taken with the old grip.
 
 The Medium (`line_marine`) weapon hold capture run of 12-23 passed: **PASS (78 checks, 0
 failed)**, saved in `Saved/Logs/WeaponHoldCapture.log`. That run covers the Pistol, Rifle,
@@ -952,23 +1011,255 @@ aim 1, lean 1.00 and blocked 0, spent one round, and returned to Idle after the 
 The pistol keeps the two-hand wrap during the lean: palm gap 0.81, grip gap 0.00, weapon dot
 1.00, hand dot 0.77, palm (-12.8, -0.5, -0.6).
 
-### Walls are never fired over the top
+### Tall cover: raised standing hold over the rim
 
-Every cover piece is now low-ready crouch cover. A wall is never aimed or fired over the top:
-the Marine crouches behind the face, stands back from a wall, and the trigger is blocked until
-the Marine leans out past the edge. The old standing raised-aim cover stance was removed:
-`ESRWeaponHeldPose::CoverStanding`, the `Cover_Raised_Aim` clips, the `AM_CoverStanding_*`
-montages, the `TallCoverMinHeight` tunable and `Scripts/Python/edit_cover_pose.js` are gone.
-`Cover_High_B` (160 cm) and the station Bridge wall (150 cm) now use the same low-ready crouch
-and stand-back as `Cover_Wall_D` (220 cm). The cover stance check PASSes 39 of 39 checks on
-both covers: weapon behind the face and 5 cm under the rim, fire blocked at rest and with the
-aim key held, HUD label `LOW COVER`.
+Tall cover up to `TallCoverAimMaxHeight` (170 cm) now uses a raised standing hold: the Marine
+stands at the wall and aims over the rim. Low cover and taller walls keep the low-ready crouch
+behind the face, and their trigger stays blocked until the Marine leans out past the edge.
+`FSRCoverMath::UsesRaisedStandingCover` picks the raised stance and `FSRCoverMath::UsesLowReadyCover`
+takes the rest, so `Cover_High_B` (160 cm), `Cover_High_F` (150 cm), `Cover_C2C_G` (160 cm) and
+the station Bridge wall (150 cm) stand, while `Cover_Wall_D` (220 cm) is above the limit and
+stays in the low-ready crouch. The pistol is too short for the raised hold: it keeps the
+low-ready crouch at every cover (`USRCoverComponent::AttachToCover`), so the HUD shows
+`LOW COVER` and the trigger stays blocked for a pistol at a wall. The stand-back gap of a tall
+wall is unchanged.
 
-The raised-aim cover clips came from two source GLBs in `Saved/AssetGen/marine_animations/`:
-`cover_raised_aim_edited.glb` and `cover_raised_aim_pistol.glb` (recorded in
-`Saved/ImportMarineAnimRun.log`). Neither GLB is on disk now. The Kubold `CoverHi_AimR` clip
-is no longer baked: `Scripts/Python/retarget_kubold_rifle.js` bakes only `Kubold_CoverLo_AimR`
-for cover.
+One rim clearance rule is shared by the live stance check and the hold capture:
+`FSRCoverMath::HasRimClearance` with `TallCoverRimClearance = 12` cm (`SRTunables.h`,
+`Config/DefaultGame.ini`). The top of the weapon box must sit at least 12 cm above the cover rim
+on every sampled frame of the raised hold. `SRCoverStanceCheck` calls the rule on its sampled
+weapon box (`boxMinTopVsRim`) and `SRWeaponHoldCaptureTest` calls the same rule on the lowest
+weapon top of the settle window. For the pistol at `Cover_High_B` the capture reads the same
+rule the other way: the rim must sit at least 12 cm above the highest weapon top of the settle
+window, so the pistol top stays 12 cm or more under the rim and behind the face. The raised
+hold also opens the trigger at the wall:
+`ASRMarineCharacter::IsTallCoverFiringBlocked` is false in the raised standing stance
+(`bCoverStanding`, replicated), so a real trigger press fires over the rim without a lean.
+
+- `ESRWeaponHeldPose::CoverStanding` with pose name `Cover_Standing_<Family>`. The sample
+  offsets stay small so the rim clearance holds.
+- Body state `CoverStanding` with montages `AM_CoverStanding_Rifle`, `AM_CoverStanding_Shotgun`,
+  `AM_CoverStanding_Sniper` and `AM_CoverStanding_Pistol`.
+- Clips built by `Scripts/Python/edit_weapon_holds.js` (run by `Scripts/build_marine_animations.ps1`):
+  `Kubold_CoverStanding` clones the Kubold rifle idle body; `Shotgun_CoverStanding`,
+  `Sniper_CoverStanding` and `Pistol_CoverStanding` clone `Combat_Stance`. Both arms are re-solved
+  to the raised hold: grip target `[-0.05, 0.34, 0.12]` m (left, up, forward) from the shoulder
+  midpoint, left wrist 0.16 m along a level barrel. The sniper is 120 cm long, so its hold sits
+  2 cm higher and 27 cm further back (`[-0.05, 0.36, -0.15]`): its forward body stays behind the
+  cover face while the top of the weapon clears the rim.
+- The pistol keeps the low-ready crouch at tall cover: `Pistol_CoverCrouching`
+  (`AM_CoverCrouching_Pistol`) holds the grip at `[-0.04, -0.085, 0.13]` m (8.5 cm below the
+  shoulder midpoint, 4.5 cm lower than before) so the top of the pistol sits at least 12 cm
+  under the `Cover_High_B` rim on every armor tier.
+- HUD: `ASRHUD::GetCoverLabel(State, bRaisedStanding)` shows `HIGH COVER` in the raised standing
+  hold and `LOW COVER` in the low-ready crouch.
+
+The cover stance check (`Saved/CoverStanceReport.txt`): **PASS (39 checks, 0 failed)**, 6 frames.
+
+- `Cover_High_B` (160 cm), settle and aim windows: stance `CoverStanding`, montage
+  `AM_CoverStanding_Rifle`, pose `Cover_Standing_Rifle`, label `HIGH COVER`. The weapon box top
+  clears the rim by 15.9 cm in the settle window and 17.3 cm in the aim window, hand gap
+  16.0 cm, no overlap with the cover mesh, fire open at rest and with the aim key held.
+- `Cover_Wall_D` (220 cm): unchanged low-ready crouch, label `LOW COVER`, weapon behind the face
+  and below the rim, fire blocked at rest and with the aim key held.
+
+The weapon hold capture, Heavy tier (`Saved/WeaponHoldCapture_HeavyReport.txt`, 09:32 run on the
+current build): **PASS (112 checks, 0 failed)**. At `Cover_High_B` the three long guns hold the
+raised standing hold and a real trigger tap fires one round over the rim without a lean; the
+pistol holds the low-ready crouch under the rim and the real trigger tap stays blocked (ammo
+unchanged):
+
+| Family | Pose | Rim rule | Worst weapon top | Slab gap | Fire | Ammo |
+| --- | --- | --- | --- | --- | --- | --- |
+| Pistol | `Cover_Crouching_Pistol` | 15.1 cm under the rim | 144.9 cm | 58.5 cm | blocked | 15/15 |
+| Rifle | `Cover_Standing_Rifle` | 27.6 cm over the rim | 187.6 cm | 41.0 cm | open | 29/30 |
+| Shotgun | `Cover_Standing_Shotgun` | 23.7 cm over the rim | 183.7 cm | 14.8 cm | open | 5/6 |
+| Sniper | `Cover_Standing_Sniper` | 28.2 cm over the rim | 188.2 cm | 6.7 cm | open | 7/8 |
+
+The Light and Medium reruns on 12-25 also give **PASS (112 checks, 0 failed)**
+(`Saved/WeaponHoldCapture_LightReport.txt`, `Saved/WeaponHoldCapture_MediumReport.txt`). Pistol
+under-rim clearance at `Cover_High_B`: Light 13.1 cm and Medium 16.1 cm (Heavy 15.1 cm). Raised
+hold rim clearance over the rim: Light 27.6 / 24.0 / 25.6 cm and Medium 27.6 / 21.7 / 25.6 cm
+(Rifle / Shotgun / Sniper).
+
+The `Cover_Wall_D` (220 cm) tall cover phase and the `Cover_Low_A` low cover phase keep the
+low-ready crouch hold and pass unchanged. The station net cover test (`SRStationCoverNetTest`,
+`SRStationCoverNetObserver`) checks the Bridge wall (150 cm) over the link in the raised standing
+hold: the host samples the server copy of the client pawn on every tick it is at the wall (raised
+standing hold, 115.0 cm stand-back, worst error 0.0 cm) and the hold drop after the leave; the
+client samples 13 frames in the cover (raised standing, body `CoverStanding`, pose
+`Cover_Standing_Rifle`, 115.0 cm stand-back, worst error 0.0 cm) and the hold drop after the
+leave. The last run: host **PASS (10 checks, 0 failed)**, client **PASS (25 checks, 0 failed)**.
+The single-player station cover test (`SRStationCoverTest`) still expects the low-ready crouch on
+the Bridge high cover (150 cm) and was not updated for the raised standing hold yet.
+
+The old raised-aim cover source GLBs (`cover_raised_aim_edited.glb`, `cover_raised_aim_pistol.glb`),
+`Scripts/Python/edit_cover_pose.js` and the `TallCoverMinHeight` tunable are still gone. The
+Kubold `CoverHi_AimR` clip is still not baked: `Scripts/Python/retarget_kubold_rifle.js` bakes
+only `Kubold_CoverLo_AimR`. The raised standing hold comes from `edit_weapon_holds.js`.
+
+### Walk-clip foot slide and aimed walk (12-25)
+
+The walk clip (`AM_Walk_<Family>`, `State Walk`, both hands on the rifle) is played by the
+crouch-walk and by aimed forward movement:
+
+- Crouch-walk: 250 cm/s not aimed, 162 cm/s aimed (0.65 aim scale).
+- Aimed forward walk: 280 cm/s upright (430 cm/s walk speed times the 0.65 aim scale). This
+  is above the 240 cm/s run threshold and used to play the upright run clip (`AM_Run_Rifle`).
+  `UpdateBodyAnimation` now picks `State Walk` for aimed forward movement over 240 cm/s (not
+  sprinting, not sliding); aimed backpedal keeps the backward clip.
+
+Live foot frames in `SRCoverMotionCheck` (`Scripts/run_cover_motion_check.ps1`) showed the
+planted foot sliding in the crouch-walk: at the fixed 0.9 Walk rate the clip stance stride was
+about 155 cm/s against 250 cm/s on the ground (planted foot world speed 94 cm/s). The walk
+clip now scales its rate by the walking ground speed over the clip stride speed:
+`rate = WalkRate * (base speed * armor scale * aim scale) / WalkClipStride`, base speed
+`CrouchSpeed` when crouched and `WalkSpeed` when upright aimed (`ResolveBodyAnimationRate`,
+`WalkClipStride = 150` cm in `SRTunables.h` and `Config/DefaultGame.ini`, measured live against
+`AM_Walk_Rifle` at 0.9). Plain upright walking keeps its fixed rate.
+
+The live check measures for each moving step the foot bone travel against the body over the
+stance (clip stride) and the stance stride against the ground speed (net slide, limit 25 cm/s
+for the walk-clip steps), and checks that the aimed forward step plays the walk clip. Last run
+(`Saved/CoverMotionReport.txt`): **PASS (68 checks, 0 failed)**.
+
+| Step | Ground | State / clip | Play rate | Stride | Net slide |
+|---|---|---|---|---|---|
+| CrouchWalk | 250 cm/s | Walk / AM_Walk_Rifle | 1.50 | 259 cm/s | 9 cm/s |
+| CrouchWalkAim | 162 cm/s | Walk / AM_Walk_Rifle | 0.98 | 158 cm/s | 4 cm/s |
+| AimRun (RMB+W) | 280 cm/s | Walk / AM_Walk_Rifle | 1.68 | 264 cm/s | 16 cm/s |
+
+The Backpedal step (upright backward, rate 1.20) is logged only (net slide 120 cm/s); its rate
+was not changed.
+
+#### Rifle Run support hand on the fore-end (12-25)
+
+The Kubold rifle run clip (`Kubold_Rifle_RunFwdLoop` -> `AM_Run_Rifle`) re-solved both arms to
+the shared rifle hold with the left wrist 16 cm ahead of the right wrist (`KUBOLD_HOLDS` in
+`edit_weapon_holds.js`). On the long real rifle bodies that put the left hand on the magazine
+well: `Saved/WeaponHold_Medium_Rifle_Locomotion.png` showed the hand around the magazine, and
+the run step with the Scout Carbine mesh measured along 0.63 (16 cm ahead of the grip). The
+run hold is now `d = 0.32` m, straight along the clip forward axis (the barrel line). The build
+reports no arm shortfall (`Kubold_Rifle_RunFwdLoop frames=20 shortR=0.000 shortL=0.000
+sepErr=0.000`).
+
+`SRCoverMotionCheck` has a new `RunFwd` step (W only, standing: State Run, `AM_Run_<Family>`),
+after `StandUp`, so the upright run state is measured too. `Scripts/run_cover_motion_check.ps1`
+always passes `-SRMotionWeapon=<Weapon>` (default Rifle), so the Rifle run equips the catalog
+Scout Carbine (real mesh) instead of the map's blockout cube.
+
+Live run (`Saved/CoverMotionReport_Rifle.txt`): **PASS (75 checks, 0 failed)**. RunFwd:
+state=Run, montage=AM_Run_Rifle, hand gap 32.0 cm, left hand 0.0 cm from the rifle, bore gap
+2.0 cm, along 0.86 (was 0.63). Walk steps along 0.62 to 0.63, all pass. The Medium weapon hold
+capture after the change: **PASS (112 checks, 0 failed)**, Rifle run support gap 2.07 cm, and
+the locomotion frame shows the left hand on the ribbed handguard.
+
+Backpedal and sprint (12-25, second pass). The upright run states did not all use the shared
+hold yet: `Kubold_Rifle_RunBwdLoop` (State Backpedal, `AM_Backpedal_Rifle`) and
+`Kubold_Rifle_SprintLoop` (State Sprint, `AM_Sprint_Rifle`) were not in `KUBOLD_HOLDS` and kept
+the Kubold arm poses. Those carry the rifle across the chest with the left hand about 16 to 18
+cm left of the facing (the Backpedal check frame showed the carbine pointing left of the
+facing; the measured gap was 35.0 to 35.4 cm at along 0.90). Both clips are now re-solved to
+the shared hold with `d = 0.32` m along the clip forward axis (left wrist on the fore-end).
+The sprint body leans forward, so its hold sits 2 cm ahead of the shoulder midpoint
+(`grip = [-0.05, -0.18, 0.02]`): the run grip left the left arm 8.7 cm short and the 6 cm
+grip 3.0 cm short. All three Kubold upright locomotion clips now build with `shortR=0.000
+shortL=0.000 sepErr=0.000`.
+
+`SRCoverMotionCheck` now uses the same long-gun support-hand rule in the enemy clip playback
+as in the Marine steps: left hand within 8 cm of the bore line and between along 0.38 and
+1.10, both hands within 8 cm of the weapon box, closed fingers, hands 11 cm or more apart.
+The old hand gap cap of 21 cm (the former 16 cm hold) is removed there as on the Marine steps. Live run
+(`Saved/CoverMotionReport_Rifle.txt`): **PASS (75 checks, 0 failed)**. Backpedal step: hand gap
+32.0 cm, bore gap 1.8 cm, along 0.86 (was 35.0 to 35.4 cm, along 0.90). RunFwd: 32.0 cm,
+2.0 cm, 0.86. Walk steps: 16.0 cm, 0.2 to 1.6 cm, 0.62 to 0.63. Enemy clips (AlienTrooper,
+Standard Assault Rifle): Backpedal and WalkingFight bore gap 1.5 cm, along 0.50; the crouch
+walk clips 0.54. The Walk and Idle Kubold clips still use the 16 cm hold (left hand at the
+magazine well on the long rifle body); `Kubold_CoverLo_AimR` (CoverCrouching) still keeps its
+Kubold arms; not changed.
+
+Enemy clips rebuilt (12-25). The shared enemy clips in `/Game/Animations/Enemies` were imported
+before the palm-up support hand (`makeSupportHand` in `edit_weapon_holds.js`). Rebuilt with
+`Scripts/Python/import_enemy_animations_only.py` on the saved enemy skeleton (exit 0): the
+weapon hold, closed finger grip and shared skeleton steps ran again on
+`enemy_animations.glb`, and all ten clips were re-imported (`AS_Idle`, `AS_Combat_Stance`,
+`AS_Crouch_and_Step_Back`, `AS_Cautious_Crouch_Walk_Backward_inplace`,
+`AS_Cautious_Crouch_Walk_Forward_inplace`, `AS_Crouch_Walk_Left_with_Gun_inplace`,
+`AS_Rifle_Charge_inplace`, `AS_Walk_Backward_with_Gun_inplace`, `AS_Walk_Fight_Forward_inplace`,
+`AS_Walk_Forward_While_Shooting_inplace`).
+
+Enemy hand check (`Scripts/run_station_hand_check.ps1 -Enemies`,
+`Saved/StationEnemyHandReport.txt`): 27 checks, 2 failed, 20/20 frames saved. Both failures are
+the pre-existing `AlienRobot_Boss weapon rear stays clear of the torso` check (torso gap
+-23.1 cm, front and side), not a hand check. The hand frames (`StationEnemyHand_*.png`) show
+the left hand palm up under the fore-end with the fingers along the barrel on the Trooper,
+Raider and Heavy; the right hand stays on the trigger grip.
+
+Walking fight weapon pose (12-25). The aimed forward step (`AimRun`, RMB+W) moves above the
+240 cm/s run threshold on a loadout with speed scale 1.0: with the map-start weapon it moves
+at 280 cm/s. The body already plays the two-hand walk clip there (`AM_Walk_Rifle`, State Walk)
+through the aimed-walk rule in `ASRMarineCharacter::UpdateBodyAnimation`, but
+`USRWeaponAnimComponent` still chose the run carry pose (`LocomotionRun`) above 240 cm/s, so
+the body clip and the weapon pose disagreed. Hold measured in that case before the change:
+hand gap 16.0 cm, bore gap 0.0 to 0.4 cm, along 0.68. The run clip itself also keeps the left
+hand on the fore-end (RunFwd 32.0 cm, 2.0 cm, 0.86 on the Scout Carbine), so the run carry
+is not a clip hold bug. The component now keeps the walk pose (`LocomotionWalk`) for aimed
+forward movement above 240 cm/s when the Marine is not sprinting or sliding, the same
+condition as the body rule. Rerun with the map-start weapon (280 cm/s aimed step): **PASS (74
+checks, 0 failed)**; AimRun frames show pose=Locomotion_Walk_Rifle (was Locomotion_Run_Rifle),
+bore gap 0.1 to 0.3 cm. Rerun with the catalog rifle (`-Weapon Rifle`): **PASS (75 checks, 0
+failed)**.
+
+#### Two-hand holds on the Backpedal and walk-clip steps for every family (12-25)
+
+`Scripts/run_cover_motion_check.ps1 -Weapon <Rifle|Shotgun|Sniper|Pistol>` runs the same live
+steps with that weapon family equipped (`-SRMotionWeapon=<Family>` on `SRCoverMotionCheck`: the
+weapon is added to the inventory and equipped before the first step, and the body family must
+follow it). Reports: `Saved/CoverMotionReport_<Weapon>.txt`. Hold checks per step (Backpedal,
+AimRun, CrouchWalk, CrouchWalkAim) need the left hand on the weapon (gap limit 8 cm, finger
+curl, left bore line and position along the fore-end) and both hands 11 to 21 cm apart.
+
+| Family | Result | Backpedal | Walk steps |
+|---|---|---|---|
+| Rifle | PASS 68 / 0 | two-hand, gap 16.0 cm | two-hand, gap 16.0 cm |
+| Shotgun | PASS 66 / 0 | two-hand, gap 16.0 cm, left hand 0.0 cm from the weapon | two-hand, left hand 0.0 cm |
+| Sniper | PASS 66 / 0 | two-hand, gap 16.0 cm, left hand 0.0 cm from the weapon | two-hand, left hand 0.0 cm |
+| Pistol (first run) | FAIL 66 / 5 | one-hand: gap 34.5 cm, left hand 26.9 cm off the weapon | one-hand: gap 36.7 cm, left hand 28.7 cm off the weapon |
+| Pistol (after the change) | PASS 66 / 0 | two-hand wrap, gap 2.4 to 2.5 cm, left hand 0.0 cm from the pistol | two-hand wrap, gap 2.5 cm, left hand 0.0 cm |
+
+The first run showed the pistol one-handed: `Pistol_Walk` and the pistol Backpedal clip
+(`Pistol_Run`) used `PISTOL_FREE_LEFT` (left hand at the side), and the hold capture checked
+"Pistol walk and run keep the left hand off the weapon (one-handed hold)". `Pistol_Walk` now
+takes the two-hand wrap (`PISTOL_LEFT_OFFSET`, left hand around the right hand at the grip),
+and the new `Pistol_Backpedal` clip (source `Walk_Backward_with_Gun_inplace`, two-hand wrap)
+plays `AM_Backpedal_Pistol`. The pistol idle and run/sprint holds keep the one-handed carry.
+The motion check uses the pistol wrap rule for the Pistol family: both hands 1 to 14 cm apart,
+left hand and right hand each within 8 cm of the pistol, both finger curls at most 0.75; the
+fore-end and bore-line limits stay for the long guns. The hold capture rule is now "Pistol
+walk keeps both hands on the pistol and the run keeps the left hand off the weapon" (the run
+samples wait 0.12 s into the Run state so the blend out of the two-hand walk clip is out).
+The Medium hold capture run after the change: **PASS (112 checks, 0 failed)**; Pistol walk
+left palm gap 0.00 cm and left curl 0.05, run left palm gap 25.08 cm (one-handed run kept).
+
+Foot slide of the other families (logged, limit check runs on the rifle family only because
+`WalkClipStride` is measured on `AM_Walk_Rifle`):
+
+| Family / step | Ground | State / clip (length) | Play rate | Stride | Net slide |
+|---|---|---|---|---|---|
+| Shotgun CrouchWalk | 250 cm/s | Walk / AM_Walk_Shotgun (1.70 s) | 1.67 | 105 cm/s | 145 cm/s |
+| Shotgun CrouchWalkAim | 128 cm/s | Walk / AM_Walk_Shotgun | 0.87 | 60 cm/s | 68 cm/s |
+| Shotgun AimRun | 224 cm/s | Walk / AM_Walk_Shotgun | 1.49 | 112 cm/s | 111 cm/s |
+| Sniper CrouchWalk | 250 cm/s | Walk / AM_Walk_Sniper (3.27 s) | 1.42 | 25 cm/s | 225 cm/s |
+| Sniper CrouchWalkAim | 127 cm/s | Walk / AM_Walk_Sniper | 0.74 | 19 cm/s | 107 cm/s |
+| Sniper AimRun | 224 cm/s | Walk / AM_Walk_Sniper | 1.27 | 24 cm/s | 199 cm/s |
+| Pistol CrouchWalk | 250 cm/s | Walk / AM_Walk_Pistol (1.70 s) | 1.83 | 132 cm/s | 118 cm/s |
+| Pistol CrouchWalkAim | 126 cm/s | Walk / AM_Walk_Pistol | 0.95 | 72 cm/s | 55 cm/s |
+| Pistol AimRun | 224 cm/s | Walk / AM_Walk_Pistol | 1.64 | 114 cm/s | 110 cm/s |
+
+The other families' walk clips have much slower strides than `AM_Walk_Rifle`, so the rifle
+stride in the rate rule does not fit them and their planted feet still slide. Their aimed
+upright speed is 224 cm/s (0.65 aim scale times a lower weapon aim move scale), below the
+240 cm/s run threshold, so they play the walk clip there without the aimed walk rule.
 
 ### Projectile family (M2, first family)
 
@@ -1395,51 +1686,135 @@ Last run: **PASS (26 checks, 0 failed)** on seed 100. It placed 37 lights (7 fli
 37), 10 battery pickups for 6 rooms and 4 corridors, 325 damage meshes, and 19 visual kit meshes
 with 582 room panels. The light count follows the layout: rooms and straight corridors get lights
 on a 2000 cm grid, and each bent or branching corridor cell gets one light. Derelict room lights
-run at 8000 and corridor lights at 7000 with 1100 to 1300 cm radius; with the flicker the
-derelict light range is 6545 to 8000, so the coloured pools stay below the wash-out level and
-the rust reads as orange metal. Corporate stations have 0 flicker lamps, while derelict stations
-flicker about one in five lights. The same run
+run at 3500 and corridor lights at 2500 with 1100 to 1300 cm radius; with the flicker the
+derelict light intensity range is 2338 to 3500 (light sum 111108 to 111787, range 679.1 over
+2.3 s), so the coloured pools stay dim and the rust reads as rusty metal. Corporate stations
+keep 8000 corridor and 6000 room lights and 0 flicker lamps, while derelict stations flicker
+about one in five lights. The same run
 checks the grimy derelict materials, blood splats and interior props; their counts are below.
 
+12-25 derelict lamp tune: the derelict rooms and corridors showed a bright orange and green
+wash that hid the rust and steel. The derelict lamp intensity is now corridor 3500 and room 4000
+(was 7000 and 8000); corporate corridor 8000 and room 6000 are unchanged. The derelict palette
+(`CreepyPalette` in `BuildLayout`) is less saturated: red (0.95, 0.22, 0.18), green
+(0.42, 0.85, 0.32), amber (0.95, 0.75, 0.34) and violet (0.62, 0.34, 0.72) (was (1.0, 0.08,
+0.05), (0.32, 0.95, 0.18), (1.0, 0.68, 0.10), (0.52, 0.18, 0.72)). The atmosphere test expects
+the new palette colours and the new bounds: derelict light pools `MaxIntensity <= 6000`,
+`MinIntensity >= 2500` (was 15000 and 5000). Result after the change: atmosphere PASS (26
+checks, 0 failed; 37 lights, radius 1100 to 1300 cm, intensity 3275 to 4000; corporate 37
+lights, white, min radius 2000 cm, min intensity 6000), lighting capture exit 0 (15 frames),
+net visual test host PASS (8) / client PASS (28), expectation PASS, problems none. The new
+frames show dull red, amber and moss green pools with darker gaps, and the corporate Bridge
+is unchanged.
+
+12-25 derelict lamp tune 2 (lower and duller): the derelict pools are lowered again and the
+palette is desaturated more. The derelict lamp intensity is now corridor 2500 and room 3500
+(was 3500 and 4000); corporate corridor 8000 and room 6000 are unchanged. The derelict palette
+(`CreepyPalette` in `BuildLayout`) is now red (0.88, 0.42, 0.38), green (0.52, 0.78, 0.44),
+amber (0.90, 0.76, 0.50) and violet (0.66, 0.46, 0.74) (was (0.95, 0.22, 0.18), (0.42, 0.85,
+0.32), (0.95, 0.75, 0.34) and (0.62, 0.34, 0.72)). The atmosphere test
+(`SRStationAtmosphereTest.cpp`) expects the new colours and the new bounds: derelict light
+pools `MaxIntensity <= 4500`, `MinIntensity >= 1800` (was 6000 and 2500). Result after the
+change: build Succeeded, atmosphere PASS (26 checks, 0 failed; 37 derelict lights, red 1, green
+1, yellow 1, violet 1, all match 1, radius 1100 to 1300 cm, intensity 2338 to 3500; flicker
+light sum 111108 to 111787, range 679.1 over 2.3 s; corporate 37 lights, white, min radius
+2000 cm, min intensity 6000), lighting capture exit 0 (15 frames), corridor capture exit 0
+(39 PASS, 0 FAIL, audit failures 0). The new frames show dim, muted rose, warm amber and dusty
+green pools with dark gaps, and the corporate Bridge stays bright white.
+
 ### Derelict grime, blood splats and interior props (done)
+
+12-25 rust glow, atlas detail and colour: the rust glow did not read as rust, so `RustEmissive`
+and its glow masking are gone from `M_SR_Surface` (`build_customization_assets.py`: the
+parameter, the `rust_glow` / `rust_glow_masked` / `glow_damp` nodes and the multiply into the
+emissive are removed; the emissive output is a constant 0) and from the generator (`RustEmissive`
+sets and `KitRustEmissive` / `SurfaceRustEmissive` arrays removed from `CreateGritMaterial`,
+`GetDerelictSurfaceTint`, `GetGrimeTint` and `GetGrimeKitMaterial`). The cover tint check
+(`SRStationCoverRecord.h`) no longer reads or expects the glow value. The atlas detail inside
+the rust is cut too: `RustDetailStrength` and its nodes (`atlas_boost`, `atlas_clamped`,
+`atlas_detail`, `detail_strength`, `detail_plain`, `atlas_detail_mix`, `rust_textured`) are
+removed from the builder, and the `RustDetailStrength` sets and `SurfaceRustDetail` /
+`KitRustDetail` arrays are removed from the generator. `RustColor` is now a dull brown
+(0.32, 0.17, 0.10) instead of the saturated (0.40, 0.09, 0.02), in the builder default and in
+`CreateGritMaterial`. The dense black wear pits are greatly reduced: wear noise threshold 0.90
+(was 0.86), gain 2.5 (was 3.0) and pit colour 0.62 of the rust (was 0.28, near black), so only a
+few shallow darker patches remain. The material was rebuilt with
+`Scripts/build_customization_assets.ps1`: exit 0, `M_SR_Surface.uasset` holds `RustColor`,
+`RustStrength` and `WearStrength` only. Tests after the rebuild: atmosphere PASS (26 checks),
+corridor capture 39 PASS / 0 FAIL, audit failures 0, kit materials 11/11, lighting capture
+exit 0 (15 frames), net cover host PASS (10) / client PASS (25), cover tint `rust=0.38`, net
+visual host PASS (8) / client PASS (28), expectation PASS, problems none. The pit reduction was
+rebuilt and captured again: lighting capture exit 0 (15 frames), corridor capture exit 0, 39
+PASS, 0 FAIL, audit failures 0. The new frames show rust as a muted brown mottling in the lamp
+pools, with no black pits and darker unlit corners.
 
 Status: **done**. Derelict stations read as dirty rusty metal; corporate stations stay clean.
 
 The non-marine master `M_SR_Surface` (`Scripts/Python/build_customization_assets.py`) has a rust
-branch with `RustColor` (0.40, 0.09, 0.02), `RustStrength`, `WearStrength` and `RustEmissive`.
-Clean assets leave these at 0 and keep the plain tinted surface. The rust colour is textured
-with the kit atlas detail, so panel seams and embossed plates stay readable inside the rust; a
-second noise (`RustDetailStrength` scales the atlas part) breaks the rust into orange bloom
-patches (0.22 to 0.62, atlas detail up to 1.30) and dark brown areas. World-space rust blotches
-lay the textured rust over the base, with a noise floor of 0.45 so the bare base shows between
-the blotches, sparse dark pits (wear noise threshold 0.86) fade the rust glow, and a low warm rust glow keeps the orange rust hue under
-the green, red, yellow and violet derelict lamps without washing out the lamp colour.
+branch with `RustColor` (0.32, 0.17, 0.10, a dull brown), `RustStrength` and `WearStrength`.
+Clean assets leave these at 0 and keep the plain tinted surface. The rust is a plain colour with
+no atlas detail; a second noise breaks it into lighter brown bloom patches (0.22 to 0.62) and
+dark brown areas. World-space rust blotches lay the rust colour over the base, with a noise
+floor of 0.45 so the bare base shows between the blotches and a few shallow pits (wear noise
+threshold 0.90, gain 2.5, pit colour 0.62 of the rust). Rust has no self-glow: the material
+emissive output is a constant 0, so the rust reads only where the scene lamps light it.
 
 For a derelict station, `ASRStationGenerator::ApplyDerelictKitSurface` replaces every material
 slot of the corridor kit, room panels, room shells and cargo bay with a dynamic grime material
 (`GetGrimeKitMaterial`). That material is derived from the kit material itself, so the real kit
 atlas stays in its texture slot: `BaseColorMapStrength` mixes the atlas over the dark steel
-base colour (0.14 to 0.21) at 0.12 on the ceiling, wall and shell panels, 0.03 on the corridor
-kit and 0 on the floor so the clean checker tile never shows. The floor base is a dark dirty
-steel (0.06, 0.057, 0.055): the floor takes the most direct light from the lamps above, so a
-warm brown base under heavy rust washed out to bright orange tiles, and a metallic floor
-reflected the cold sky. The dark base keeps the walls from washing out to lemon-yellow or pink
-under the yellow, red and violet lamps; the corridor kit is the darkest (0.05 to 0.065) because
-it sits directly under its own lamp. The atlas artwork inside the rust is scaled by
-`RustDetailStrength`: 0 on floor panels, 0.45 on ceiling, wall and shell panels, and 0.60 on
-the corridor kit. The kit
-material is brushed steel (roughness 0.55, metallic 0.65), runs rust strength 0.38 and wear
-strength 1.0, and its rust glow is 0.03 to 0.035; the floor panels are matte dirty steel
-(roughness 0.78, metallic 0.20) with rust strength 0.55 and rust glow 0.02. The floor surface
-tint matches the floor panels (dirty steel 0.06, 0.057, 0.055, rust strength 0.55, metallic
-0.20, roughness 0.78, rust detail 0, rust glow 0.02), so the collision floor that shows through
+base colour (0.18 to 0.24 on the ceiling and wall panels) at 0.12 on the ceiling and wall
+panels and 0 on the floor, corridor kit, room shells and cargo bay so no clean atlas art
+shows. The floor base is a dark dirty steel (0.06, 0.057, 0.055): the floor takes the most
+direct light from the lamps above, so a warm brown base under heavy rust washed out to bright
+orange tiles, and a metallic floor reflected the cold sky. The dark base keeps the walls from
+washing out to lemon-yellow or pink under the yellow, red and violet lamps. The corridor kit
+and the room shells and cargo bay use a warm dirty steel base and matte rust (see the 12-25
+corridor and cargo bay shell note).
+
+12-25 rust adjustment: the new derelict CorridorX and Bridge view frames (`Saved/StationViewHost_CorridorX.png`,
+`Saved/StationViewHost_Bridge.png`) showed the corridor kit panels and the Bridge walls covered
+almost everywhere with rust mottling and dark wear pits, so the steel never read. In
+`GetGrimeKitMaterial` the rust strength is now {floor 0.42, ceiling 0.26, wall 0.24, corridor
+0.26, shell 0.26} (was 0.55, then 0.38), the wear strength {0.70, 0.45, 0.40, 0.45, 0.45} (was
+1.0 for every role), the metallic {0.20, 0.72, 0.72, 0.72, 0.72} (was 0.65 on the steel roles),
+the roughness {0.78, 0.50, 0.50, 0.50, 0.50} (was 0.55) and the steel base colour {ceiling
+0.18, 0.19, 0.21; wall 0.21, 0.22, 0.24; corridor kit 0.06, 0.065, 0.075; shell 0.16, 0.17,
+0.19} (was 0.16, 0.17, 0.19 / 0.19, 0.20, 0.21 / 0.05, 0.055, 0.065 / 0.14, 0.15, 0.16). The surface
+tints (`GetDerelictSurfaceTint`) follow the same values on the floor, ceiling and wall rows
+(rust 0.42, 0.26, 0.24; wear 0.70, 0.45, 0.40; metallic 0.20, 0.72, 0.72; roughness 0.78, 0.50,
+0.50); the rusty cover row keeps the checked values (steel 0.34, 0.36, 0.38, rust 0.38, metallic
+0.65, roughness 0.55). After the change the station visual network test passed: host **PASS (8
+checks, 0 failed)**, client **PASS (28 checks, 0 failed)**, problems none; the new frames show
+sparse rust spots on the corridor panels with no dark pits, and the Bridge walls read as lit
+steel with faint mottling. The floor surface
+tint matches the floor panels (dirty steel 0.06, 0.057, 0.055, rust strength 0.42, metallic
+0.20, roughness 0.78), so the collision floor that shows through
 the seams between the floor panels reads as a dark dirty joint and not as light tile grout
-lines. The ceiling, wall and cover surface tints and the rusty covers use rust strength 0.38
-with a rust glow of 0.04, and the rust stain decals use rust strength 0.95 with a rust glow of
-0.01 so a stain stays dark in an unlit room. Kit parts carry the `GrimeSurface` tag, the kit tag (`GrimeCorridorKit`, `GrimeRoomKit`
+lines. The ceiling, wall and cover surface tints and the rusty covers use rust strength 0.38,
+and the rust stain decals use rust strength 0.95; with no self-glow a stain stays dark in an
+unlit room. Kit parts carry the `GrimeSurface` tag, the kit tag (`GrimeCorridorKit`, `GrimeRoomKit`
 or `GrimeCargoBayKit`) and a role tag (`GrimeFloor`, `GrimeCeiling`, `GrimeWall`, `GrimeCorridor`,
 `GrimeShell`). Collision boxes and rusty covers use a matching grime tint (`RustySurface`,
 `RustyFloor`, `RustyCeiling`, `RustyWall`, `RustyCover`).
+
+12-25 corridor and cargo bay shells: the new lighting captures (`Derelict_CorridorX_Down`,
+`Derelict_CorridorY_Down`, `Derelict_Room_Cargo`) showed the corridor kit and the room shells
+and cargo bay as pale green with dark speckles under the lamps. The steel was metallic (0.72)
+and only about a quarter of the surface was rust (0.26), so the green lamp lit the clean metal
+and the rust read as dark spots. In `GetGrimeKitMaterial` the corridor kit (role 3) and the
+room shells and cargo bay (role 4) now read rusty and dirty: rust strength 0.62 and 0.60 (was
+0.26), wear strength 0.62 and 0.60 (was 0.45), metallic 0.22 (was 0.72), roughness 0.78 (was
+0.50), atlas mix 0 (was 0.03 and 0.12), and a warm dirty steel base (corridor kit 0.11, 0.09,
+0.07; shells and cargo bay 0.14, 0.115, 0.09; was 0.06, 0.065, 0.075 and 0.16, 0.17, 0.19). The
+floor, ceiling, wall and cover roles are unchanged. Corporate stations do not use the grime
+material, so their kit stays clean. Result: build Succeeded; lighting capture exit 0 (15
+frames); corridor capture exit 0, 39 PASS, 0 FAIL, kit modules 11/11, atlas 2048x2048, audit
+failures 0. The new frames show the corridor walls and the cargo bay and reactor shell walls as
+mottled brown rusty dirt under the green, red, amber and violet lamps, with no pale green
+metal; the corporate Bridge and corridor are still clean white. The pale door frame posts in
+the corridor views and the pale wall at the back of the Cargo view are room wall and door-frame
+panels (role 2, `GrimeWall`), which are not changed.
 
 Rust and grime decal meshes lie on derelict walls and floors: they have no collision, a dynamic
 grime material and the `GrimeDecal` tag. Blood splats from the invasion sit on walls and floors in
@@ -1450,6 +1825,96 @@ one `StationProp_<kind>` tag, no collision, and a mesh asset. Wall props stand a
 walls, floor props keep clear of door openings, Cargo floor props stay in the ring around the
 cargo bay shell, and tables place their two chairs on the long sides facing the table. The check
 expects at least 6 props per room (36 for 6 rooms) and at least 10 different kinds.
+
+Client flicker lamp clock (12-25). The derelict flicker lamps in `ASRStationGenerator::Tick` run on
+`AGameStateBase::GetServerWorldTimeSeconds()` on both copies (the host value equals its local
+world time), and the client observer stamps its flicker samples with the same server clock, so
+the client lamps follow the host flicker at the same server time. Before the client light
+checks read the host sample window, `RunLightChecks` waits until the offset between the synced
+server clock and the client local clock has held within 0.15 s for 0.5 s, the history covers
+the window, and at least 40 client samples (`LightRangeMinSamples`, the same limit the range
+check uses) sit inside the window. Visual co-op run at 300 ms lag and 45 percent loss on both
+links (`Scripts/run_net_station_visual_test.ps1 -LagMs 300 -HostLagMs 300 -LossPct 45
+-HostLossPct 45`): host **PASS (8 checks, 0 failed)**, client **PASS (28 checks, 0 failed)**,
+problems none; the range check saw 217 client samples in the window 16.89..24.89 s with every
+lamp 0.87..1.00, and the host match was 40/41 samples within 0.12 s, max brightness diff 0.018.
+
+Station generator mesh loading (12-25). The `ASRStationGenerator` constructor keeps only the
+engine Cube and Sphere and the two base materials as hard loads. The 12 station kit / biome
+meshes and the 18 prop meshes are soft references (`TSoftObjectPtr<UStaticMesh>`, `Soft*`
+members) whose paths the constructor sets with `FSoftObjectPath`; a soft path does not load the
+asset, so the class default object no longer loads or locks those packages at editor startup.
+`LoadStationMeshes()` resolves the soft references on demand with `LoadSynchronous` into the hard
+mesh members from `BeginPlay`, `BuildLayout` and `RebuildPartsFromGeometrySnapshot`. A
+`-run=pythonscript` probe in the import launch mode showed 0 of the 31 packages loaded at probe
+start (the class was already in memory) and after the class was loaded. The import replace
+cleanup no longer uses the `Editor.UseLegacyGetReferencersForDeletion` console switch:
+`keep_modern_reference_check` and `set_referencer_switch` are removed from `import_assets.py`.
+The Win32 lock probe and its preflight step are removed as well (see the import cleanup trim note
+below). Station tests after the change: seeds PASS (42 checks), atmosphere PASS (26), walk PASS (20), corridor capture 39
+PASS / 0 FAIL, corporate capture exit 0 (11/11 kit modules, 0 failures), lighting capture exit 0
+(15 frames), net visual test host PASS (8) / client PASS (28), expectation PASS, problems none;
+low cover PASS (6), vault PASS (18), hand check PASS (24), net airlock host PASS (3) / client
+PASS (4), net cover host PASS (10) / client PASS (25), net crate host/client PASS (7), net door
+walk host PASS (5) / client PASS (9). The single-player station cover test still fails 8 of 16
+checks on the Bridge wall cover because it expects the low-ready crouch while the game uses the
+raised standing hold (see the cover section above); that failure is not from this change.
+
+Import cleanup trim (12-25). The station generator loads the kit and prop meshes at runtime (soft
+paths in the constructor, `LoadStationMeshes()` on demand), so the class defaults hold no station
+kit or prop mesh, and the `Editor.UseLegacyGetReferencersForDeletion` console switch workaround is
+not in `import_assets.py`. The Win32 lock probe and its preflight step are removed from
+`import_assets.py`: `windows_lock_api`, `file_locking_processes`, `check_file_removable`,
+`preflight_replace_cleanup`, and the `ctypes`, `stat` and `uuid` imports (−192 / +10 lines). The
+replace flow still backs up every old file with a hard link (copy fallback) before it deletes
+anything, rolls the files back when a delete fails, and restores the old files when an import
+fails. A failed backup stops the replace before any delete, and the log says so. Full
+replacement import rerun (`import_assets.py --replace`, all 77 assets, exit 0): `result: PASS`,
+assets 77, imported GLB 77, missing 0, failed 0, 0 ERROR lines; the backup kept 154 old files for
+rollback (154 hard links, 0 copies) and the backup folder was removed after the pass. A copy of
+this run's log is `Saved/AssetImports/import_log_full_replace.txt`.
+
+Replace backup guard (12-25). The old-file backup stays on disk until the import phase
+finishes, and missing old files come back if the import fails or the run stops early, so an
+aborted replace cannot leave the content folder incomplete. `REPLACE_BACKUP_OPEN` is set when
+the backup is made and cleared only by `discard_replace_backup` (after the import phase
+finishes, a passed cleanup or a finished rollback). `restore_aborted_replace` is an `atexit`
+guard registered right after the backup: while the backup is open it restores every missing old
+file from the backup folder and rescans the asset registry; after a normal finish the backup is
+gone, so the guard does nothing. The import loop now catches `BaseException`, so an interrupt or
+exit during the import counts as an import error, the remaining plans are marked failed and
+`restore_failed_replace` puts the old files back at once. A restore that fails keeps the backup
+folder for the next run. Tests: a synthetic restore test (fake `/Game/ReplaceTest` files under a
+temp root) **PASS (18 checks, 0 failed)**: the backup keeps all 4 old files and does not delete
+them, `restore_failed_replace` removes the partial new files and puts 4 old files back byte for
+byte, the backup stays during the restore and is removed after the import phase, the abort guard
+puts back 3 missing old files and closes the backup, a closed guard does nothing after a normal
+finish, and next-run recovery puts back 2 missing files from a leftover backup. A real early-stop
+test (script makes a backup, deletes the old file, then raises an uncaught error) restored the
+old file and removed the backup folder at process exit. A real failed replace
+(`import_assets.py --replace --only prop_med_cabinet` with its source GLB renamed away) logged
+`replace backup: kept 2 old file(s)`, `replace restore: restored 2 old file(s) for 1 failed
+asset(s)` and `replace import failed: old files put back for 1 asset(s); every asset stays
+complete`; both content files have identical SHA-1 hashes before and after, and the backup
+folder was removed. That run ends with `result: PASS` and `missing: 1, failed: 0` because a
+missing source counts as missing, not failed (existing rule). Full replacement import rerun
+after the backup guard edits (`import_assets.py --replace`, all 77 assets, exit 0): `result:
+PASS`, assets 77, imported GLB 77 (77 unique asset ids), missing 0, failed 0, 0 ERROR and 0
+WARNING lines in the import log and in the run log; the backup kept 154 old files for rollback
+(154 hard links, 0 copies) and the backup folder was removed after the pass. The log copy in
+`Saved/AssetImports/import_log_full_replace.txt` is from this run.
+
+Derelict room floors (12-25). `AddVisualRoomPass` draws the `RoomPanelFloor` instanced group only
+for corporate rooms (`bCorporate`). Derelict rooms draw no floor panels, so the flat collision
+floor (dirty steel tint) is the visible floor and no 500 cm tile grid shows. Ceiling, wall and
+door-frame panels stay on derelict rooms. Corporate room panels are unchanged. Results:
+atmosphere test PASS (26 checks, 0 failed; corporate room panels 582 instances in 4 instanced
+components, expected 582); corridor capture exit 0, 39 PASS, 0 FAIL, room visual panels
+`floor 0/0 | ceiling 219/219 | wall 135/135 | door frame 9/9 | total 363 instances in 3 instanced
+components | room failures 0`, audit failures 0 (the test now expects 0 floor panels for the
+derelict station); net visual test host PASS (8) / client PASS (28), expectation PASS, problems
+none, derelict room instances 363 on host and client, corporate 582 on host and client. Derelict
+room shots show the plain floor; the corporate Bridge keeps its tile grid.
 
 Last atmosphere run on seed 100: **PASS (26 checks, 0 failed)**. Seed 100 holds 6 rooms: Bridge,
 Medical, Engineering, Hangar, Reactor and Cargo.
