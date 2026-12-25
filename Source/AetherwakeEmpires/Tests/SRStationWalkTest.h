@@ -56,6 +56,7 @@ protected:
 	FVector HangarCenter = FVector::ZeroVector;
 	FVector StartLocation = FVector::ZeroVector;
 	FVector PlayerStartLocation = FVector::ZeroVector;
+	FRotator PlayerStartRotation = FRotator::ZeroRotator;
 	TArray<FVector> PathPoints;
 	int32 PathIndex = 0;
 

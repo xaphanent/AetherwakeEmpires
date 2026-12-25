@@ -15,6 +15,7 @@
 #include "NavigationSystem.h"
 #include "Player/SRMarineCharacter.h"
 #include "AetherwakeEmpires.h"
+#include "SRTunables.h"
 #include "Station/SRStationGenerator.h"
 #include "Station/SRStationLayout.h"
 #include "Tests/SRTestInput.h"
@@ -293,6 +294,7 @@ void ASRStationWalkTest::Setup()
 	for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It)
 	{
 		PlayerStartLocation = It->GetActorLocation();
+		PlayerStartRotation = It->GetActorRotation();
 		break;
 	}
 	Marine = Cast<ASRMarineCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
@@ -316,6 +318,49 @@ void ASRStationWalkTest::Setup()
 	Check(IsInRoom(Layout.Rooms[BridgeIndex], Marine->GetActorLocation()),
 		TEXT("Marine starts on the Bridge floor"),
 		FString::Printf(TEXT("at %s, Z %.0f"), *Marine->GetActorLocation().ToCompactString(), Marine->GetActorLocation().Z));
+
+	// Spawn camera guard: the Marine must spawn on L_Station with a level control rotation and
+	// the third-person camera at arm's length on the boom behind the Marine. A PlayerStart
+	// that stored its yaw in the pitch slot used to tilt the control rotation at spawn and
+	// point the camera boom straight down.
+	{
+		const USRTunables& Settings = USRTunables::Get();
+		const FString MapName = UWorld::RemovePIEPrefix(GetWorld()->GetMapName());
+		APlayerController* PC = Cast<APlayerController>(Marine->GetController());
+		const FRotator Control = PC ? PC->GetControlRotation() : FRotator::ZeroRotator;
+		const FRotator ActorRotation = Marine->GetActorRotation();
+		const FRotator CameraRotation = Marine->GetCameraRotation();
+		const FVector PawnLocation = Marine->GetActorLocation();
+		const FVector CameraLocation = Marine->GetCameraLocation();
+		const FVector ToCamera = CameraLocation - PawnLocation;
+		const float CameraBehind = -FVector::DotProduct(ToCamera, Marine->GetActorForwardVector());
+		const float CameraHoriz = FVector::Dist2D(CameraLocation, PawnLocation);
+		const float CameraHeight = ToCamera.Z;
+		const float ControlPitch = FRotator::NormalizeAxis(Control.Pitch);
+		const float ControlRoll = FRotator::NormalizeAxis(Control.Roll);
+		const float ControlYawError = FRotator::NormalizeAxis(Control.Yaw - PlayerStartRotation.Yaw);
+		const float CameraPitch = FRotator::NormalizeAxis(CameraRotation.Pitch);
+		const bool bOnStation = MapName == FString(TEXT("L_Station"));
+		const bool bLevelRotation = PC && FMath::Abs(ControlPitch) <= 2.0f && FMath::Abs(ControlRoll) <= 2.0f
+			&& FMath::Abs(ControlYawError) <= 2.0f
+			&& FMath::Abs(FRotator::NormalizeAxis(ActorRotation.Pitch)) <= 2.0f
+			&& FMath::Abs(FRotator::NormalizeAxis(ActorRotation.Roll)) <= 2.0f;
+		// The camera sits at the end of the spring arm: behind the Marine near the arm
+		// length, at the socket height above the capsule, with a level view.
+		const bool bCameraAtArm = CameraBehind >= Settings.CameraArmLength - 60.0f
+			&& CameraBehind <= Settings.CameraArmLength + 25.0f
+			&& CameraHoriz >= Settings.CameraArmLength - 60.0f
+			&& CameraHoriz <= Settings.CameraArmLength + Settings.CameraSideOffset + 40.0f
+			&& CameraHeight >= Settings.CameraHeightOffset - 25.0f
+			&& CameraHeight <= Settings.CameraHeightOffset + 25.0f
+			&& FMath::Abs(CameraPitch) <= 5.0f;
+		Check(bOnStation && bLevelRotation && bCameraAtArm,
+			TEXT("Marine spawns on L_Station level with the camera at arm's length"),
+			FString::Printf(TEXT("map=%s PlayerStart=(pitch=%.1f yaw=%.1f) control=(pitch=%.1f yaw=%.1f roll=%.1f yawVsStart=%.1f) actor=(pitch=%.1f roll=%.1f) camera=(pitch=%.1f yaw=%.1f) behind=%.0f horiz=%.0f height=%.0f arm=%.0f heightOffset=%.0f fov=%.0f"),
+				*MapName, PlayerStartRotation.Pitch, PlayerStartRotation.Yaw, ControlPitch, Control.Yaw, ControlRoll, ControlYawError,
+				ActorRotation.Pitch, ActorRotation.Roll, CameraPitch, CameraRotation.Yaw,
+				CameraBehind, CameraHoriz, CameraHeight, Settings.CameraArmLength, Settings.CameraHeightOffset, Marine->GetCameraFov()));
+	}
 
 	// A navmesh over the generated station gives the walk a route around the cover boxes.
 	Generator->AddNavMeshBounds(Layout);
