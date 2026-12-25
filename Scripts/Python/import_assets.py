@@ -13,11 +13,15 @@ Dry-run mode only checks the source files in Saved/AssetGen and prints the impor
 plan. It does not create or change any Unreal asset.
 """
 
+import ctypes
 import datetime
 import json
+import os
 import shutil
+import stat
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import unreal
@@ -26,6 +30,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_PATH = PROJECT_ROOT / "Scripts" / "asset_manifest.json"
 SOURCE_ROOT = PROJECT_ROOT / "Saved" / "AssetGen"
 LOG_PATH = PROJECT_ROOT / "Saved" / "AssetImports" / "import_log.txt"
+REPLACE_BACKUP_ROOT = PROJECT_ROOT / "Saved" / "AssetImports" / "replace_backup"
 
 MASTER_MATERIAL_PATH = "/Game/Materials/M_SR_Surface"
 MARINE_MASTER_MATERIAL_PATH = "/Game/Materials/M_SR_MarineArmor"
@@ -211,6 +216,28 @@ def asset_disk_files(package_path):
             if (base_dir / (name + suffix)).is_file()]
 
 
+def touch_registry_folders(folders, label):
+    """Set each folder timestamp to now so the asset registry scans the folder again.
+
+    A cached asset registry keeps its cached file list for a folder whose timestamp
+    still matches the cache. Windows can report the old folder timestamp for a
+    short time after files are deleted or restored, so a forced rescan would read
+    the cached list: deleted packages stay registered and restored ones stay
+    unknown. Writing the folder time makes the next scan read the folder from disk.
+    """
+    touched = 0
+    for folder in folders:
+        disk_dir = package_disk_folder(folder)
+        if disk_dir is None or not disk_dir.is_dir():
+            continue
+        try:
+            os.utime(disk_dir, None)
+            touched += 1
+        except OSError as error:  # noqa: BLE001
+            warn("%s: could not update the folder timestamp of %s: %s" % (label, disk_dir, error))
+    return touched
+
+
 def texture_variant_packages(plan):
     """Every old texture package for this asset, including suffixed variants."""
     library = unreal.EditorAssetLibrary
@@ -230,6 +257,418 @@ def texture_variant_packages(plan):
         for file_path in disk_dir.glob(prefix + "*.uasset"):
             packages.add(texture_folder + "/" + file_path.stem)
     return sorted(packages)
+
+
+REFERENCER_SWITCH = "Editor.UseLegacyGetReferencersForDeletion"
+DELETE_ACCESS = 0x00010000
+SHARE_ALL = 0x00000007
+OPEN_EXISTING = 3
+FILE_ATTRIBUTE_NORMAL = 0x80
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+ERROR_FILE_NOT_FOUND = 2
+ERROR_PATH_NOT_FOUND = 3
+ERROR_SHARING_VIOLATION = 32
+RM_ERROR_MORE_DATA = 234
+WINDOWS_LOCK_API = None
+
+
+def keep_modern_reference_check():
+    """Keep the modern referencer check on while old assets are deleted.
+
+    The station generator class defaults load the station kit and prop meshes at
+    startup. The legacy referencer check keeps those packages alive after delete,
+    so Windows reports the package file as in use (WinError 32). Set the switch
+    from the console before the first delete: the editor falls back to the legacy
+    check on some assets, and a console setting has a higher priority than that
+    fallback, so the switch stays off. Return the value the editor uses now.
+    """
+    try:
+        unreal.SystemLibrary.execute_console_command(None, REFERENCER_SWITCH + " 0")
+    except Exception as error:  # noqa: BLE001
+        warn("could not keep the modern referencer check on: %s" % error)
+    try:
+        return int(unreal.SystemLibrary.get_console_variable_int_value(REFERENCER_SWITCH))
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def set_referencer_switch(legacy):
+    """Choose the referencer check the editor uses while it deletes a package.
+
+    legacy=False keeps the modern check (0): it unloads packages that the editor
+    loaded at startup (station kit and props), so Windows can remove their files.
+    legacy=True uses the old check (1): it fully removes a package that was not
+    loaded, including its asset registry entry. With the modern check such a
+    package can stay in the registry after delete when the registry cache is on.
+    """
+    try:
+        unreal.SystemLibrary.execute_console_command(
+            None, "%s %d" % (REFERENCER_SWITCH, 1 if legacy else 0))
+    except Exception as error:  # noqa: BLE001
+        warn("could not set %s: %s" % (REFERENCER_SWITCH, error))
+
+
+def windows_lock_api():
+    """Load the Win32 calls that test file locks and name the locking processes."""
+    global WINDOWS_LOCK_API
+    if WINDOWS_LOCK_API is not None:
+        return WINDOWS_LOCK_API
+    from ctypes import wintypes
+
+    class Ftime(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+    class UniqueProcess(ctypes.Structure):
+        _fields_ = [("dwProcessId", wintypes.DWORD), ("ProcessStartTime", Ftime)]
+
+    class ProcessInfo(ctypes.Structure):
+        _fields_ = [
+            ("Process", UniqueProcess),
+            ("strAppName", wintypes.WCHAR * 256),
+            ("strServiceShortName", wintypes.WCHAR * 64),
+            ("ApplicationType", ctypes.c_int),
+            ("AppStatus", wintypes.ULONG),
+            ("TSSessionId", wintypes.DWORD),
+            ("bRestartable", wintypes.BOOL),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                     ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                     ctypes.c_void_p]
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    rm = ctypes.WinDLL("rstrtmgr", use_last_error=True)
+    rm.RmStartSession.argtypes = [ctypes.POINTER(wintypes.DWORD), wintypes.DWORD, ctypes.c_void_p]
+    rm.RmStartSession.restype = wintypes.DWORD
+    rm.RmEndSession.argtypes = [wintypes.DWORD]
+    rm.RmEndSession.restype = wintypes.DWORD
+    rm.RmRegisterResources.argtypes = [wintypes.DWORD, wintypes.UINT,
+                                       ctypes.POINTER(wintypes.LPCWSTR), wintypes.UINT,
+                                       ctypes.c_void_p, wintypes.UINT, ctypes.c_void_p]
+    rm.RmRegisterResources.restype = wintypes.DWORD
+    rm.RmGetList.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.UINT),
+                             ctypes.POINTER(wintypes.UINT), ctypes.POINTER(ProcessInfo),
+                             ctypes.POINTER(wintypes.DWORD)]
+    rm.RmGetList.restype = wintypes.DWORD
+    WINDOWS_LOCK_API = {"kernel32": kernel32, "rm": rm, "info": ProcessInfo}
+    return WINDOWS_LOCK_API
+
+
+def file_locking_processes(path):
+    """Return [(process id, app name)] for every process that holds path open, or None."""
+    try:
+        api = windows_lock_api()
+    except Exception:  # noqa: BLE001
+        return None
+    from ctypes import wintypes
+    rm = api["rm"]
+    session = wintypes.DWORD(0)
+    key = ctypes.create_unicode_buffer(uuid.uuid4().hex)
+    if rm.RmStartSession(ctypes.byref(session), 0, ctypes.cast(key, ctypes.c_void_p)) != 0:
+        return None
+    try:
+        names = (wintypes.LPCWSTR * 1)(str(path))
+        if rm.RmRegisterResources(session, 1, names, 0, None, 0, None) != 0:
+            return None
+        needed = wintypes.UINT(0)
+        count = wintypes.UINT(0)
+        reasons = wintypes.DWORD(0)
+        result = rm.RmGetList(session, ctypes.byref(needed), ctypes.byref(count), None,
+                              ctypes.byref(reasons))
+        if result == 0:
+            return []
+        if result != RM_ERROR_MORE_DATA:
+            return None
+        infos = (api["info"] * needed.value)()
+        count = wintypes.UINT(needed.value)
+        result = rm.RmGetList(session, ctypes.byref(needed), ctypes.byref(count), infos,
+                              ctypes.byref(reasons))
+        if result != 0:
+            return None
+        return [(int(infos[index].Process.dwProcessId), str(infos[index].strAppName))
+                for index in range(count.value)]
+    finally:
+        rm.RmEndSession(session)
+
+
+def check_file_removable(file_path, own_pid, loaded_in_editor):
+    """Return "ok", "editor" or a problem text for one old asset file.
+
+    "ok" means Windows lets the file be removed now. "editor" means this editor
+    holds the file open as a loaded package, and the cleanup unloads that package
+    before it removes the file. Any other text blocks the cleanup.
+    """
+    if os.name != "nt":
+        return "ok"
+    try:
+        attributes = os.stat(file_path).st_file_attributes
+    except OSError:
+        return "ok"
+    if attributes & stat.FILE_ATTRIBUTE_READONLY:
+        return "file is read-only"
+    try:
+        api = windows_lock_api()
+    except Exception as error:  # noqa: BLE001
+        return "editor" if loaded_in_editor else "cannot test the file lock: %s" % error
+    handle = api["kernel32"].CreateFileW(str(file_path), DELETE_ACCESS, SHARE_ALL, None,
+                                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None)
+    if handle is not None and handle != INVALID_HANDLE_VALUE:
+        api["kernel32"].CloseHandle(handle)
+        return "ok"
+    error = ctypes.get_last_error()
+    if error in (ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND):
+        return "ok"
+    if error != ERROR_SHARING_VIOLATION:
+        return "cannot open the file for delete (WinError %d)" % error
+    lockers = file_locking_processes(file_path)
+    if lockers is None:
+        return "editor" if loaded_in_editor else "file is in use (WinError 32)"
+    others = sorted({pid for pid, _name in lockers if pid != own_pid})
+    if others:
+        names = sorted({name for pid, name in lockers if pid in others and name})
+        suffix = (": " + ", ".join(names)) if names else ""
+        return "in use by another process (PID %s%s)" % (", ".join(str(pid) for pid in others), suffix)
+    if loaded_in_editor or lockers:
+        return "editor"
+    return "file is in use (WinError 32)"
+
+
+def cleanup_file_targets(plan):
+    """Old disk files that the replace cleanup removes for one plan, with a loaded flag."""
+    targets = []
+    nested = package_disk_folder(plan["folder"] + "/" + plan["id"])
+    if nested is not None and nested.is_dir():
+        targets.extend((path, False) for path in sorted(nested.rglob("*")) if path.is_file())
+    for package in [plan["asset_path"]] + list(texture_variant_packages(plan)):
+        object_name = package.rpartition("/")[2]
+        loaded = False
+        if object_name:
+            try:
+                loaded = unreal.find_object(None, package + "." + object_name) is not None
+            except Exception:  # noqa: BLE001
+                loaded = False
+        targets.extend((path, loaded) for path in asset_disk_files(package))
+    return targets
+
+
+def preflight_replace_cleanup(plans, errors):
+    """Verify every old asset file can be removed before the cleanup deletes anything."""
+    own_pid = os.getpid()
+    checked = 0
+    removable = 0
+    held = 0
+    blocked = 0
+    for plan in plans:
+        label = plan["id"]
+        seen = set()
+        for file_path, loaded in cleanup_file_targets(plan):
+            if file_path in seen:
+                continue
+            seen.add(file_path)
+            checked += 1
+            outcome = check_file_removable(file_path, own_pid, loaded)
+            if outcome == "ok":
+                removable += 1
+            elif outcome == "editor":
+                held += 1
+            else:
+                blocked += 1
+                errors.append("%s: cannot clean %s: %s" % (label, file_path.name, outcome))
+    log("replace preflight: %d old file(s) for %d asset(s): %d removable now, "
+        "%d held open by this editor (unloaded by the delete step), %d blocked" % (
+            checked, len(plans), removable, held, blocked))
+    return blocked == 0
+
+
+def backup_replace_cleanup(plans, errors):
+    """Keep every old file the cleanup can delete, so a failed cleanup can be undone.
+
+    Each file gets a hard link in the backup folder, or a copy when a link is not
+    possible. Nothing is deleted here. Returns [(original path, backup path)].
+    """
+    entries = []
+    if REPLACE_BACKUP_ROOT.exists():
+        try:
+            shutil.rmtree(REPLACE_BACKUP_ROOT)
+        except OSError as error:  # noqa: BLE001
+            errors.append("replace: could not clear the backup folder %s: %s" % (REPLACE_BACKUP_ROOT, error))
+            return entries
+    seen = set()
+    linked = 0
+    copied = 0
+    for plan in plans:
+        label = plan["id"]
+        for file_path, _loaded in cleanup_file_targets(plan):
+            if file_path in seen:
+                continue
+            seen.add(file_path)
+            try:
+                backup_path = REPLACE_BACKUP_ROOT / file_path.relative_to(PROJECT_ROOT)
+            except ValueError:
+                continue
+            try:
+                backup_path.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.link(file_path, backup_path)
+                    linked += 1
+                except OSError:
+                    shutil.copy2(file_path, backup_path)
+                    copied += 1
+                entries.append((file_path, backup_path))
+            except OSError as error:  # noqa: BLE001
+                errors.append("%s: cannot back up %s before delete: %s" % (label, file_path.name, error))
+    log("replace backup: kept %d old file(s) for rollback (%d hard link(s), %d copy(ies)) in %s" % (
+        len(entries), linked, copied, REPLACE_BACKUP_ROOT))
+    return entries
+
+
+def rollback_replace_cleanup(entries, plans, errors):
+    """Put back every old file after a failed cleanup so no asset stays deleted."""
+    restored = 0
+    for original, backup in entries:
+        if not backup.exists() or original.exists():
+            continue
+        try:
+            original.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(backup, original)
+            except OSError:
+                shutil.copy2(backup, original)
+            restored += 1
+        except OSError as error:  # noqa: BLE001
+            errors.append("rollback: could not restore %s: %s" % (original, error))
+    folders = set()
+    for plan in plans:
+        folders.add(plan["folder"])
+        folders.add(plan["folder"] + "/Textures")
+    touch_registry_folders(sorted(folders), "rollback")
+    try:
+        registry = unreal.AssetRegistryHelpers.get_asset_registry()
+        registry.scan_paths_synchronous(sorted(folders), True, True)
+        log("replace rollback: rescanned asset registry for %s" % ", ".join(sorted(folders)))
+    except Exception as error:  # noqa: BLE001
+        errors.append("rollback: asset registry rescan failed: %s" % error)
+    log("replace rollback: restored %d old file(s)" % restored)
+    return restored
+
+
+def discard_replace_backup(label):
+    """Remove the rollback copies after a passed cleanup or a finished rollback."""
+    if not REPLACE_BACKUP_ROOT.exists():
+        return
+    try:
+        shutil.rmtree(REPLACE_BACKUP_ROOT)
+    except OSError as error:  # noqa: BLE001
+        warn("%s: could not remove backup folder %s: %s" % (label, REPLACE_BACKUP_ROOT, error))
+
+
+def recover_interrupted_replace(errors):
+    """Put back old files left in the backup folder by an aborted earlier cleanup.
+
+    A run that stops between deletes (crash, kill, power cut) leaves the backup
+    folder behind and some old files already gone. Restore every missing file and
+    rescan the asset registry before this run starts its own cleanup.
+    """
+    if not REPLACE_BACKUP_ROOT.is_dir():
+        return 0
+    restored = 0
+    folders = set()
+    for backup in sorted(REPLACE_BACKUP_ROOT.rglob("*")):
+        if not backup.is_file():
+            continue
+        original = PROJECT_ROOT / backup.relative_to(REPLACE_BACKUP_ROOT)
+        if original.exists():
+            continue
+        try:
+            original.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(backup, original)
+            except OSError:
+                shutil.copy2(backup, original)
+            restored += 1
+            relative = original.relative_to(PROJECT_ROOT).as_posix()
+            if relative.startswith("Content/"):
+                folders.add("/Game/" + relative[len("Content/"):].rpartition("/")[0])
+        except OSError as error:  # noqa: BLE001
+            errors.append("replace recovery: could not restore %s: %s" % (original, error))
+    if folders:
+        touch_registry_folders(sorted(folders), "recovery")
+        try:
+            registry = unreal.AssetRegistryHelpers.get_asset_registry()
+            registry.scan_paths_synchronous(sorted(folders), True, True)
+            log("replace recovery: rescanned asset registry for %s" % ", ".join(sorted(folders)))
+        except Exception as error:  # noqa: BLE001
+            errors.append("replace recovery: asset registry rescan failed: %s" % error)
+    log("replace recovery: restored %d missing old file(s) from the backup of an interrupted cleanup" % restored)
+    return restored
+
+
+def plan_owns_disk_file(plan, path):
+    """True when path is an old disk file of this plan (mesh, texture variant or nested folder)."""
+    nested_dir = package_disk_folder(plan["folder"] + "/" + plan["id"])
+    if nested_dir is not None and nested_dir in path.parents:
+        return True
+    mesh_dir = package_disk_folder(plan["folder"])
+    if mesh_dir is not None and path.parent == mesh_dir and path.name.startswith(plan["asset_name"] + "."):
+        return True
+    texture_dir = package_disk_folder(plan["folder"] + "/Textures")
+    if (texture_dir is not None and path.parent == texture_dir
+            and path.name.startswith("T_" + plan["asset_name"] + "_")):
+        return True
+    return False
+
+
+def restore_failed_replace(failed_plans, entries, errors):
+    """Put the old files back for replace plans whose new import did not complete.
+
+    The replace cleanup deleted every old file. For each failed plan, remove the
+    partial new files, then restore the old files from the backup. The content
+    folder keeps one complete version of every asset.
+    """
+    library = unreal.EditorAssetLibrary
+    for plan in failed_plans:
+        asset_path = plan["asset_path"]
+        if library.does_asset_exist(asset_path) or asset_disk_files(asset_path):
+            strict_delete_asset(asset_path, errors, plan["id"])
+        texture_folder = plan["folder"] + "/Textures"
+        prefix = "T_" + plan["asset_name"] + "_"
+        disk_dir = package_disk_folder(texture_folder)
+        if disk_dir is not None and disk_dir.is_dir():
+            for file_path in sorted(disk_dir.glob(prefix + "*.uasset")):
+                package = texture_folder + "/" + file_path.stem
+                if library.does_asset_exist(package) or asset_disk_files(package):
+                    strict_delete_asset(package, errors, plan["id"])
+    restored = 0
+    folders = set()
+    for original, backup in entries:
+        if original.exists() or not backup.exists():
+            continue
+        if not any(plan_owns_disk_file(plan, original) for plan in failed_plans):
+            continue
+        try:
+            original.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(backup, original)
+            except OSError:
+                shutil.copy2(backup, original)
+            restored += 1
+            relative = original.relative_to(PROJECT_ROOT).as_posix()
+            if relative.startswith("Content/"):
+                folders.add("/Game/" + relative[len("Content/"):].rpartition("/")[0])
+        except OSError as error:  # noqa: BLE001
+            errors.append("replace restore: could not restore %s: %s" % (original, error))
+    if folders:
+        touch_registry_folders(sorted(folders), "restore")
+        try:
+            registry = unreal.AssetRegistryHelpers.get_asset_registry()
+            registry.scan_paths_synchronous(sorted(folders), True, True)
+            log("replace restore: rescanned asset registry for %s" % ", ".join(sorted(folders)))
+        except Exception as error:  # noqa: BLE001
+            errors.append("replace restore: asset registry rescan failed: %s" % error)
+    log("replace restore: restored %d old file(s) for %d failed asset(s)" % (restored, len(failed_plans)))
+    return restored
 
 
 def strict_delete_asset(package_path, errors, label, defer_registry=False):
@@ -315,6 +754,7 @@ def ensure_unregistered(packages, errors, label):
     if not stale:
         return
     folders = sorted({package.rpartition("/")[0] for package in stale})
+    touch_registry_folders(folders, label)
     try:
         registry = unreal.AssetRegistryHelpers.get_asset_registry()
         registry.scan_paths_synchronous(folders, True, True)
@@ -349,8 +789,18 @@ def ensure_unregistered(packages, errors, label):
     except Exception as error:  # noqa: BLE001
         errors.append("%s: could not confirm asset removal: %s" % (label, error))
         return
+    ghost_entries = []
     for package in still_stale:
-        errors.append("%s: asset still registered after delete: %s" % (label, package))
+        if asset_disk_files(package):
+            errors.append("%s: asset still registered after delete: %s" % (label, package))
+        else:
+            ghost_entries.append(package)
+    if ghost_entries:
+        # The cached asset registry can list a deleted package again when its folder
+        # cache is behind. With no loaded object and no file on disk, the entry is
+        # only a stale name: the import writes the new package at the same path.
+        warn("%s: registry still lists %d deleted package(s) with no file on disk: %s" % (
+            label, len(ghost_entries), ", ".join(ghost_entries)))
 
 
 def strict_delete_directory(package_folder, errors, label):
@@ -502,7 +952,8 @@ def import_task_for(plan, source_path):
 
 
 def imported_asset_exists(plan):
-    return unreal.EditorAssetLibrary.does_asset_exist(plan["asset_path"])
+    # A stale registry entry without a file on disk is not an imported asset.
+    return bool(asset_disk_files(plan["asset_path"])) and unreal.EditorAssetLibrary.does_asset_exist(plan["asset_path"])
 
 
 def asset_class_name(data):
@@ -605,8 +1056,15 @@ def adopt_imported_mesh(plan):
         data = library.find_asset_data(item)
         if str(data.asset_name) != plan["asset_name"]:
             continue
+        package = str(data.package_name)
+        if package == plan["asset_path"]:
+            # A cached registry can still list the deleted old package at the planned
+            # path. It is not an imported asset, so look on for the new one.
+            continue
+        if not asset_disk_files(package):
+            continue
         if asset_class_name(data) in ("StaticMesh", ""):
-            candidate = str(data.package_name)
+            candidate = package
             break
     if not candidate:
         return False
@@ -1621,39 +2079,90 @@ def main():
         write_log(dry_run)
         return 1
 
-    if replace_existing and not (collision_only or verify_only or fix_textures_only
-                                 or verify_textures_only or fix_scale_only or verify_scale_only):
-        library = unreal.EditorAssetLibrary
-        cleanup_errors = []
-        registry_packages = []
-        for plan in plans:
-            nested = plan["folder"] + "/" + plan["id"]
-            if strict_delete_directory(nested, cleanup_errors, plan["id"]):
-                log("%s: removed old import folder %s" % (plan["id"], nested))
-            # Delete the mesh first: loading it can pull its material instance
-            # and re-register an old texture that was already deleted.
-            registry_packages.append(plan["asset_path"])
-            if library.does_asset_exist(plan["asset_path"]) or asset_disk_files(plan["asset_path"]):
-                if strict_delete_asset(plan["asset_path"], cleanup_errors, plan["id"], defer_registry=True):
-                    log("%s: removed old mesh %s" % (plan["id"], plan["asset_path"]))
-            old_textures = texture_variant_packages(plan)
-            registry_packages.extend(old_textures)
-            for old_texture in old_textures:
-                if strict_delete_asset(old_texture, cleanup_errors, plan["id"], defer_registry=True):
-                    log("%s: removed old texture %s" % (plan["id"], old_texture))
-        # Rescan only after every old file is gone. An earlier scan can open the
-        # remaining package files and make their later deletion fail with WinError 32.
-        ensure_unregistered(sorted(set(registry_packages)), cleanup_errors, "replace")
-        if cleanup_errors:
-            for message in cleanup_errors:
+    replace_backup_entries = []
+    replace_cleaned = False
+    if not dry_run:
+        recovery_errors = []
+        recover_interrupted_replace(recovery_errors)
+        if recovery_errors:
+            for message in recovery_errors:
                 error_line = "[SR-Import] ERROR: " + message
                 LOG_LINES.append(error_line)
                 unreal.log_error(error_line)
+            log("replace recovery failed; old files kept in %s" % REPLACE_BACKUP_ROOT)
             log("result: FAIL")
-            log("cleanup errors: %d" % len(cleanup_errors))
+            log("cleanup errors: %d" % len(recovery_errors))
             write_log(dry_run)
             log("import log written to " + str(LOG_PATH))
             return 1
+
+    if replace_existing and not dry_run and not (collision_only or verify_only or fix_textures_only
+                                                or verify_textures_only or fix_scale_only or verify_scale_only):
+        library = unreal.EditorAssetLibrary
+        cleanup_errors = []
+        referencer_switch = keep_modern_reference_check()
+        if referencer_switch != 0:
+            cleanup_errors.append("replace: editor keeps old packages loaded (%s=%d)" % (
+                REFERENCER_SWITCH, referencer_switch))
+        preflight_replace_cleanup(plans, cleanup_errors)
+        preflight_failed = bool(cleanup_errors)
+        backup_entries = []
+        if not preflight_failed:
+            backup_entries = backup_replace_cleanup(plans, cleanup_errors)
+            preflight_failed = bool(cleanup_errors)
+        registry_packages = []
+        if not preflight_failed:
+            try:
+                for plan in plans:
+                    nested = plan["folder"] + "/" + plan["id"]
+                    if strict_delete_directory(nested, cleanup_errors, plan["id"]):
+                        log("%s: removed old import folder %s" % (plan["id"], nested))
+                    # Packages loaded at startup (station kit, props) need the modern
+                    # referencer check to unload. For a package that is not loaded the
+                    # legacy check is correct: it clears the registry entry as well.
+                    plan_loaded = any(loaded for _path, loaded in cleanup_file_targets(plan))
+                    set_referencer_switch(not plan_loaded)
+                    # Delete the mesh first: loading it can pull its material instance
+                    # and re-register an old texture that was already deleted.
+                    registry_packages.append(plan["asset_path"])
+                    if library.does_asset_exist(plan["asset_path"]) or asset_disk_files(plan["asset_path"]):
+                        if strict_delete_asset(plan["asset_path"], cleanup_errors, plan["id"], defer_registry=True):
+                            log("%s: removed old mesh %s" % (plan["id"], plan["asset_path"]))
+                    old_textures = texture_variant_packages(plan)
+                    registry_packages.extend(old_textures)
+                    for old_texture in old_textures:
+                        if strict_delete_asset(old_texture, cleanup_errors, plan["id"], defer_registry=True):
+                            log("%s: removed old texture %s" % (plan["id"], old_texture))
+                # Rescan only after every old file is gone. An earlier scan can open the
+                # remaining package files and make their later deletion fail with WinError 32.
+                ensure_unregistered(sorted(set(registry_packages)), cleanup_errors, "replace")
+            except Exception as error:  # noqa: BLE001
+                cleanup_errors.append("replace: cleanup stopped with an error: %s" % error)
+            finally:
+                set_referencer_switch(False)
+        rollback_errors = []
+        if cleanup_errors and not preflight_failed:
+            rollback_replace_cleanup(backup_entries, plans, rollback_errors)
+        if cleanup_errors:
+            for message in cleanup_errors + rollback_errors:
+                error_line = "[SR-Import] ERROR: " + message
+                LOG_LINES.append(error_line)
+                unreal.log_error(error_line)
+            if preflight_failed:
+                discard_replace_backup("replace")
+                log("replace preflight failed: no old asset was deleted")
+            elif rollback_errors:
+                log("replace cleanup failed and the rollback has errors; old files kept in %s" % REPLACE_BACKUP_ROOT)
+            else:
+                discard_replace_backup("replace")
+                log("replace cleanup failed: all old files were put back; no asset is deleted")
+            log("result: FAIL")
+            log("cleanup errors: %d" % len(cleanup_errors + rollback_errors))
+            write_log(dry_run)
+            log("import log written to " + str(LOG_PATH))
+            return 1
+        replace_backup_entries = backup_entries
+        replace_cleaned = True
 
     if verify_only:
         checked = 0
@@ -1828,33 +2337,47 @@ def main():
         return 0 if not failed else 1
 
     counts = {"glb": 0, "fbx": 0, "png": 0, "missing": 0, "imported_glb": 0, "imported_fbx": 0, "failed": 0}
-    for plan in plans:
-        glb_ok = existing_file(plan["glb"])
-        fbx_ok = usable_fbx(plan)
-        png_ok = existing_file(plan["thumbnail"])
-        counts["glb"] += int(glb_ok)
-        counts["fbx"] += int(fbx_ok)
-        counts["png"] += int(png_ok)
+    outcomes = {}
+    import_error = None
+    try:
+        for plan in plans:
+            glb_ok = existing_file(plan["glb"])
+            fbx_ok = usable_fbx(plan)
+            png_ok = existing_file(plan["thumbnail"])
+            counts["glb"] += int(glb_ok)
+            counts["fbx"] += int(fbx_ok)
+            counts["png"] += int(png_ok)
 
-        source = "GLB" if glb_ok else ("FBX fallback" if fbx_ok else "MISSING")
-        if dry_run:
-            if not glb_ok and not fbx_ok:
+            source = "GLB" if glb_ok else ("FBX fallback" if fbx_ok else "MISSING")
+            if dry_run:
+                if not glb_ok and not fbx_ok:
+                    counts["missing"] += 1
+                log("DRY-RUN %s [%s]: source=%s glb=%s fbx=%s png=%s -> %s (collision=%s, nanite=%s)" % (
+                    plan["id"], plan["category"], source,
+                    "yes" if glb_ok else "no", "yes" if fbx_ok else "no", "yes" if png_ok else "no",
+                    plan["asset_path"], plan["collision"], "yes" if plan["nanite"] else "no"))
+                continue
+
+            outcome = import_one(plan)
+            outcomes[plan["id"]] = outcome
+            if outcome == "missing":
                 counts["missing"] += 1
-            log("DRY-RUN %s [%s]: source=%s glb=%s fbx=%s png=%s -> %s (collision=%s, nanite=%s)" % (
-                plan["id"], plan["category"], source,
-                "yes" if glb_ok else "no", "yes" if fbx_ok else "no", "yes" if png_ok else "no",
-                plan["asset_path"], plan["collision"], "yes" if plan["nanite"] else "no"))
-            continue
-
-        outcome = import_one(plan)
-        if outcome == "missing":
-            counts["missing"] += 1
-        elif outcome == "GLB":
-            counts["imported_glb"] += 1
-        elif outcome == "FBX":
-            counts["imported_fbx"] += 1
-        else:
-            counts["failed"] += 1
+            elif outcome == "GLB":
+                counts["imported_glb"] += 1
+            elif outcome == "FBX":
+                counts["imported_fbx"] += 1
+            else:
+                counts["failed"] += 1
+    except Exception as error:  # noqa: BLE001
+        import_error = error
+    if import_error is not None:
+        error_line = "[SR-Import] ERROR: import stopped with an error: %s" % import_error
+        LOG_LINES.append(error_line)
+        unreal.log_error(error_line)
+        for plan in plans:
+            if plan["id"] not in outcomes:
+                outcomes[plan["id"]] = "failed"
+                counts["failed"] += 1
 
     if dry_run:
         summary = [
@@ -1867,6 +2390,24 @@ def main():
         write_log(dry_run)
         log("dry-run log written to " + str(LOG_PATH))
         return 0
+
+    if replace_cleaned:
+        failed_plans = [plan for plan in plans if outcomes.get(plan["id"]) not in ("GLB", "FBX")]
+        if failed_plans:
+            restore_errors = []
+            restore_failed_replace(failed_plans, replace_backup_entries, restore_errors)
+            for message in restore_errors:
+                error_line = "[SR-Import] ERROR: " + message
+                LOG_LINES.append(error_line)
+                unreal.log_error(error_line)
+            if restore_errors:
+                log("replace import failed: old files for %d asset(s) kept in %s" % (
+                    len(failed_plans), REPLACE_BACKUP_ROOT))
+            else:
+                discard_replace_backup("replace")
+                log("replace import failed: old files put back for %d asset(s); every asset stays complete" % len(failed_plans))
+        else:
+            discard_replace_backup("replace")
 
     summary = [
         "result: %s" % ("PASS" if counts["failed"] == 0 else "FAIL"),
