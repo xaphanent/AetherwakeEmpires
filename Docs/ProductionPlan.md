@@ -891,13 +891,19 @@ The body montages that play these clips are `AM_Idle_Pistol`, `AM_Run_Pistol`,
 The network weapon test plays the pistol body montages on the host and the client copy
 (cases 15 to 19: Idle, Run, Sprint, Walk, CoverCrouching) and both copies pass.
 
-The latest Medium (`line_marine`) weapon hold capture run passed: **PASS (78 checks, 0
+The Medium (`line_marine`) weapon hold capture run of 12-23 passed: **PASS (78 checks, 0
 failed)**, saved in `Saved/Logs/WeaponHoldCapture.log`. That run covers the Pistol, Rifle,
 Shotgun and Sniper families and the nine enemy rigs. It is the first run with the four new
-tall-cover lean-out firing checks below. No file named `WeaponHoldCaptureReport.txt` exists;
-the per-tier reports are `Saved/WeaponHoldCapture_<Tier>Report.txt`. The
-`Saved/WeaponHoldCapture_MediumReport.txt` file on disk is from an older run (FAIL, 97 checks,
-7 failed).
+tall-cover lean-out firing checks below.
+
+The per-tier reports are `Saved/WeaponHoldCapture_<Tier>Report.txt`.
+
+A Medium rerun on 12-25 gave **FAIL (112 checks, 9 failed)**, saved in
+`Saved/WeaponHoldCapture_MediumReport.txt`. The nine failed checks are the reference-hold
+checks: Pistol idle, walk and run left-hand gap, and sprint; Rifle right-hand position and
+walk and run support-hand gap; Shotgun idle and sprint; Sniper idle and sprint. The Light and
+Heavy runs of 12-24 gave the same **FAIL (112 checks, 9 failed)**, saved in
+`Saved/WeaponHoldCapture_LightReport.txt` and `Saved/WeaponHoldCapture_HeavyReport.txt`.
 
 Pistol hold numbers from the 78-check run:
 
@@ -942,6 +948,12 @@ montages, the `TallCoverMinHeight` tunable and `Scripts/Python/edit_cover_pose.j
 and stand-back as `Cover_Wall_D` (220 cm). The cover stance check PASSes 39 of 39 checks on
 both covers: weapon behind the face and 5 cm under the rim, fire blocked at rest and with the
 aim key held, HUD label `LOW COVER`.
+
+The raised-aim cover clips came from two source GLBs in `Saved/AssetGen/marine_animations/`:
+`cover_raised_aim_edited.glb` and `cover_raised_aim_pistol.glb` (recorded in
+`Saved/ImportMarineAnimRun.log`). Neither GLB is on disk now. The Kubold `CoverHi_AimR` clip
+is no longer baked: `Scripts/Python/retarget_kubold_rifle.js` bakes only `Kubold_CoverLo_AimR`
+for cover.
 
 ### Projectile family (M2, first family)
 
@@ -1394,17 +1406,18 @@ slot of the corridor kit, room panels, room shells and cargo bay with a dynamic 
 atlas stays in its texture slot: `BaseColorMapStrength` mixes the atlas over the dark steel
 base colour (0.14 to 0.21) at 0.12 on the ceiling, wall and shell panels, 0.03 on the corridor
 kit and 0 on the floor so the clean checker tile never shows. The floor base is a dark dirty
-brown (0.105, 0.08, 0.062): the floor takes the most direct light from the lamps above, so a
-warm mid-brown base washed out to pale glowing tiles, and a metallic floor reflected the cold
-sky. The dark base keeps the walls from washing out to lemon-yellow or pink under the yellow,
-red and violet lamps; the corridor kit is the darkest (0.05 to 0.065) because it sits directly
-under its own lamp. The atlas artwork inside the rust is scaled by `RustDetailStrength`: 0 on
-floor panels, 0.45 on ceiling, wall and shell panels, and 0.60 on the corridor kit. The kit
+steel (0.06, 0.057, 0.055): the floor takes the most direct light from the lamps above, so a
+warm brown base under heavy rust washed out to bright orange tiles, and a metallic floor
+reflected the cold sky. The dark base keeps the walls from washing out to lemon-yellow or pink
+under the yellow, red and violet lamps; the corridor kit is the darkest (0.05 to 0.065) because
+it sits directly under its own lamp. The atlas artwork inside the rust is scaled by
+`RustDetailStrength`: 0 on floor panels, 0.45 on ceiling, wall and shell panels, and 0.60 on
+the corridor kit. The kit
 material is brushed steel (roughness 0.55, metallic 0.65), runs rust strength 0.38 and wear
-strength 1.0, and its rust glow is 0.03 to 0.035; the floor panels are matte dirty-brown metal
-(roughness 0.72, metallic 0.25) with rust strength 0.62 and rust glow 0.02. The floor surface
-tint matches the floor panels (dirty brown 0.105, 0.08, 0.062, rust strength 0.62, metallic
-0.25, roughness 0.72, rust detail 0, rust glow 0.02), so the collision floor that shows through
+strength 1.0, and its rust glow is 0.03 to 0.035; the floor panels are matte dirty steel
+(roughness 0.78, metallic 0.20) with rust strength 0.55 and rust glow 0.02. The floor surface
+tint matches the floor panels (dirty steel 0.06, 0.057, 0.055, rust strength 0.55, metallic
+0.20, roughness 0.78, rust detail 0, rust glow 0.02), so the collision floor that shows through
 the seams between the floor panels reads as a dark dirty joint and not as light tile grout
 lines. The ceiling, wall and cover surface tints and the rusty covers use rust strength 0.38
 with a rust glow of 0.04, and the rust stain decals use rust strength 0.95 with a rust glow of
