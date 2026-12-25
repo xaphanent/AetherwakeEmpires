@@ -1368,9 +1368,10 @@ Last run: **PASS (26 checks, 0 failed)** on seed 100. It placed 37 lights (7 fli
 37), 10 battery pickups for 6 rooms and 4 corridors, 325 damage meshes, and 19 visual kit meshes
 with 582 room panels. The light count follows the layout: rooms and straight corridors get lights
 on a 2000 cm grid, and each bent or branching corridor cell gets one light. Derelict room lights
-run at 8000 and corridor lights at 7000 with 1100 to 1300 cm radius, so the coloured pools stay
-below the wash-out level and the rust reads as orange metal. Corporate stations have 0 flicker
-lamps, while derelict stations flicker about one in five lights. The same run
+run at 8000 and corridor lights at 7000 with 1100 to 1300 cm radius; with the flicker the
+derelict light range is 6545 to 8000, so the coloured pools stay below the wash-out level and
+the rust reads as orange metal. Corporate stations have 0 flicker lamps, while derelict stations
+flicker about one in five lights. The same run
 checks the grimy derelict materials, blood splats and interior props; their counts are below.
 
 ### Derelict grime, blood splats and interior props (done)
@@ -1392,14 +1393,19 @@ slot of the corridor kit, room panels, room shells and cargo bay with a dynamic 
 (`GetGrimeKitMaterial`). That material is derived from the kit material itself, so the real kit
 atlas stays in its texture slot: `BaseColorMapStrength` mixes the atlas over the dark steel
 base colour (0.14 to 0.21) at 0.12 on the ceiling, wall and shell panels, 0.03 on the corridor
-kit and 0 on the floor so the clean checker tile never shows. The dark base keeps the walls from
+kit and 0 on the floor so the clean checker tile never shows. The floor base is a warm rust-brown
+(0.26, 0.13, 0.075) because it is seen from above: a metallic steel floor reflects the cold sky
+and reads blue-violet under every lamp. The dark base keeps the walls from
 washing out to lemon-yellow or pink under the yellow, red and violet lamps; the corridor kit is
 the darkest (0.05 to 0.065) because it sits directly under its own lamp. The atlas artwork inside the rust is scaled by
 `RustDetailStrength`: 0 on floor panels, 0.45 on ceiling, wall and shell panels, and 0.60 on the
-corridor kit. The kit material is brushed steel (roughness 0.55, metallic 0.65), runs rust
-strength 0.38 and wear strength 1.0, and its rust glow is 0.03 to 0.04 (ceiling lowest, floor
-highest). The derelict surface tints and rusty covers use the same rust strength 0.38 with a
-rust glow of 0.04, and the rust stain decals use rust strength 0.95 with a rust glow of 0.01 so a
+corridor kit. The kit material is brushed steel (roughness 0.55, metallic 0.65, floor panels
+metallic 0.30), runs rust strength 0.38 (floor panels 0.58) and wear strength 1.0, and its rust
+glow is 0.03 to 0.04 (ceiling lowest, floor highest). The floor surface tint matches the floor panels (rust-brown 0.26, 0.13, 0.075, rust
+strength 0.58, metallic 0.30, rust detail 0) so the collision floor that shows through the seams
+between the floor panels reads as a dark dirty joint and not as a light tile grout lines. The
+ceiling, wall and cover surface tints and the rusty covers use rust strength 0.38 with a rust
+glow of 0.04, and the rust stain decals use rust strength 0.95 with a rust glow of 0.01 so a
 stain stays dark in an unlit room. Kit parts carry the `GrimeSurface` tag, the kit tag (`GrimeCorridorKit`, `GrimeRoomKit`
 or `GrimeCargoBayKit`) and a role tag (`GrimeFloor`, `GrimeCeiling`, `GrimeWall`, `GrimeCorridor`,
 `GrimeShell`). Collision boxes and rusty covers use a matching grime tint (`RustySurface`,
