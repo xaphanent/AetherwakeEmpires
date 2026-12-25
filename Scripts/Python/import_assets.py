@@ -13,15 +13,13 @@ Dry-run mode only checks the source files in Saved/AssetGen and prints the impor
 plan. It does not create or change any Unreal asset.
 """
 
-import ctypes
+import atexit
 import datetime
 import json
 import os
 import shutil
-import stat
 import sys
 import time
-import uuid
 from pathlib import Path
 
 import unreal
@@ -259,190 +257,15 @@ def texture_variant_packages(plan):
     return sorted(packages)
 
 
-DELETE_ACCESS = 0x00010000
-SHARE_ALL = 0x00000007
-OPEN_EXISTING = 3
-FILE_ATTRIBUTE_NORMAL = 0x80
-INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
-ERROR_FILE_NOT_FOUND = 2
-ERROR_PATH_NOT_FOUND = 3
-ERROR_SHARING_VIOLATION = 32
-RM_ERROR_MORE_DATA = 234
-WINDOWS_LOCK_API = None
-
-
-def windows_lock_api():
-    """Load the Win32 calls that test file locks and name the locking processes."""
-    global WINDOWS_LOCK_API
-    if WINDOWS_LOCK_API is not None:
-        return WINDOWS_LOCK_API
-    from ctypes import wintypes
-
-    class Ftime(ctypes.Structure):
-        _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
-
-    class UniqueProcess(ctypes.Structure):
-        _fields_ = [("dwProcessId", wintypes.DWORD), ("ProcessStartTime", Ftime)]
-
-    class ProcessInfo(ctypes.Structure):
-        _fields_ = [
-            ("Process", UniqueProcess),
-            ("strAppName", wintypes.WCHAR * 256),
-            ("strServiceShortName", wintypes.WCHAR * 64),
-            ("ApplicationType", ctypes.c_int),
-            ("AppStatus", wintypes.ULONG),
-            ("TSSessionId", wintypes.DWORD),
-            ("bRestartable", wintypes.BOOL),
-        ]
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
-                                     ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
-                                     ctypes.c_void_p]
-    kernel32.CreateFileW.restype = ctypes.c_void_p
-    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-    kernel32.CloseHandle.restype = wintypes.BOOL
-    rm = ctypes.WinDLL("rstrtmgr", use_last_error=True)
-    rm.RmStartSession.argtypes = [ctypes.POINTER(wintypes.DWORD), wintypes.DWORD, ctypes.c_void_p]
-    rm.RmStartSession.restype = wintypes.DWORD
-    rm.RmEndSession.argtypes = [wintypes.DWORD]
-    rm.RmEndSession.restype = wintypes.DWORD
-    rm.RmRegisterResources.argtypes = [wintypes.DWORD, wintypes.UINT,
-                                       ctypes.POINTER(wintypes.LPCWSTR), wintypes.UINT,
-                                       ctypes.c_void_p, wintypes.UINT, ctypes.c_void_p]
-    rm.RmRegisterResources.restype = wintypes.DWORD
-    rm.RmGetList.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.UINT),
-                             ctypes.POINTER(wintypes.UINT), ctypes.POINTER(ProcessInfo),
-                             ctypes.POINTER(wintypes.DWORD)]
-    rm.RmGetList.restype = wintypes.DWORD
-    WINDOWS_LOCK_API = {"kernel32": kernel32, "rm": rm, "info": ProcessInfo}
-    return WINDOWS_LOCK_API
-
-
-def file_locking_processes(path):
-    """Return [(process id, app name)] for every process that holds path open, or None."""
-    try:
-        api = windows_lock_api()
-    except Exception:  # noqa: BLE001
-        return None
-    from ctypes import wintypes
-    rm = api["rm"]
-    session = wintypes.DWORD(0)
-    key = ctypes.create_unicode_buffer(uuid.uuid4().hex)
-    if rm.RmStartSession(ctypes.byref(session), 0, ctypes.cast(key, ctypes.c_void_p)) != 0:
-        return None
-    try:
-        names = (wintypes.LPCWSTR * 1)(str(path))
-        if rm.RmRegisterResources(session, 1, names, 0, None, 0, None) != 0:
-            return None
-        needed = wintypes.UINT(0)
-        count = wintypes.UINT(0)
-        reasons = wintypes.DWORD(0)
-        result = rm.RmGetList(session, ctypes.byref(needed), ctypes.byref(count), None,
-                              ctypes.byref(reasons))
-        if result == 0:
-            return []
-        if result != RM_ERROR_MORE_DATA:
-            return None
-        infos = (api["info"] * needed.value)()
-        count = wintypes.UINT(needed.value)
-        result = rm.RmGetList(session, ctypes.byref(needed), ctypes.byref(count), infos,
-                              ctypes.byref(reasons))
-        if result != 0:
-            return None
-        return [(int(infos[index].Process.dwProcessId), str(infos[index].strAppName))
-                for index in range(count.value)]
-    finally:
-        rm.RmEndSession(session)
-
-
-def check_file_removable(file_path, own_pid, loaded_in_editor):
-    """Return "ok", "editor" or a problem text for one old asset file.
-
-    "ok" means Windows lets the file be removed now. "editor" means this editor
-    holds the file open as a loaded package, and the cleanup unloads that package
-    before it removes the file. Any other text blocks the cleanup.
-    """
-    if os.name != "nt":
-        return "ok"
-    try:
-        attributes = os.stat(file_path).st_file_attributes
-    except OSError:
-        return "ok"
-    if attributes & stat.FILE_ATTRIBUTE_READONLY:
-        return "file is read-only"
-    try:
-        api = windows_lock_api()
-    except Exception as error:  # noqa: BLE001
-        return "editor" if loaded_in_editor else "cannot test the file lock: %s" % error
-    handle = api["kernel32"].CreateFileW(str(file_path), DELETE_ACCESS, SHARE_ALL, None,
-                                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None)
-    if handle is not None and handle != INVALID_HANDLE_VALUE:
-        api["kernel32"].CloseHandle(handle)
-        return "ok"
-    error = ctypes.get_last_error()
-    if error in (ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND):
-        return "ok"
-    if error != ERROR_SHARING_VIOLATION:
-        return "cannot open the file for delete (WinError %d)" % error
-    lockers = file_locking_processes(file_path)
-    if lockers is None:
-        return "editor" if loaded_in_editor else "file is in use (WinError 32)"
-    others = sorted({pid for pid, _name in lockers if pid != own_pid})
-    if others:
-        names = sorted({name for pid, name in lockers if pid in others and name})
-        suffix = (": " + ", ".join(names)) if names else ""
-        return "in use by another process (PID %s%s)" % (", ".join(str(pid) for pid in others), suffix)
-    if loaded_in_editor or lockers:
-        return "editor"
-    return "file is in use (WinError 32)"
-
-
 def cleanup_file_targets(plan):
-    """Old disk files that the replace cleanup removes for one plan, with a loaded flag."""
+    """Old disk files that the replace cleanup removes for one plan."""
     targets = []
     nested = package_disk_folder(plan["folder"] + "/" + plan["id"])
     if nested is not None and nested.is_dir():
-        targets.extend((path, False) for path in sorted(nested.rglob("*")) if path.is_file())
+        targets.extend(path for path in sorted(nested.rglob("*")) if path.is_file())
     for package in [plan["asset_path"]] + list(texture_variant_packages(plan)):
-        object_name = package.rpartition("/")[2]
-        loaded = False
-        if object_name:
-            try:
-                loaded = unreal.find_object(None, package + "." + object_name) is not None
-            except Exception:  # noqa: BLE001
-                loaded = False
-        targets.extend((path, loaded) for path in asset_disk_files(package))
+        targets.extend(asset_disk_files(package))
     return targets
-
-
-def preflight_replace_cleanup(plans, errors):
-    """Verify every old asset file can be removed before the cleanup deletes anything."""
-    own_pid = os.getpid()
-    checked = 0
-    removable = 0
-    held = 0
-    blocked = 0
-    for plan in plans:
-        label = plan["id"]
-        seen = set()
-        for file_path, loaded in cleanup_file_targets(plan):
-            if file_path in seen:
-                continue
-            seen.add(file_path)
-            checked += 1
-            outcome = check_file_removable(file_path, own_pid, loaded)
-            if outcome == "ok":
-                removable += 1
-            elif outcome == "editor":
-                held += 1
-            else:
-                blocked += 1
-                errors.append("%s: cannot clean %s: %s" % (label, file_path.name, outcome))
-    log("replace preflight: %d old file(s) for %d asset(s): %d removable now, "
-        "%d held open by this editor (unloaded by the delete step), %d blocked" % (
-            checked, len(plans), removable, held, blocked))
-    return blocked == 0
 
 
 def backup_replace_cleanup(plans, errors):
@@ -463,7 +286,7 @@ def backup_replace_cleanup(plans, errors):
     copied = 0
     for plan in plans:
         label = plan["id"]
-        for file_path, _loaded in cleanup_file_targets(plan):
+        for file_path in cleanup_file_targets(plan):
             if file_path in seen:
                 continue
             seen.add(file_path)
@@ -517,8 +340,14 @@ def rollback_replace_cleanup(entries, plans, errors):
     return restored
 
 
+REPLACE_BACKUP_OPEN = False
+
+
 def discard_replace_backup(label):
-    """Remove the rollback copies after a passed cleanup or a finished rollback."""
+    """Remove the rollback copies after the import phase finishes, a passed cleanup
+    or a finished rollback. No guard restore runs after the backup is gone."""
+    global REPLACE_BACKUP_OPEN
+    REPLACE_BACKUP_OPEN = False
     if not REPLACE_BACKUP_ROOT.exists():
         return
     try:
@@ -527,12 +356,13 @@ def discard_replace_backup(label):
         warn("%s: could not remove backup folder %s: %s" % (label, REPLACE_BACKUP_ROOT, error))
 
 
-def recover_interrupted_replace(errors):
-    """Put back old files left in the backup folder by an aborted earlier cleanup.
+def recover_interrupted_replace(errors, label="recovery"):
+    """Put back missing old files from the backup folder and rescan the asset registry.
 
-    A run that stops between deletes (crash, kill, power cut) leaves the backup
-    folder behind and some old files already gone. Restore every missing file and
-    rescan the asset registry before this run starts its own cleanup.
+    The backup folder stays until the import phase finishes. A run that stops early
+    (crash, kill, power cut) or an atexit guard leaves the backup folder behind with
+    some old files already gone, so every missing file is restored from it. The same
+    step runs before a new run starts its own cleanup.
     """
     if not REPLACE_BACKUP_ROOT.is_dir():
         return 0
@@ -555,17 +385,41 @@ def recover_interrupted_replace(errors):
             if relative.startswith("Content/"):
                 folders.add("/Game/" + relative[len("Content/"):].rpartition("/")[0])
         except OSError as error:  # noqa: BLE001
-            errors.append("replace recovery: could not restore %s: %s" % (original, error))
+            errors.append("replace %s: could not restore %s: %s" % (label, original, error))
     if folders:
-        touch_registry_folders(sorted(folders), "recovery")
+        touch_registry_folders(sorted(folders), label)
         try:
             registry = unreal.AssetRegistryHelpers.get_asset_registry()
             registry.scan_paths_synchronous(sorted(folders), True, True)
-            log("replace recovery: rescanned asset registry for %s" % ", ".join(sorted(folders)))
+            log("replace %s: rescanned asset registry for %s" % (label, ", ".join(sorted(folders))))
         except Exception as error:  # noqa: BLE001
-            errors.append("replace recovery: asset registry rescan failed: %s" % error)
-    log("replace recovery: restored %d missing old file(s) from the backup of an interrupted cleanup" % restored)
+            errors.append("replace %s: asset registry rescan failed: %s" % (label, error))
+    log("replace %s: restored %d missing old file(s) from the backup of an interrupted cleanup" % (label, restored))
     return restored
+
+
+def restore_aborted_replace():
+    """Put missing old files back if the run ends before the import phase finishes.
+
+    Runs as an atexit guard while the backup is open. Every old file the cleanup
+    deleted and that is still missing comes back from the backup, and the asset
+    registry is rescanned, so an aborted replace does not leave the content folder
+    incomplete. After a normal finish the backup is already discarded, or kept only
+    when a restore failed, so the guard does nothing then.
+    """
+    if not REPLACE_BACKUP_OPEN:
+        return
+    errors = []
+    restored = recover_interrupted_replace(errors, "abort")
+    for message in errors:
+        unreal.log_error("[SR-Import] ERROR: " + message)
+    if errors:
+        log("replace abort restore: put back %d old file(s), but %d error(s) remain; the backup stays in %s"
+            % (restored, len(errors), REPLACE_BACKUP_ROOT))
+        return
+    discard_replace_backup("abort")
+    log("replace abort restore: run stopped before the import finished; put back %d missing old file(s)"
+        % restored)
 
 
 def plan_owns_disk_file(plan, path):
@@ -2014,6 +1868,7 @@ def verify_collision(plan, mesh):
 
 
 def main():
+    global REPLACE_BACKUP_OPEN
     dry_run = command_line_has_dry_run()
     collision_only = command_line_has_flag("--collision-only")
     verify_only = command_line_has_flag("--verify-collision")
@@ -2063,14 +1918,15 @@ def main():
                                                 or verify_textures_only or fix_scale_only or verify_scale_only):
         library = unreal.EditorAssetLibrary
         cleanup_errors = []
-        preflight_replace_cleanup(plans, cleanup_errors)
-        preflight_failed = bool(cleanup_errors)
-        backup_entries = []
-        if not preflight_failed:
-            backup_entries = backup_replace_cleanup(plans, cleanup_errors)
-            preflight_failed = bool(cleanup_errors)
+        backup_entries = backup_replace_cleanup(plans, cleanup_errors)
+        backup_failed = bool(cleanup_errors)
         registry_packages = []
-        if not preflight_failed:
+        if not backup_failed:
+            # Keep the backup open until the import phase finishes. The exit guard
+            # puts missing old files back if this run stops early (interrupt, exit,
+            # uncaught error) and the backup folder is still there.
+            REPLACE_BACKUP_OPEN = True
+            atexit.register(restore_aborted_replace)
             try:
                 for plan in plans:
                     nested = plan["folder"] + "/" + plan["id"]
@@ -2093,16 +1949,16 @@ def main():
             except Exception as error:  # noqa: BLE001
                 cleanup_errors.append("replace: cleanup stopped with an error: %s" % error)
         rollback_errors = []
-        if cleanup_errors and not preflight_failed:
+        if cleanup_errors and not backup_failed:
             rollback_replace_cleanup(backup_entries, plans, rollback_errors)
         if cleanup_errors:
             for message in cleanup_errors + rollback_errors:
                 error_line = "[SR-Import] ERROR: " + message
                 LOG_LINES.append(error_line)
                 unreal.log_error(error_line)
-            if preflight_failed:
+            if backup_failed:
                 discard_replace_backup("replace")
-                log("replace preflight failed: no old asset was deleted")
+                log("replace backup failed: no old asset was deleted")
             elif rollback_errors:
                 log("replace cleanup failed and the rollback has errors; old files kept in %s" % REPLACE_BACKUP_ROOT)
             else:
@@ -2320,7 +2176,9 @@ def main():
                 counts["imported_fbx"] += 1
             else:
                 counts["failed"] += 1
-    except Exception as error:  # noqa: BLE001
+    except BaseException as error:  # noqa: BLE001
+        # An interrupt or an exit during the import phase must still restore the
+        # old files, so catch BaseException as an import error.
         import_error = error
     if import_error is not None:
         error_line = "[SR-Import] ERROR: import stopped with an error: %s" % import_error
