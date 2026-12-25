@@ -630,7 +630,14 @@ def save_static_mesh(mesh):
     if mesh is None:
         return
     try:
-        unreal.EditorAssetLibrary.save_loaded_asset(mesh)
+        # Force the save: a collision change made without PostEditChange does not
+        # always mark the package dirty.
+        unreal.EditorAssetLibrary.save_loaded_asset(mesh, False)
+    except TypeError:
+        try:
+            unreal.EditorAssetLibrary.save_loaded_asset(mesh)
+        except Exception as error:  # noqa: BLE001
+            warn("could not save mesh %s: %s" % (mesh, error))
     except Exception as error:  # noqa: BLE001
         warn("could not save mesh %s: %s" % (mesh, error))
 
@@ -640,6 +647,9 @@ def apply_nanite(plan, mesh):
         return
     try:
         settings = mesh.get_editor_property("nanite_settings")
+        # Setting the same value still calls PostEditChange and rebuilds the mesh.
+        if bool(settings.get_editor_property("enabled")) == bool(plan["nanite"]):
+            return
         settings.set_editor_property("enabled", bool(plan["nanite"]))
         mesh.set_editor_property("nanite_settings", settings)
     except Exception as error:  # noqa: BLE001
@@ -664,6 +674,10 @@ def set_section_collision(plan, mesh, subsystem, enabled):
     try:
         for lod_index in range(mesh.get_num_lods()):
             for section_index in range(mesh.get_num_sections(lod_index)):
+                # enable_section_collision always calls PostEditChange, so only
+                # call it on a section whose collision state must change.
+                if bool(subsystem.is_section_collision_enabled(mesh, lod_index, section_index)) == bool(enabled):
+                    continue
                 subsystem.enable_section_collision(mesh, enabled, lod_index, section_index)
                 changed += 1
     except Exception as error:  # noqa: BLE001
@@ -695,34 +709,90 @@ def disable_complex_collision(plan, mesh, subsystem):
     log("%s: collision disabled on %d mesh sections" % (plan["asset_name"], sections))
 
 
-def apply_collision(plan, mesh):
-    if mesh is None:
-        return
-    rule = plan["collision"]
+def collision_matches_plan(plan, mesh):
+    """Return True when the mesh collision state already matches the plan rule."""
     try:
+        rule = plan["collision"]
+        if rule not in ("none", "box"):
+            # Convex hull shape cannot be checked from Python, so regenerate it.
+            return False
         subsystem = static_mesh_subsystem()
-        subsystem.remove_collisions(mesh)
+        body = mesh.get_editor_property("body_setup")
+        if body is None:
+            return False
+        simple = subsystem.get_simple_collision_count(mesh)
+        convex = subsystem.get_convex_collision_count(mesh)
+        simple_flag = getattr(unreal.CollisionTraceFlag, "CTF_USE_SIMPLE_AS_COMPLEX", None)
+        flag = body.get_editor_property("collision_trace_flag")
+        if flag != simple_flag:
+            return False
         if rule == "none":
-            disable_complex_collision(plan, mesh, subsystem)
-            return
-        if rule == "convex":
-            if not subsystem.set_convex_decomposition_collisions(mesh, 8, 16, 100000):
-                warn("%s: convex collision generation returned false" % plan["asset_name"])
-            return
-        shape_type = getattr(unreal, "ScriptCollisionShapeType", None)
-        if shape_type is None or not hasattr(shape_type, "BOX"):
-            warn("%s: collision setup skipped: ScriptCollisionShapeType is missing" % plan["asset_name"])
-            return
-        # A box hull covers the full mesh bounds. Use it for complex queries too,
-        # so sloped or recessed visual tops cannot lower the collision top trace.
-        set_collision_trace_flag(plan, mesh, "CTF_USE_SIMPLE_AS_COMPLEX")
-        count = subsystem.add_simple_collisions(mesh, shape_type.BOX)
-        if count < 0:
-            warn("%s: simple box collision failed" % plan["asset_name"])
-        else:
-            log("%s: box collision uses simple hull top for all traces" % plan["asset_name"])
+            if simple != 0 or convex != 0:
+                return False
+            for lod_index in range(mesh.get_num_lods()):
+                for section_index in range(mesh.get_num_sections(lod_index)):
+                    if subsystem.is_section_collision_enabled(mesh, lod_index, section_index):
+                        return False
+            return True
+        if simple != 1 or convex != 0:
+            return False
+        agg = body.get_editor_property("agg_geom")
+        boxes = agg.get_editor_property("box_elems") if agg is not None else []
+        if len(boxes) != 1:
+            return False
+        box = boxes[0]
+        center = box.get_editor_property("center")
+        bounds = mesh.get_bounds()
+        origin = bounds.origin
+        extent = bounds.box_extent
+        values = (center.x, center.y, center.z,
+                  box.get_editor_property("x"), box.get_editor_property("y"), box.get_editor_property("z"))
+        expected = (origin.x, origin.y, origin.z, extent.x * 2.0, extent.y * 2.0, extent.z * 2.0)
+        return not bounds_changed(values, expected, 0.5)
     except Exception as error:  # noqa: BLE001
-        warn("%s: collision setup failed: %s" % (plan["asset_name"], error))
+        warn("%s: collision state check failed: %s" % (plan["asset_name"], error))
+        return False
+
+
+def apply_collision(plan, mesh):
+    """Apply the plan collision rule. Return True when the collision changed."""
+    if mesh is None:
+        return False
+    changed = False
+    if collision_matches_plan(plan, mesh):
+        log("%s: collision already matches %s rule" % (plan["asset_name"], plan["collision"]))
+    else:
+        changed = True
+        rule = plan["collision"]
+        try:
+            subsystem = static_mesh_subsystem()
+            # Use the *WithNotification helpers with bApplyChanges=False. The default
+            # bApplyChanges=True calls UStaticMesh::PostEditChange(), which rebuilds
+            # the mesh and recalculates the stored bounds from the Nanite build data,
+            # bringing back the old inflated bounds. Collision only changes the body
+            # setup, and the helpers already invalidate and refresh it.
+            subsystem.remove_collisions_with_notification(mesh, False)
+            if rule == "none":
+                disable_complex_collision(plan, mesh, subsystem)
+            elif rule == "convex":
+                if not subsystem.set_convex_decomposition_collisions_with_notification(mesh, 8, 16, 100000, False):
+                    warn("%s: convex collision generation returned false" % plan["asset_name"])
+            else:
+                shape_type = getattr(unreal, "ScriptCollisionShapeType", None)
+                if shape_type is None or not hasattr(shape_type, "BOX"):
+                    warn("%s: collision setup skipped: ScriptCollisionShapeType is missing" % plan["asset_name"])
+                else:
+                    # A box hull covers the full mesh bounds. Use it for complex queries too,
+                    # so sloped or recessed visual tops cannot lower the collision top trace.
+                    set_collision_trace_flag(plan, mesh, "CTF_USE_SIMPLE_AS_COMPLEX")
+                    count = subsystem.add_simple_collisions_with_notification(mesh, shape_type.BOX, False)
+                    if count < 0:
+                        warn("%s: simple box collision failed" % plan["asset_name"])
+                    else:
+                        log("%s: box collision uses simple hull top for all traces" % plan["asset_name"])
+        except Exception as error:  # noqa: BLE001
+            warn("%s: collision setup failed: %s" % (plan["asset_name"], error))
+    return changed
 
 
 def enforce_single_lod(plan, mesh):
@@ -1062,6 +1132,69 @@ def geometry_bounds(mesh):
     extent = ((high.x - low.x) * 0.5, (high.y - low.y) * 0.5, (high.z - low.z) * 0.5)
     size = (high.x - low.x, high.y - low.y, high.z - low.z)
     return origin, extent, size
+
+
+def rebuild_mesh_from_lod0(mesh):
+    """Write the LOD0 geometry back to the mesh so Unreal recalculates its stored bounds."""
+    if mesh is None:
+        return False
+    try:
+        options = unreal.GeometryScriptCopyMeshFromAssetOptions()
+        read_lod = unreal.GeometryScriptMeshReadLOD()
+        read_lod.set_editor_property("lod_index", 0)
+        result = unreal.GeometryScript_AssetUtils.copy_mesh_from_static_mesh(
+            mesh, unreal.DynamicMesh(), options, read_lod
+        )
+        dynamic_mesh = result[0] if isinstance(result, (tuple, list)) else result
+        to_asset = unreal.GeometryScriptCopyMeshToAssetOptions()
+        to_asset.set_editor_property("replace_materials", False)
+        write_lod = unreal.GeometryScriptMeshWriteLOD()
+        write_lod.set_editor_property("lod_index", 0)
+        unreal.GeometryScript_AssetUtils.copy_mesh_to_static_mesh(
+            dynamic_mesh, mesh, to_asset, write_lod, True
+        )
+        return True
+    except Exception as error:  # noqa: BLE001
+        warn("mesh rebuild failed: %s" % error)
+        return False
+
+
+def refresh_mesh_bounds(plan, mesh):
+    """Rebuild a mesh whose stored bounds do not match its LOD0 geometry.
+
+    A mesh saved with stale, inflated stored bounds keeps them, and the size
+    audit reads those stored bounds. Rebuild the mesh when the stored bounds
+    differ from the vertices. Return True when they match afterwards.
+    """
+    if mesh is None:
+        return False
+    try:
+        origin, extent, size = geometry_bounds(mesh)
+        geometry = (origin[0], origin[1], origin[2], size[0], size[1], size[2])
+        stored = bounds_snapshot(mesh)
+        if not bounds_changed(stored, geometry, BOUNDS_TOLERANCE_CM):
+            return True
+        stored_min_z = stored[2] - stored[5] * 0.5
+        geometry_min_z = origin[2] - extent[2]
+        warn("%s: stored bounds %.1f x %.1f x %.1f cm, min_z %.1f cm differ from geometry "
+             "%.1f x %.1f x %.1f cm, min_z %.1f cm; rebuilding mesh" % (
+                 plan["asset_name"], stored[3], stored[4], stored[5], stored_min_z,
+                 size[0], size[1], size[2], geometry_min_z))
+        if not rebuild_mesh_from_lod0(mesh):
+            warn("%s: stored bounds not refreshed: mesh rebuild failed" % plan["asset_name"])
+            return False
+        stored = bounds_snapshot(mesh)
+        if bounds_changed(stored, geometry, BOUNDS_TOLERANCE_CM):
+            warn("%s: stored bounds still %.1f x %.1f x %.1f cm after rebuild, geometry "
+                 "%.1f x %.1f x %.1f cm" % (
+                     plan["asset_name"], stored[3], stored[4], stored[5], size[0], size[1], size[2]))
+            return False
+        log("%s: stored bounds rebuilt from geometry: %.1f x %.1f x %.1f cm, min_z %.1f cm" % (
+            plan["asset_name"], stored[3], stored[4], stored[5], stored[2] - stored[5] * 0.5))
+        return True
+    except Exception as error:  # noqa: BLE001
+        warn("%s: stored bounds refresh failed: %s" % (plan["asset_name"], error))
+        return False
 
 
 def verify_scale_for_plan(plan, mesh):
@@ -1627,7 +1760,9 @@ def main():
                             warn("%s: --fix-scale changed centered weapon bounds "
                                  "(origin %.2f %.2f %.2f -> %.2f %.2f %.2f, "
                                  "size %.2f %.2f %.2f -> %.2f %.2f %.2f)" % (
-                                     plan["asset_name"], *weapon_before, *weapon_after))
+                                     plan["asset_name"],
+                                     *weapon_before[:3], *weapon_after[:3],
+                                     *weapon_before[3:], *weapon_after[3:]))
                             weapons_moved.append(plan["id"])
                             if plan["id"] not in failed:
                                 failed.append(plan["id"])
@@ -1637,7 +1772,9 @@ def main():
                             log("%s: recentered off-center weapon "
                                 "(origin %.2f %.2f %.2f -> %.2f %.2f %.2f, "
                                 "size %.2f %.2f %.2f -> %.2f %.2f %.2f)" % (
-                                    plan["asset_name"], *weapon_before, *weapon_after))
+                                    plan["asset_name"],
+                                    *weapon_before[:3], *weapon_after[:3],
+                                    *weapon_before[3:], *weapon_after[3:]))
                 if skip_save:
                     continue
                 save_static_mesh(mesh)
@@ -1657,26 +1794,38 @@ def main():
 
     if collision_only:
         repaired = 0
-        missing = []
+        failed = []
         for plan in plans:
             if not imported_asset_exists(plan):
-                missing.append(plan["id"])
+                failed.append(plan["id"])
                 continue
             mesh = unreal.EditorAssetLibrary.load_asset(plan["asset_path"])
-            apply_collision(plan, mesh)
-            save_static_mesh(mesh)
+            changed = apply_collision(plan, mesh)
+            # An old collision pass could leave stored bounds larger than the LOD0
+            # geometry, so a collision repair rebuilds the bounds when they differ.
+            stored_before = bounds_snapshot(mesh)
+            bounds_ok = refresh_mesh_bounds(plan, mesh)
+            if bounds_changed(stored_before, bounds_snapshot(mesh)):
+                changed = True
+            if changed:
+                save_static_mesh(mesh)
+            if not bounds_ok:
+                if plan["id"] not in failed:
+                    failed.append(plan["id"])
+                continue
             repaired += 1
-            log("%s: collision repair applied (%s)" % (plan["id"], plan["collision"]))
+            log("%s: collision repair %s (%s)" % (
+                plan["id"], "applied" if changed else "already in place", plan["collision"]))
         summary = [
-            "result: %s" % ("PASS" if not missing else "FAIL"),
-            "collision repair: %d assets, missing: %d%s" % (
-                repaired, len(missing), (" (" + ", ".join(missing) + ")") if missing else ""),
+            "result: %s" % ("PASS" if not failed else "FAIL"),
+            "collision repair: %d assets, failed: %d%s" % (
+                repaired, len(failed), (" (" + ", ".join(failed) + ")") if failed else ""),
         ]
         for line in summary:
             log(line)
         write_log(dry_run)
         log("import log written to " + str(LOG_PATH))
-        return 0 if not missing else 1
+        return 0 if not failed else 1
 
     counts = {"glb": 0, "fbx": 0, "png": 0, "missing": 0, "imported_glb": 0, "imported_fbx": 0, "failed": 0}
     for plan in plans:
