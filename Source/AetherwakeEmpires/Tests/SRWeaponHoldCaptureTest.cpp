@@ -437,6 +437,25 @@ static UStaticMesh* LoadEnemyStaticMeshForRig(const FString& RigName)
 	return Path ? LoadObject<UStaticMesh>(nullptr, Path) : nullptr;
 }
 
+// Every enemy rig is a Meshy remesh with its own UV atlas, and the rig GLB carries the
+// atlas texture baked for those UVs (T_<RigName>_BaseColor, material MI_<RigName>). The
+// static mesh texture does not fit the remesh UVs. The MiniBoss bake comes from its
+// 60k remesh atlas, copied onto the rig UVs, so it matches the other rigs.
+static bool RigUsesBakedTexture(const FString& RigName)
+{
+	return true;
+}
+
+static FString RigMaterialPath(const FString& RigName)
+{
+	return FString(TEXT("/Game/Characters/EnemyRigs/Materials/MI_")) + RigName + TEXT(".MI_") + RigName;
+}
+
+static FString RigBaseColorPath(const FString& RigName)
+{
+	return FString(TEXT("/Game/Characters/EnemyRigs/Textures/T_")) + RigName + TEXT("_BaseColor.T_") + RigName + TEXT("_BaseColor");
+}
+
 struct FEnemyMaterialInfo
 {
 	const UMaterial* Master = nullptr;
@@ -552,7 +571,7 @@ bool ASRWeaponHoldCaptureTest::CheckAllEnemyAssets(FString& OutDetail) const
 			for (int32 SlotIndex = 0; SlotIndex < Slots.Num(); ++SlotIndex)
 			{
 				bool bSlotOk = false;
-				const FString SlotDetail = EnemyMaterialAudit(Slots[SlotIndex].MaterialInterface, StaticMaterial, bSlotOk);
+				const FString SlotDetail = EnemyMaterialAudit(Slots[SlotIndex].MaterialInterface, RigName, StaticMaterial, bSlotOk);
 				if (bSlotOk)
 				{
 					++MaterialsOk;
@@ -615,7 +634,7 @@ FString ASRWeaponHoldCaptureTest::FallbackGunmetalDetail(const ASRWeaponBase* In
 		Color.R, Color.G, Color.B, bGunmetal ? 1 : 0);
 }
 
-FString ASRWeaponHoldCaptureTest::EnemyMaterialAudit(UMaterialInterface* Material, UMaterialInterface* ReferenceMaterial, bool& bOutOk) const
+FString ASRWeaponHoldCaptureTest::EnemyMaterialAudit(UMaterialInterface* Material, const FString& RigName, UMaterialInterface* ReferenceMaterial, bool& bOutOk) const
 {
 	bOutOk = false;
 	if (!Material)
@@ -624,17 +643,31 @@ FString ASRWeaponHoldCaptureTest::EnemyMaterialAudit(UMaterialInterface* Materia
 	}
 	const FEnemyMaterialInfo RigInfo = ReadEnemyMaterialInfo(Material);
 	const FEnemyMaterialInfo RefInfo = ReadEnemyMaterialInfo(ReferenceMaterial);
-	const bool bReferenceOk = ReferenceMaterial && RefInfo.bInstance && RefInfo.bSurfaceMaster && RefInfo.BaseColor != nullptr;
-	const bool bMaterialMatch = ReferenceMaterial && RigInfo.MaterialPath == RefInfo.MaterialPath;
-	const bool bBaseColorMatch = ReferenceMaterial && RigInfo.BaseColor && RefInfo.BaseColor
-		&& RigInfo.BaseColorPath == RefInfo.BaseColorPath;
+	FString ExpectedMaterial = TEXT("none");
+	FString ExpectedBaseColor = TEXT("none");
+	bool bMaterialMatch = false;
+	bool bBaseColorMatch = false;
+	if (RigUsesBakedTexture(RigName))
+	{
+		ExpectedMaterial = FString(TEXT("MI_")) + RigName;
+		ExpectedBaseColor = FString(TEXT("T_")) + RigName + TEXT("_BaseColor");
+		bMaterialMatch = RigInfo.MaterialPath == RigMaterialPath(RigName);
+		bBaseColorMatch = RigInfo.BaseColor && RigInfo.BaseColorPath == RigBaseColorPath(RigName);
+	}
+	else
+	{
+		const bool bReferenceOk = ReferenceMaterial && RefInfo.bInstance && RefInfo.bSurfaceMaster && RefInfo.BaseColor != nullptr;
+		ExpectedMaterial = ReferenceMaterial ? RefInfo.MaterialName : FString(TEXT("none"));
+		ExpectedBaseColor = ReferenceMaterial ? RefInfo.BaseColorName : FString(TEXT("none"));
+		bMaterialMatch = bReferenceOk && RigInfo.MaterialPath == RefInfo.MaterialPath;
+		bBaseColorMatch = bReferenceOk && RigInfo.BaseColor && RigInfo.BaseColorPath == RefInfo.BaseColorPath;
+	}
 	const bool bOk = RigInfo.bInstance && RigInfo.bSurfaceMaster && RigInfo.bSkeletal && RigInfo.Strength >= 0.99f
-		&& bReferenceOk && bMaterialMatch && bBaseColorMatch;
+		&& bMaterialMatch && bBaseColorMatch;
 	bOutOk = bOk;
-	return FString::Printf(TEXT("material=%s staticMaterial=%s materialMatch=%d baseColor=%s staticBaseColor=%s baseColorMatch=%d master=%s skeletal=%d strength=%.2f"),
-		*RigInfo.MaterialName, ReferenceMaterial ? *ReferenceMaterial->GetName() : TEXT("none"),
-		bMaterialMatch ? 1 : 0, *RigInfo.BaseColorName, *RefInfo.BaseColorName, bBaseColorMatch ? 1 : 0,
-		RigInfo.Master ? *RigInfo.Master->GetName() : TEXT("none"), RigInfo.bSkeletal ? 1 : 0, RigInfo.Strength);
+	return FString::Printf(TEXT("material=%s expectedMaterial=%s materialMatch=%d baseColor=%s expectedBaseColor=%s baseColorMatch=%d master=%s skeletal=%d strength=%.2f"),
+		*RigInfo.MaterialName, *ExpectedMaterial, bMaterialMatch ? 1 : 0, *RigInfo.BaseColorName, *ExpectedBaseColor,
+		bBaseColorMatch ? 1 : 0, RigInfo.Master ? *RigInfo.Master->GetName() : TEXT("none"), RigInfo.bSkeletal ? 1 : 0, RigInfo.Strength);
 }
 
 FString ASRWeaponHoldCaptureTest::EnemyMeshMaterialAudit(const USkeletalMeshComponent* Mesh, bool& bOutOk) const
@@ -662,7 +695,7 @@ FString ASRWeaponHoldCaptureTest::EnemyMeshMaterialAudit(const USkeletalMeshComp
 	for (int32 SlotIndex = 0; SlotIndex < NumSlots; ++SlotIndex)
 	{
 		bool bSlotOk = false;
-		const FString SlotDetail = EnemyMaterialAudit(Mesh->GetMaterial(SlotIndex), StaticMaterial, bSlotOk);
+		const FString SlotDetail = EnemyMaterialAudit(Mesh->GetMaterial(SlotIndex), RigName, StaticMaterial, bSlotOk);
 		if (bSlotOk)
 		{
 			++SlotsOk;
@@ -2191,7 +2224,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				const USkeletalMeshComponent* Mesh = E ? E->GetEnemySkeletalMesh() : nullptr;
 				bool bTexturedMaterial = false;
 				const FString MaterialDetail = EnemyMeshMaterialAudit(Mesh, bTexturedMaterial);
-				Check(bTexturedMaterial, FString::Printf(TEXT("%s material and BaseColorMap match its static mesh"), *Label),
+				Check(bTexturedMaterial, FString::Printf(TEXT("%s material and BaseColorMap match its rig mesh"), *Label),
 					MaterialDetail + TEXT(" | ") + Detail);
 				if (!Label.Contains(TEXT("Heavy")))
 				{

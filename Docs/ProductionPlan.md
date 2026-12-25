@@ -898,6 +898,21 @@ tall-cover lean-out firing checks below.
 
 The per-tier reports are `Saved/WeaponHoldCapture_<Tier>Report.txt`.
 
+### Enemy rigs use their own baked texture
+
+Every enemy rig is a Meshy remesh with its own UV atlas, so the static mesh texture does not
+fit it. `Scripts/Python/import_enemy_assets.py` reads the baked base color image from the
+rig GLB and assigns `MI_<RigName>` with `T_<RigName>_BaseColor` to the rig mesh. The enemy
+rig material audit in the hold capture test expects that rig material and base color for
+all 9 rigs.
+
+The MiniBoss rig GLB of 12-23 had no baked texture: the 300k remesh has none, and the 60k
+remesh atlas does not match the rig UVs (UV difference median 0.46). On 12-25 a 2048x2048
+base color was baked for the rig UVs from the MiniBoss 60k remesh texture, placed in
+`Saved/AssetGen/enemy_rigs/alien_robot_miniboss_rigged.glb`, and imported (PASS). The Medium
+and Heavy reruns of 12-25 then gave **FAIL (112 checks, 9 failed)** with the same nine
+reference-hold failures below; the MiniBoss material audit and closeups pass.
+
 A Medium rerun on 12-25 gave **FAIL (112 checks, 9 failed)**, saved in
 `Saved/WeaponHoldCapture_MediumReport.txt`. The nine failed checks are the reference-hold
 checks: Pistol idle, walk and run left-hand gap, and sprint; Rifle right-hand position and

@@ -126,7 +126,7 @@ protected:
 	FVector BodyBoneSignature() const;
 	FVector EnemyBoneSignature(const ASREnemyCharacter* Enemy) const;
 	FString FallbackGunmetalDetail(const ASRWeaponBase* Weapon, bool& bOutGunmetalOk) const;
-	FString EnemyMaterialAudit(UMaterialInterface* Material, UMaterialInterface* ReferenceMaterial, bool& bOutOk) const;
+	FString EnemyMaterialAudit(UMaterialInterface* Material, const FString& RigName, UMaterialInterface* ReferenceMaterial, bool& bOutOk) const;
 	FString EnemyMeshMaterialAudit(const USkeletalMeshComponent* Mesh, bool& bOutOk) const;
 	FString EnemyHoldDetail(const ASREnemyCharacter* Enemy) const;
 	const ASRWeaponBase* GetWeapon() const;
