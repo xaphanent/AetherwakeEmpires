@@ -1,0 +1,426 @@
+#include "Game/SRHUD.h"
+
+#include "AI/SRDifficulty.h"
+#include "CollisionQueryParams.h"
+#include "Cover/SRCoverComponent.h"
+#include "Engine/Canvas.h"
+#include "Engine/World.h"
+#include "Engine/Engine.h"
+#include "Engine/Font.h"
+#include "EngineUtils.h"
+#include "Player/SRMarineCharacter.h"
+#include "SRTunables.h"
+#include "SRTypes.h"
+#include "Station/SRLootCrate.h"
+#include "Station/SRWeaponBench.h"
+#include "Weapons/SRActiveReloadComponent.h"
+#include "Weapons/SRImpactEffect.h"
+#include "Weapons/SRProjectile.h"
+#include "Weapons/SRWeaponBase.h"
+#include "Weapons/SRWeaponCatalog.h"
+#include "Weapons/SRWeaponInventoryComponent.h"
+
+ASRHUD::ASRHUD()
+{
+}
+
+void ASRHUD::DrawHUD()
+{
+	Super::DrawHUD();
+
+	if (!Canvas)
+	{
+		return;
+	}
+
+	const ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(GetOwningPawn());
+	if (!Marine)
+	{
+		return;
+	}
+
+	const float Width = Canvas->SizeX;
+	const float Height = Canvas->SizeY;
+
+	float CrosshairX = Width * 0.5f;
+	float CrosshairY = Height * 0.5f;
+	const ASRWeaponBase* Weapon = Marine->GetEquippedWeapon();
+	const UWorld* World = Marine->GetWorld();
+	if (World)
+	{
+		// The crosshair follows the eye-line bolt, not the offset camera's centre.
+		FRotator AimRotation = Marine->GetControlRotation();
+		AimRotation.Pitch = FRotator::NormalizeAxis(AimRotation.Pitch);
+		AimRotation.Yaw = FRotator::NormalizeAxis(AimRotation.Yaw);
+		AimRotation.Roll = 0.0f;
+		const FVector AimDirection = AimRotation.Vector().GetSafeNormal();
+		const FVector AimOrigin = Marine->GetPawnViewLocation();
+		const float Range = Weapon ? Weapon->GetStats().Range : 12000.0f;
+		const FVector AimEnd = AimOrigin + AimDirection * Range;
+
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(SRHUDCrosshairTrace), true, Marine);
+		if (Weapon)
+		{
+			Params.AddIgnoredActor(Weapon);
+		}
+		for (TActorIterator<ASRProjectile> It(World); It; ++It)
+		{
+			Params.AddIgnoredActor(*It);
+		}
+		for (TActorIterator<ASRImpactEffect> It(World); It; ++It)
+		{
+			Params.AddIgnoredActor(*It);
+		}
+
+		FHitResult AimHit;
+		const FVector AimPoint = World->LineTraceSingleByChannel(AimHit, AimOrigin, AimEnd, ECC_Visibility, Params)
+			? AimHit.ImpactPoint : AimEnd;
+		const FVector ScreenPoint = Project(AimPoint);
+		if (ScreenPoint.X >= 0.0f && ScreenPoint.X <= Width && ScreenPoint.Y >= 0.0f && ScreenPoint.Y <= Height)
+		{
+			CrosshairX = ScreenPoint.X;
+			CrosshairY = ScreenPoint.Y;
+		}
+	}
+
+	DrawCrosshair(CrosshairX, CrosshairY, Marine);
+	DrawStatus(Marine, Width, Height);
+	DrawHints(Width, Height);
+	DrawStationInteraction(Marine, Width, Height);
+
+	if (Marine->IsFlashBlinded())
+	{
+		DrawRect(FLinearColor(1.0f, 1.0f, 1.0f, 0.45f), 0.0f, 0.0f, Width, Height);
+	}
+}
+
+void ASRHUD::DrawCrosshair(float CentreX, float CentreY, const ASRMarineCharacter* Marine)
+{
+	const ASRWeaponBase* Weapon = Marine ? Marine->GetEquippedWeapon() : nullptr;
+	const float Spread = Weapon ? Weapon->GetSpreadDegrees() : 1.4f;
+	const float Gap = FMath::Clamp(4.0f + Spread * 12.0f, 4.0f, 44.0f);
+	const float Length = 8.0f;
+	const FLinearColor Colour(0.92f, 0.95f, 1.0f, 0.85f);
+
+	DrawLine(CentreX - Gap - Length, CentreY, CentreX - Gap, CentreY, Colour, 1.5f);
+	DrawLine(CentreX + Gap, CentreY, CentreX + Gap + Length, CentreY, Colour, 1.5f);
+	DrawLine(CentreX, CentreY - Gap - Length, CentreX, CentreY - Gap, Colour, 1.5f);
+	DrawLine(CentreX, CentreY + Gap, CentreX, CentreY + Gap + Length, Colour, 1.5f);
+
+	const float Dot = (Marine && Marine->IsAiming()) ? 1.0f : 1.5f;
+	DrawLine(CentreX - Dot, CentreY, CentreX + Dot, CentreY, FLinearColor::Red, 2.0f);
+
+	if (Weapon)
+	{
+		const UWorld* World = Weapon->GetWorld();
+		const float HitAge = World ? World->GetTimeSeconds() - Weapon->GetLastHitTime() : 1000.0f;
+		if (HitAge >= 0.0f && HitAge < USRTunables::Get().HitMarkerSeconds)
+		{
+			const float Inner = 4.0f;
+			const float Outer = 12.0f;
+			const FLinearColor HitColour(1.0f, 0.3f, 0.25f, 0.95f);
+			DrawLine(CentreX - Outer, CentreY - Outer, CentreX - Inner, CentreY - Inner, HitColour, 2.0f);
+			DrawLine(CentreX + Inner, CentreY - Inner, CentreX + Outer, CentreY - Outer, HitColour, 2.0f);
+			DrawLine(CentreX - Outer, CentreY + Outer, CentreX - Inner, CentreY + Inner, HitColour, 2.0f);
+			DrawLine(CentreX + Inner, CentreY + Inner, CentreX + Outer, CentreY + Outer, HitColour, 2.0f);
+		}
+	}
+}
+
+void ASRHUD::DrawStatus(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight)
+{
+	if (!Marine)
+	{
+		return;
+	}
+
+	// Health, bottom left.
+	const float HealthFraction = Marine->GetMaxHealth() > 0.0f ? Marine->GetHealth() / Marine->GetMaxHealth() : 0.0f;
+	DrawBar(40.0f, ScreenHeight - 90.0f, 260.0f, 14.0f, HealthFraction, FLinearColor(0.85f, 0.15f, 0.12f));
+	DrawLabel(FString::Printf(TEXT("HULL %d / %d"), FMath::RoundToInt(Marine->GetHealth()), FMath::RoundToInt(Marine->GetMaxHealth())),
+		40.0f, ScreenHeight - 112.0f, FLinearColor(0.9f, 0.9f, 0.9f), 1.0f);
+
+	// Helmet flashlight, battery charge and spare batteries.
+	const float BatteryFraction = Marine->GetFlashlightChargeFraction();
+	const FLinearColor BatteryColour = Marine->IsFlashlightOn()
+		? FLinearColor(0.75f, 0.92f, 1.0f) : FLinearColor(0.35f, 0.4f, 0.45f);
+	DrawBar(40.0f, ScreenHeight - 140.0f, 260.0f, 10.0f, BatteryFraction, BatteryColour);
+	DrawLabel(FString::Printf(TEXT("LIGHT %s   BATTERY %d%%   SPARE x%d"),
+		Marine->IsFlashlightOn() ? TEXT("ON") : TEXT("OFF"),
+		FMath::RoundToInt(BatteryFraction * 100.0f), Marine->GetSpareBatteryCount()),
+		40.0f, ScreenHeight - 162.0f, FLinearColor(0.7f, 0.78f, 0.82f), 1.0f);
+
+	// Armor tier and grenades.
+	const TCHAR* ArmorName = TEXT("Medium");
+	switch (Marine->GetArmorTier())
+	{
+	case ESRArmorTier::Light: ArmorName = TEXT("Light"); break;
+	case ESRArmorTier::Heavy: ArmorName = TEXT("Heavy"); break;
+	default: break;
+	}
+
+	const TCHAR* GrenadeName = TEXT("Frag");
+	switch (Marine->GetSelectedGrenade())
+	{
+	case ESRGrenadeType::Flashbang: GrenadeName = TEXT("Flashbang"); break;
+	case ESRGrenadeType::Smoke: GrenadeName = TEXT("Smoke"); break;
+	default: break;
+	}
+
+	DrawLabel(FString::Printf(TEXT("ARMOR %s   GRENADE %s x%d"), ArmorName, GrenadeName, Marine->GetGrenadeCount()),
+		40.0f, ScreenHeight - 62.0f, FLinearColor(0.75f, 0.78f, 0.8f), 1.0f);
+
+	// Ammo, bottom right.
+	const ASRWeaponBase* Weapon = Marine->GetEquippedWeapon();
+	if (Weapon)
+	{
+		const FString AmmoText = FString::Printf(TEXT("%d / %d"), Weapon->GetCurrentAmmo(), Weapon->GetMagazineSize());
+		DrawLabel(AmmoText, ScreenWidth - 210.0f, ScreenHeight - 112.0f, FLinearColor::White, 1.6f);
+
+		if (Weapon->IsCatalogWeapon())
+		{
+			const FSRWeaponDefinition* Def = SRWeaponCatalog::FindWeapon(Weapon->GetCatalogWeaponId());
+			const FSRHandlingPenalty Penalty = Weapon->GetHandlingPenalty();
+			const FString WeaponName = Def ? Def->DisplayName : Weapon->GetCatalogWeaponId().ToString();
+			const FString Info = FString::Printf(TEXT("%s   NOISE %.0f m   PARTS %d/6%s"), *WeaponName,
+				Weapon->GetStats().NoiseMeters, Weapon->GetEquippedPartCount(),
+				Penalty.TierSteps > 0 ? TEXT("   CROSS-CLASS PENALTY") : TEXT(""));
+			DrawLabel(Info, ScreenWidth - 250.0f, ScreenHeight - 156.0f,
+				Penalty.TierSteps > 0 ? FLinearColor(1.0f, 0.62f, 0.22f) : FLinearColor(0.72f, 0.80f, 0.86f), 0.9f);
+		}
+
+		if (Weapon->IsReloading())
+		{
+			const float Progress = Weapon->GetReloadProgress();
+			DrawBar(ScreenWidth - 250.0f, ScreenHeight - 90.0f, 210.0f, 10.0f, Progress, FLinearColor(0.9f, 0.7f, 0.2f));
+
+			const USRActiveReloadComponent* Reload = Weapon->FindComponentByClass<USRActiveReloadComponent>();
+			const float WindowProgress = Reload ? Reload->GetWindowProgress() : -1.0f;
+			if (WindowProgress >= 0.0f)
+			{
+				DrawLabel(TEXT("RELOAD!"), ScreenWidth - 250.0f, ScreenHeight - 132.0f, FLinearColor(0.3f, 1.0f, 0.4f), 1.3f);
+				DrawBar(ScreenWidth - 250.0f, ScreenHeight - 76.0f, 210.0f, 5.0f, 1.0f - WindowProgress, FLinearColor(0.3f, 1.0f, 0.4f));
+			}
+		}
+		else if (Weapon->GetActiveReloadPhase() == ESRActiveReloadPhase::Finished)
+		{
+			DrawLabel(TEXT("PERFECT"), ScreenWidth - 250.0f, ScreenHeight - 132.0f, FLinearColor(0.3f, 1.0f, 0.4f), 1.2f);
+		}
+	}
+
+	// Enemy difficulty, top right.
+	if (const UWorld* World = Marine->GetWorld())
+	{
+		if (const USRDifficultySubsystem* Difficulty = World->GetSubsystem<USRDifficultySubsystem>())
+		{
+			const TCHAR* DifficultyName = TEXT("Medium");
+			switch (Difficulty->GetDifficultyMode())
+			{
+			case ESRDifficultyMode::Easy: DifficultyName = TEXT("Easy"); break;
+			case ESRDifficultyMode::Hard: DifficultyName = TEXT("Hard"); break;
+			case ESRDifficultyMode::Nightmare: DifficultyName = TEXT("Nightmare"); break;
+			default: break;
+			}
+			DrawLabel(FString::Printf(TEXT("DIFFICULTY %s"), DifficultyName),
+				ScreenWidth - 240.0f, 40.0f, FLinearColor(0.85f, 0.78f, 0.5f), 1.0f);
+		}
+	}
+
+	// Cover state, centre top. The harnesses read DrawnCoverLabel, so this is the one place
+	// that names the label.
+	const TCHAR* CoverText = Marine->GetCoverComponent()
+		? ASRHUD::GetCoverLabel(Marine->GetCoverComponent()->GetCoverState()) : TEXT("");
+	DrawnCoverLabel = CoverText;
+	if (CoverText[0] != 0)
+	{
+		DrawLabel(CoverText, ScreenWidth * 0.5f - 50.0f, 40.0f, FLinearColor(0.85f, 0.9f, 1.0f), 1.2f);
+	}
+}
+
+const TCHAR* ASRHUD::GetCoverLabel(ESRCoverState State)
+{
+	switch (State)
+	{
+	case ESRCoverState::InCover:
+		// Every cover piece, low cover or wall, puts the Marine in the low-ready crouch
+		// behind the face, so the label always names that stance.
+		return TEXT("LOW COVER");
+	case ESRCoverState::Vaulting:
+		return TEXT("VAULTING");
+	case ESRCoverState::CoverToCover:
+		return TEXT("MOVING UP");
+	default:
+		return TEXT("");
+	}
+}
+
+void ASRHUD::DrawHints(float ScreenWidth, float ScreenHeight)
+{
+	const FString Hints = TEXT("WASD move  |  MOUSE look  |  LMB fire  |  RMB aim  |  R reload (press again in the green window)  |  SPACE cover / vault / jump  |  SHIFT sprint  |  CTRL slide or roll  |  C crouch  |  G throw grenade (hold to cook)  |  X cycle grenade  |  E/Z catalog weapon  |  1-6 cycle mod slot  |  V upgrade part  |  F flashlight  |  T spawn enemy  |  Y cycle difficulty");
+	DrawLabel(Hints, 40.0f, ScreenHeight - 30.0f, FLinearColor(0.55f, 0.58f, 0.6f), 0.9f);
+}
+
+void ASRHUD::DrawStationInteraction(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight)
+{
+	if (!Marine)
+	{
+		return;
+	}
+	if (Marine->IsWeaponBenchOpen())
+	{
+		DrawBenchPanel(Marine, ScreenWidth, ScreenHeight);
+		return;
+	}
+
+	const float NoticeRemaining = Marine->GetStationNoticeRemaining();
+	if (NoticeRemaining > 0.0f)
+	{
+		const float Alpha = FMath::Clamp(NoticeRemaining / 0.5f, 0.0f, 1.0f);
+		DrawLabel(Marine->GetStationNotice(), ScreenWidth * 0.5f - 300.0f, 92.0f,
+			FLinearColor(1.0f, 0.84f, 0.42f, Alpha), 1.05f);
+	}
+
+	if (const ASRWeaponBench* Bench = Marine->GetNearbyWeaponBench())
+	{
+		if (FVector::DistSquared(Marine->GetActorLocation(), Bench->GetActorLocation())
+			<= FMath::Square(ASRWeaponBench::InteractRadiusCm + 40.0f))
+		{
+			DrawLabel(TEXT("[B] WEAPON BENCH - SWAP, UPGRADE AND SCRAP PARTS"),
+				ScreenWidth * 0.5f - 260.0f, ScreenHeight * 0.60f, FLinearColor(1.0f, 0.82f, 0.36f), 1.15f);
+		}
+	}
+	if (const ASRLootCrate* Crate = Marine->GetNearbyLootCrate())
+	{
+		if (!Crate->IsOpened()
+			&& FVector::DistSquared(Marine->GetActorLocation(), Crate->GetActorLocation())
+				<= FMath::Square(ASRLootCrate::InteractRadiusCm + 40.0f))
+		{
+			DrawLabel(FString::Printf(TEXT("[E] SEARCH %s - PARTS AND WEAPONS"), *Crate->GetCrateLabel().ToUpper()),
+				ScreenWidth * 0.5f - 220.0f, ScreenHeight * 0.56f, FLinearColor(1.0f, 0.82f, 0.36f), 1.1f);
+		}
+	}
+}
+
+void ASRHUD::DrawBenchPanel(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight)
+{
+	if (!Marine)
+	{
+		return;
+	}
+	const float PanelX = 50.0f;
+	const float PanelY = 118.0f;
+	const float PanelW = 760.0f;
+	const float PanelH = 466.0f;
+	DrawRect(FLinearColor(0.02f, 0.03f, 0.05f, 0.90f), PanelX, PanelY, PanelW, PanelH);
+	DrawRect(FLinearColor(0.85f, 0.58f, 0.16f, 0.95f), PanelX, PanelY, PanelW, 3.0f);
+
+	const USRWeaponInventoryComponent* Inventory = Marine->GetWeaponInventory();
+	const ASRWeaponBase* Weapon = Marine->GetEquippedWeapon();
+	const int32 Alloy = Inventory ? Inventory->GetAlloy() : 0;
+	const int32 LooseCount = Inventory ? Inventory->GetPartCount() : 0;
+	const int32 MaxParts = Inventory ? Inventory->GetMaxParts() : 0;
+
+	float X = PanelX + 22.0f;
+	float Y = PanelY + 14.0f;
+	const FLinearColor White(0.90f, 0.94f, 0.98f);
+	const FLinearColor Gold(1.0f, 0.80f, 0.32f);
+	const FLinearColor Dim(0.66f, 0.72f, 0.78f);
+
+	DrawLabel(TEXT("WEAPON BENCH"), X, Y, Gold, 1.45f);
+	DrawLabel(FString::Printf(TEXT("ALLOY %d   LOOSE %d / %d"), Alloy, LooseCount, MaxParts),
+		PanelX + 540.0f, Y + 5.0f, Gold, 1.0f);
+	Y += 34.0f;
+
+	FString WeaponName = Weapon ? Weapon->GetName() : FString(TEXT("NO WEAPON"));
+	if (Weapon && Weapon->IsCatalogWeapon())
+	{
+		if (const FSRWeaponDefinition* Def = SRWeaponCatalog::FindWeapon(Weapon->GetCatalogWeaponId()))
+		{
+			WeaponName = Def->DisplayName;
+		}
+	}
+	DrawLabel(FString::Printf(TEXT("WEAPON: %s   [Q] SWITCH"), *WeaponName), X, Y, White, 1.0f);
+	Y += 26.0f;
+
+	const int32 SelectedSlot = Marine->GetBenchSelectedSlot();
+	for (int32 Index = 0; Index < SRWeaponCatalog::NumModSlots; ++Index)
+	{
+		const ESRWeaponModSlot Slot = SRWeaponCatalog::SlotFromIndex(Index);
+		const FSRPartInstance* Part = Weapon ? Weapon->GetEquippedPart(Slot) : nullptr;
+		FString PartText = TEXT("-- EMPTY --");
+		if (Part)
+		{
+			const FSRPartDefinition* Def = SRWeaponCatalog::FindPart(Part->PartId);
+			PartText = FString::Printf(TEXT("%s [%s] LV%d"),
+				Def ? *Def->DisplayName : *Part->PartId.ToString(),
+				Def ? *SRWeaponCatalog::GetRarityName(Def->Rarity) : TEXT("?"), Part->UpgradeLevel);
+		}
+		const bool bSelected = Index == SelectedSlot;
+		DrawLabel(FString::Printf(TEXT("%s %d  %s: %s"), bSelected ? TEXT(">") : TEXT(" "), Index + 1,
+			*SRWeaponCatalog::GetSlotName(Slot).ToUpper(), *PartText),
+			X, Y, bSelected ? Gold : White, 1.0f);
+		Y += 22.0f;
+	}
+
+	Y += 6.0f;
+	DrawRect(FLinearColor(0.45f, 0.50f, 0.56f, 0.7f), X, Y, PanelW - 44.0f, 1.0f);
+	Y += 10.0f;
+	DrawLabel(FString::Printf(TEXT("LOOSE PARTS (%d)   [F] NEXT LOOSE PART"), LooseCount), X, Y, FLinearColor(0.70f, 0.90f, 1.0f), 1.0f);
+	Y += 24.0f;
+
+	const FSRPartInstance* Loose = Inventory ? Inventory->FindPart(Marine->GetBenchSelectedLooseSerial()) : nullptr;
+	if (Loose)
+	{
+		const FSRPartDefinition* Def = SRWeaponCatalog::FindPart(Loose->PartId);
+		const FString PartName = Def ? Def->DisplayName : Loose->PartId.ToString();
+		const int32 NextCost = Loose->UpgradeLevel < SRWeaponCatalog::MaxUpgradeLevel
+			? SRWeaponCatalog::GetUpgradeCost(Loose->UpgradeLevel + 1) : 0;
+		const int32 ScrapYield = Def ? SRWeaponCatalog::GetScrapYield(Def->Rarity) : 0;
+		DrawLabel(FString::Printf(TEXT("> %s [%s] LV%d   UPGRADE %s   SCRAP +%d ALLOY"),
+			*PartName, Def ? *SRWeaponCatalog::GetRarityName(Def->Rarity) : TEXT("?"), Loose->UpgradeLevel,
+			NextCost > 0 ? *FString::Printf(TEXT("(%d ALLOY)"), NextCost) : TEXT("(MAX)"), ScrapYield),
+			X, Y, Gold, 0.95f);
+	}
+	else
+	{
+		DrawLabel(TEXT("> NO LOOSE PARTS IN INVENTORY"), X, Y, Dim, 1.0f);
+	}
+	Y += 28.0f;
+
+	int32 FittedCost = 0;
+	if (Weapon)
+	{
+		if (const FSRPartInstance* Fitted = Weapon->GetEquippedPart(SRWeaponCatalog::SlotFromIndex(SelectedSlot)))
+		{
+			if (Fitted->UpgradeLevel < SRWeaponCatalog::MaxUpgradeLevel)
+			{
+				FittedCost = SRWeaponCatalog::GetUpgradeCost(Fitted->UpgradeLevel + 1);
+			}
+		}
+	}
+	DrawLabel(FString::Printf(TEXT("[V] UPGRADE FITTED PART %s    [U] UPGRADE LOOSE    [G] SCRAP LOOSE"),
+		FittedCost > 0 ? *FString::Printf(TEXT("(%d ALLOY)"), FittedCost) : TEXT("(FULL OR EMPTY)")),
+		X, Y, White, 0.95f);
+	Y += 22.0f;
+	DrawLabel(TEXT("[1-6] SELECT SLOT   [E/Z] SWAP PART   [Q] SWITCH WEAPON   [F] NEXT LOOSE   [B] CLOSE"),
+		X, Y, Dim, 0.9f);
+	Y += 26.0f;
+
+	if (Marine->GetStationNoticeRemaining() > 0.0f)
+	{
+		DrawLabel(Marine->GetStationNotice(), X, Y, FLinearColor(1.0f, 0.86f, 0.48f), 0.95f);
+	}
+}
+
+void ASRHUD::DrawBar(float X, float Y, float Width, float Height, float Fraction, const FLinearColor& FillColour)
+{
+	const float ClampedFraction = FMath::Clamp(Fraction, 0.0f, 1.0f);
+	DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.55f), X, Y, Width, Height);
+	DrawRect(FillColour, X, Y, Width * ClampedFraction, Height);
+}
+
+void ASRHUD::DrawLabel(const FString& Text, float X, float Y, const FLinearColor& Colour, float Scale)
+{
+	UFont* Font = GEngine ? GEngine->GetMediumFont() : nullptr;
+	DrawText(Text, Colour, X, Y, Font, Scale, false);
+}
