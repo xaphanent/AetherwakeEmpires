@@ -49,6 +49,7 @@ protected:
 	bool IsFreeSegment(const FVector& From, const FVector& To) const;
 	bool BuildWalkPath(const FVector& TargetPoint);
 	void SteerAlongPath(float& WalkedCm);
+	void CheckHostMatch(bool bOpen, const FString& Step);
 	void Finish();
 
 	UPROPERTY()
@@ -64,7 +65,6 @@ protected:
 	TArray<FVector> PathPoints;
 	TArray<FString> Results;
 	FVector DoorCentre = FVector::ZeroVector;
-	FVector StandPoint = FVector::ZeroVector;
 	FVector AwayPoint = FVector::ZeroVector;
 	FVector LastPosition = FVector::ZeroVector;
 	float DoorClosedZ = 0.0f;

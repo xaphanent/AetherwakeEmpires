@@ -20,14 +20,28 @@
 
 namespace
 {
-	constexpr float WalkPawnRadius = 34.0f;
-	constexpr float WalkPawnHalfHeight = 88.0f;
-	constexpr float WalkPawnZ = 100.0f;
+	constexpr float ObserverWalkPawnRadius = 34.0f;
+	constexpr float ObserverWalkPawnHalfHeight = 88.0f;
+	constexpr float ObserverWalkPawnZ = 100.0f;
 	/** The client stops this far from the door centre, inside the 380 cm open range. */
 	constexpr float WalkStandDistanceCm = 260.0f;
 	constexpr float WalkArriveToleranceCm = 40.0f;
 	constexpr float WalkToDoorTimeoutS = 45.0f;
 	constexpr float WalkAwayTimeoutS = 20.0f;
+
+	/** True when the corridor joins room A and room B, on any of its room slots. */
+	bool CorridorJoins(const SRStation::FCorridor& Corridor, int32 RoomA, int32 RoomB)
+	{
+		const int32 Rooms[3] = { Corridor.RoomA, Corridor.RoomB, Corridor.RoomC };
+		bool bHasA = false;
+		bool bHasB = false;
+		for (const int32 Room : Rooms)
+		{
+			bHasA = bHasA || Room == RoomA;
+			bHasB = bHasB || Room == RoomB;
+		}
+		return bHasA && bHasB;
+	}
 }
 
 ASRStationDoorWalkObserver::ASRStationDoorWalkObserver()
@@ -119,7 +133,7 @@ bool ASRStationDoorWalkObserver::IsFreeSegment(const FVector& From, const FVecto
 	}
 	FHitResult Hit;
 	return !World->SweepSingleByChannel(Hit, From, To, FQuat::Identity, ECC_Pawn,
-		FCollisionShape::MakeCapsule(WalkPawnRadius, WalkPawnHalfHeight), Params);
+		FCollisionShape::MakeCapsule(ObserverWalkPawnRadius, ObserverWalkPawnHalfHeight), Params);
 }
 
 bool ASRStationDoorWalkObserver::BuildWalkPath(const FVector& TargetPoint)
@@ -148,10 +162,7 @@ bool ASRStationDoorWalkObserver::BuildWalkPath(const FVector& TargetPoint)
 	}
 	for (const SRStation::FCorridor& Corridor : Layout.Corridors)
 	{
-		const bool bJoins = (Corridor.RoomA == BridgeIndex && (Corridor.RoomB == MedicalIndex || Corridor.RoomC == MedicalIndex))
-			|| (Corridor.RoomB == BridgeIndex && (Corridor.RoomA == MedicalIndex || Corridor.RoomC == MedicalIndex))
-			|| (Corridor.RoomC == BridgeIndex && (Corridor.RoomA == MedicalIndex || Corridor.RoomB == MedicalIndex));
-		if (!bJoins)
+		if (!CorridorJoins(Corridor, BridgeIndex, MedicalIndex))
 		{
 			continue;
 		}
@@ -176,7 +187,7 @@ bool ASRStationDoorWalkObserver::BuildWalkPath(const FVector& TargetPoint)
 	auto CentreOf = [](const FIntPoint& Cell)
 	{
 		return FVector(SRStation::CellToWorld(Cell.X) + SRStation::CellCm * 0.5f,
-			SRStation::CellToWorld(Cell.Y) + SRStation::CellCm * 0.5f, WalkPawnZ);
+			SRStation::CellToWorld(Cell.Y) + SRStation::CellCm * 0.5f, ObserverWalkPawnZ);
 	};
 	auto NearestCell = [&Allowed, &CentreOf](const FVector& Point)
 	{
@@ -322,11 +333,7 @@ void ASRStationDoorWalkObserver::Tick(float DeltaSeconds)
 		int32 CorridorIndex = INDEX_NONE;
 		for (int32 Index = 0; Index < Layout.Corridors.Num(); ++Index)
 		{
-			const SRStation::FCorridor& Corridor = Layout.Corridors[Index];
-			const bool bJoinsBridgeAndMedical =
-				(Corridor.RoomA == BridgeIndex && Corridor.RoomB == MedicalIndex)
-				|| (Corridor.RoomA == MedicalIndex && Corridor.RoomB == BridgeIndex);
-			if (bJoinsBridgeAndMedical)
+			if (CorridorJoins(Layout.Corridors[Index], BridgeIndex, MedicalIndex))
 			{
 				CorridorIndex = Index;
 				break;
@@ -345,7 +352,7 @@ void ASRStationDoorWalkObserver::Tick(float DeltaSeconds)
 		const FVector BridgeMin = SRStation::WorldMin(Layout.Rooms[BridgeIndex].Cells);
 		const FVector BridgeMax = SRStation::WorldMax(Layout.Rooms[BridgeIndex].Cells);
 		BridgeSign = ((BridgeMin.X + BridgeMax.X) * 0.5f) >= DoorCentre.X ? 1.0f : -1.0f;
-		StandPoint = FVector(DoorCentre.X + BridgeSign * WalkStandDistanceCm, DoorCentre.Y, WalkPawnZ);
+		const FVector StandPoint(DoorCentre.X + BridgeSign * WalkStandDistanceCm, DoorCentre.Y, ObserverWalkPawnZ);
 		if (USRStationAudioComponent* Audio = Generator->GetStationAudio())
 		{
 			OpenCuesAtStart = Audio->GetAirlockDoorOpenCount();
@@ -375,7 +382,7 @@ void ASRStationDoorWalkObserver::Tick(float DeltaSeconds)
 		DoorWaypointCount = PathPoints.Num();
 		// Walk back to the corridor cell centre next to the stand point: 500 cm from the door.
 		AwayPoint = PathPoints.Num() >= 2 ? PathPoints[PathPoints.Num() - 2]
-			: FVector(DoorCentre.X + BridgeSign * 800.0f, DoorCentre.Y, WalkPawnZ);
+			: FVector(DoorCentre.X + BridgeSign * 800.0f, DoorCentre.Y, ObserverWalkPawnZ);
 		WalkedToDoorCm = 0.0f;
 		LastPosition = StartLoc;
 		UE_LOG(LogAetherwakeEmpires, Warning,
@@ -462,17 +469,7 @@ void ASRStationDoorWalkObserver::Tick(float DeltaSeconds)
 			Check(bOk, TEXT("client plays the airlock open cue"),
 				FString::Printf(TEXT("open cues %d to %d, close cues %d, last event '%s', waveform samples %d, cue seen %.2f s after the door opened"),
 					OpenCuesAtStart, OpenCues, CloseCues, *Last, Samples, PhaseTime));
-			const float ClientAlpha = Generator->GetAirlockDoorOpenAlpha(0);
-			const int32 HostOpen = HostTest ? HostTest->GetHostOpenCues() : -1;
-			const int32 HostClose = HostTest ? HostTest->GetHostCloseCues() : -1;
-			const FString HostLast = HostTest ? HostTest->GetHostLastCue() : FString(TEXT("none"));
-			const float HostAlpha = HostTest ? HostTest->GetHostDoorAlpha() : -1.0f;
-			const int32 HostStage = HostTest ? HostTest->GetHostStage() : -1;
-			const bool bMatch = HostTest && HostStage >= 1 && HostAlpha >= 0.99f && ClientAlpha >= 0.99f
-				&& HostOpen == OpenCues && HostClose == CloseCues && HostLast == Last && Last == TEXT("AirlockDoorOpen");
-			Check(bMatch, TEXT("client door and open cue match the host"),
-				FString::Printf(TEXT("client open %.2f, host open %.2f; client cues open %d close %d, host cues open %d close %d; client last '%s', host last '%s', host stage %d"),
-					ClientAlpha, HostAlpha, OpenCues, CloseCues, HostOpen, HostClose, *Last, *HostLast, HostStage));
+			CheckHostMatch(true, TEXT("client door and open cue match the host"));
 			PathPoints.Reset();
 			PathPoints.Add(AwayPoint);
 			PathIndex = 0;
@@ -556,17 +553,7 @@ void ASRStationDoorWalkObserver::Tick(float DeltaSeconds)
 			Check(bOk, TEXT("client plays the airlock close cue"),
 				FString::Printf(TEXT("close cues %d to %d, open cues %d, last event '%s', waveform samples %d, cue seen %.2f s after the door closed"),
 					CloseCuesAtStart, CloseCues, OpenCues, *Last, Samples, PhaseTime));
-			const float ClientAlpha = Generator->GetAirlockDoorOpenAlpha(0);
-			const int32 HostOpen = HostTest ? HostTest->GetHostOpenCues() : -1;
-			const int32 HostClose = HostTest ? HostTest->GetHostCloseCues() : -1;
-			const FString HostLast = HostTest ? HostTest->GetHostLastCue() : FString(TEXT("none"));
-			const float HostAlpha = HostTest ? HostTest->GetHostDoorAlpha() : -1.0f;
-			const int32 HostStage = HostTest ? HostTest->GetHostStage() : -1;
-			const bool bMatch = HostTest && HostStage >= 2 && HostAlpha <= 0.001f && ClientAlpha <= 0.001f
-				&& HostOpen == OpenCues && HostClose == CloseCues && HostLast == Last && Last == TEXT("AirlockDoorClose");
-			Check(bMatch, TEXT("client door and close cue match the host"),
-				FString::Printf(TEXT("client open %.2f, host open %.2f; client cues open %d close %d, host cues open %d close %d; client last '%s', host last '%s', host stage %d"),
-					ClientAlpha, HostAlpha, OpenCues, CloseCues, HostOpen, HostClose, *Last, *HostLast, HostStage));
+			CheckHostMatch(false, TEXT("client door and close cue match the host"));
 			Phase = EPhase::Done;
 			PhaseTime = 0.0f;
 		}
@@ -577,6 +564,29 @@ void ASRStationDoorWalkObserver::Tick(float DeltaSeconds)
 	{
 		Finish();
 	}
+}
+
+void ASRStationDoorWalkObserver::CheckHostMatch(bool bOpen, const FString& Step)
+{
+	USRStationAudioComponent* Audio = Generator->GetStationAudio();
+	const float ClientAlpha = Generator->GetAirlockDoorOpenAlpha(0);
+	const int32 OpenCues = Audio ? Audio->GetAirlockDoorOpenCount() : -1;
+	const int32 CloseCues = Audio ? Audio->GetAirlockDoorCloseCount() : -1;
+	const FString Last = Audio ? Audio->GetLastEventName() : FString(TEXT("none"));
+	const int32 HostStage = HostTest ? HostTest->GetHostStage() : -1;
+	const int32 HostOpen = HostTest ? HostTest->GetHostOpenCues() : -1;
+	const int32 HostClose = HostTest ? HostTest->GetHostCloseCues() : -1;
+	const FString HostLast = HostTest ? HostTest->GetHostLastCue() : FString(TEXT("none"));
+	const float HostAlpha = HostTest ? HostTest->GetHostDoorAlpha() : -1.0f;
+	const bool bDoorState = bOpen
+		? (HostAlpha >= 0.99f && ClientAlpha >= 0.99f)
+		: (HostAlpha <= 0.001f && ClientAlpha <= 0.001f);
+	const TCHAR* ExpectedCue = bOpen ? TEXT("AirlockDoorOpen") : TEXT("AirlockDoorClose");
+	const bool bMatch = HostTest && HostStage >= (bOpen ? 1 : 2) && bDoorState
+		&& HostOpen == OpenCues && HostClose == CloseCues && HostLast == Last && Last == ExpectedCue;
+	Check(bMatch, Step,
+		FString::Printf(TEXT("client open %.2f, host open %.2f; client cues open %d close %d, host cues open %d close %d; client last '%s', host last '%s', host stage %d"),
+			ClientAlpha, HostAlpha, OpenCues, CloseCues, HostOpen, HostClose, *Last, *HostLast, HostStage));
 }
 
 void ASRStationDoorWalkObserver::Finish()
