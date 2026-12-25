@@ -1309,10 +1309,10 @@ The seed check runs 100 seeds, tests every layout, then builds one kit and tests
 Last run: **PASS (35 checks, 0 failed)**, report `Saved/StationSeedReport.txt`. Bridge,
 Engineering, Medical and Hangar in 100 of 100 seeds; 6 to 8 rooms per seed (mean 6.81); 26 to
 42 cover pieces per seed (mean 32.26); no nav, cover or corridor violation over 100 seeds. Seed
-100 has 6 rooms, 4 corridors and 28 cover pieces. The kit built 149 collision parts for seed
-100 (75 walls, 28 cover, 46 floor and ceiling), no wall blocks a door, all 9 doorways are
-336 cm wide with headers at 450 cm clear height, and all 481 corridors pass 7,432 floor,
-ceiling and closed side wall checks over 100 seeds with 0 missing. The shell counts
+100 has 6 rooms, 4 corridors and 28 cover pieces. The kit built 158 collision parts for seed
+100 (75 walls and 9 header cubes, 28 cover, 46 floor and ceiling), no wall blocks a door, all 9
+doorways are 336 cm wide with headers at 450 cm clear height, and all 481 corridors pass 7,432
+floor, ceiling and closed side wall checks over 100 seeds with 0 missing. The shell counts
 are cell-based: floor and ceiling per corridor cell, closed side walls on closed cell edges, and
 4 checks for a straight corridor. The self-test checks both side walls of an X corridor and both
 side walls of a Y corridor fail separately, and checks that a wall across a vertical doorway and
@@ -1350,7 +1350,7 @@ The corporate capture runs the same corridor audit with corporate lighting and c
 .\Scripts\run_station_corporate_capture.ps1
 ```
 
-Last run: **0 audit failures**; 32 frames, 19 visual corridor meshes, 582 room panels, 157
+Last run: **0 audit failures**; 32 frames, 19 visual corridor meshes, 582 room panels, 158
 collision parts, and the door-frame LOD0 clear opening measured 336.0 x 450.0 cm with 0.00 cm
 error. The airlock blast door audit passes 1/1: the closed door blocks pawns, projectiles and aim
 traces, the door opens 430.0 cm with collision off while open, it closes with 0.00 cm error and
@@ -1435,18 +1435,18 @@ input:
 .\Scripts\run_station_walk_test.ps1
 ```
 
-Last run: **17 of 17 PASS** on seed 100. The generator placed 37 lights: all 6 rooms and all 4
-corridors hold a light. The Marine followed the 5,257 cm path from Bridge to Hangar, walked
-5,188 cm and arrived 75 cm from the Hangar centre in 12.2 s. The check then sweeps the Marine
-capsule into the fully closed airlock blast door from the Bridge side. The capsule stopped at
-X -4192.13 cm after 362 cm of the 620 cm sweep, hit the station generator while the door was
-0.00 open, and stayed blocked when the door was 0.25 open (X -4192.13 to -4192.49 cm). Once the
-door reached 0.99 open, the same sweep passed to X -4450 cm with no hit. The Marine then walked
-the 2500 cm Medical-Bridge corridor from door to door (2,750 cm in 6.5 s with no outside
-samples) past the airlock blast door, which opened for the Marine and closed behind him. He then
-fired one bolt (ammo 16 to 15) back down the corridor axis. The bolt flew 1,339 cm inside the
-corridor and hit the closed blast door at X -4238.75 cm (door centre X -4250 cm), with 0 far room
-samples and the door closed at fire and at hit.
+Last run: **PASS (20 checks, 0 failed)** on seed 100. The generator placed 37 lights: all 6
+rooms and all 4 corridors hold a light. The Marine followed the 5,278 cm path from Bridge to
+Hangar, walked 5,215 cm and arrived 75 cm from the Hangar centre in 12.3 s. The check then
+sweeps the Marine capsule into the fully closed airlock blast door from the Bridge side. The
+capsule stopped at X -4192.13 cm after 362 cm of the 620 cm sweep, hit the station generator
+while the door was 0.00 open, and stayed blocked when the door was 0.25 open (X -4192.13 to
+-4192.49 cm). Once the door reached 0.99 open, the same sweep passed to X -4450 cm with no
+hit. The Marine then walked the 2500 cm Medical-Bridge corridor from door to door (2,750 cm
+in 6.5 s with no outside samples) past the airlock blast door, which opened for the Marine and
+closed behind him. He then fired one bolt (ammo 16 to 15) back down the corridor axis. The
+bolt flew 1,339 cm inside the corridor and hit the closed blast door at X -4238.75 cm (door
+centre X -4250 cm), with 0 far room samples and the door closed at fire and at hit.
 
 A violation here is a layout or geometry rule, not a navmesh result. Nav counts a room overlap, a
 sealed shared wall, a corridor through a room, a room with no door, a door narrower than 200 cm, a
@@ -1471,8 +1471,8 @@ vertical doorway and a horizontal doorway, so a wall across either clear opening
 The seed check measures every seed 100 doorway gap and header height. Last run: **PASS** on
 9 doorways, 336 cm wide with 0.00 cm stop error and headers at 450 cm with 0.00 cm error. The
 corridor capture probe reads the door-frame mesh LOD0 triangles and confirms the visible clear
-opening is 336.0 x 450.0 cm with 0.00 cm error. The seed 100 kit holds 157 collision parts:
-84 walls (75 wall pieces plus the 9 header cubes), 27 cover pieces and 46 floor and ceiling boxes.
+opening is 336.0 x 450.0 cm with 0.00 cm error. The seed 100 kit holds 158 collision parts:
+84 walls (75 wall pieces plus the 9 header cubes), 28 cover pieces and 46 floor and ceiling boxes.
 
 The airlock blast door in the live corridor cell blocks pawns, projectiles and aim traces while it
 is closed, and its collision turns off while it is fully open. The host checks every player pawn
@@ -1482,9 +1482,9 @@ sweeps the Marine capsule into the fully closed blast door at X -4192.13 cm (362
 sweep), checks that the door still blocks at 0.25 open (X -4192.13 to -4192.49 cm), and checks
 that the same sweep passes to X -4450 cm once the door is 0.99 open.
 
-Last checked: seed **PASS (31 checks, 0 failed)**, walk **PASS (17 of 17)**, atmosphere
-**PASS (26 checks, 0 failed)**, corridor capture **0 audit failures**, and corporate capture
-**0 audit failures**.
+Last checked: seed **PASS (35 checks, 0 failed)**, walk **PASS (20 checks, 0 failed)**,
+atmosphere **PASS (26 checks, 0 failed)**, corridor capture **0 audit failures**, and
+corporate capture **0 audit failures**.
 
 Run `Scripts/run_station_seeds.ps1`, `Scripts/run_station_walk_test.ps1`,
 `Scripts/run_station_atmosphere_test.ps1`, `Scripts/run_station_corridor_capture.ps1`, and
