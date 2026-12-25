@@ -970,14 +970,62 @@ remesh atlas does not match the rig UVs (UV difference median 0.46). On 12-25 a 
 base color was baked for the rig UVs from the MiniBoss 60k remesh texture, placed in
 `Saved/AssetGen/enemy_rigs/alien_robot_miniboss_rigged.glb`, and imported (PASS). The Medium
 and Heavy reruns of 12-25 then gave **FAIL (112 checks, 9 failed)** with the same nine
-reference-hold failures below; the MiniBoss material audit and closeups pass.
+reference-hold failures listed below; the MiniBoss material audit and closeups pass. The nine
+failures were fixed later on 12-25 (see the reference holds note below).
 
-A Medium rerun on 12-25 gave **FAIL (112 checks, 9 failed)**, saved in
-`Saved/WeaponHoldCapture_MediumReport.txt`. The nine failed checks are the reference-hold
-checks: Pistol idle, walk and run left-hand gap, and sprint; Rifle right-hand position and
-walk and run support-hand gap; Shotgun idle and sprint; Sniper idle and sprint. The Light and
-Heavy runs of 12-24 gave the same **FAIL (112 checks, 9 failed)**, saved in
-`Saved/WeaponHoldCapture_LightReport.txt` and `Saved/WeaponHoldCapture_HeavyReport.txt`.
+Reference holds fixed (12-25). The nine failed checks were Pistol idle, walk and run
+left-hand gap, and sprint; Rifle right-hand position and walk and run support-hand gap;
+Shotgun idle and sprint; Sniper idle and sprint. The cause was the hold clips, not the check
+limits: the limits were not changed. The old clips did not match the design references. The
+Pistol idle and sprint clips still put the left hand on the grip (left palm gap 0.0 cm; the
+one-handed hold needs 8 cm or more) and the sprint grip put the pistol 24.2 cm below the
+chest bone (limit -20 cm). The Shotgun and Sniper idle and sprint clips pointed straight
+ahead (forward dot 1.00) instead of across the body; the Sniper sat 9.3 cm below the chest
+bone (a low carry needs -15 cm or less) with the muzzle only 0.10 down (limit -0.15). The
+Rifle run clip left the left hand off the rifle (support gap 16.87 cm; limit 4.5 cm) because
+the 0.16 m rifle hold sat on the magazine well of the long rifle body.
+
+`edit_weapon_holds.js` now leaves the left arm free at the side for `Pistol_Idle` and
+`Pistol_Run` (`PISTOL_FREE_LEFT`) and raises the `Pistol_Run` grip to `[-0.05, -0.13, 0.12]`
+(3 cm higher, so the Heavy chest bone keeps the pistol in the chest band). `Pistol_Walk` and
+`Pistol_Backpedal` keep the two-hand wrap. The Shotgun and Sniper idle and sprint clips are
+the new `FAMILY_HOLD_CLIPS`: the weapon follows the line from the right wrist to the left
+wrist along `dir` for `d = 0.20` m (Shotgun `dir [0.90, 0.28, 0.34]`, Sniper
+`dir [0.82, -0.28, 0.50]`), so the Shotgun lies across the chest and the Sniper lies low
+with the muzzle toward the deck. The Kubold rifle run, backpedal and sprint clips use the
+0.32 m fore-end hold (`d = 0.32`). The clips were rebuilt and re-imported.
+
+A windowed rerun on 12-25 with the current code (`Scripts/run_weapon_hold_capture.ps1`,
+all three tiers) passed every tier, each with **PASS (112 checks, 0 failed)**:
+
+| Tier | Preset | Report | Result |
+| --- | --- | --- | --- |
+| Light | `light_recon` | `Saved/WeaponHoldCapture_LightReport.txt` | PASS (112 checks, 0 failed) |
+| Medium | `line_marine` | `Saved/WeaponHoldCapture_MediumReport.txt` | PASS (112 checks, 0 failed) |
+| Heavy | `siege_breaker` | `Saved/WeaponHoldCapture_HeavyReport.txt` | PASS (112 checks, 0 failed) |
+
+The nine reference-hold checks pass on every tier. Pistol sprint chest height: -15.0 cm
+Light, -17.4 cm Medium, -17.9 cm Heavy (limit -20 cm or higher). Rifle support-hand gap:
+walk 2.83 to 2.84 cm on every tier; run 2.26 cm Light, 2.42 cm Medium, 2.44 cm Heavy (limit
+4.5 cm).
+
+Medium new numbers (latest Medium rerun, saved in
+`Saved/WeaponHoldCapture_MediumReport.txt`):
+
+- Pistol idle: left palm gap 24.6 cm, centre 17.6 cm below the chest bone, 15.4 cm ahead,
+  forward dot 1.00, left curl 0.05, right curl 0.09.
+- Pistol walk and run: walk left palm gap 0.00 cm (both hands on the pistol), run left palm
+  gap 25.08 cm (left hand off the weapon), left curl 0.05, right curl 0.09.
+- Pistol sprint: left palm gap 25.2 cm, centre 17.4 cm below the chest bone, 25.3 cm ahead,
+  forward dot 1.00.
+- Rifle: grip gap 0.00, palm gap 2.51 cm, hand separation 16.00 cm; walk support gap 2.84 cm,
+  run support gap 2.42 cm, left curl 0.05.
+- Shotgun idle: left palm gap 0.0 cm, centre 6.8 cm below the chest bone, 18.3 cm ahead,
+  forward dot 0.37, muzzle down 0.24; sprint: 6.2 cm below, 23.7 cm ahead, forward dot 0.31,
+  muzzle down 0.25.
+- Sniper idle: left palm gap 0.0 cm, centre 48.9 cm below the chest bone, 23.0 cm ahead,
+  forward dot 0.47, muzzle down -0.33; sprint: 50.0 cm below, 27.7 cm ahead, forward dot
+  0.42, muzzle down -0.37.
 
 Pistol hold numbers from the 78-check run:
 
