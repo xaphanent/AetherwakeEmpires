@@ -272,15 +272,11 @@ def backup_replace_cleanup(plans, errors):
     """Keep every old file the cleanup can delete, so a failed cleanup can be undone.
 
     Each file gets a hard link in the backup folder, or a copy when a link is not
-    possible. Nothing is deleted here. Returns [(original path, backup path)].
+    possible. Nothing is deleted here. The backup folder must be gone already; the
+    start of the run recovers and removes a backup left by an aborted run.
+    Returns [(original path, backup path)].
     """
     entries = []
-    if REPLACE_BACKUP_ROOT.exists():
-        try:
-            shutil.rmtree(REPLACE_BACKUP_ROOT)
-        except OSError as error:  # noqa: BLE001
-            errors.append("replace: could not clear the backup folder %s: %s" % (REPLACE_BACKUP_ROOT, error))
-            return entries
     seen = set()
     linked = 0
     copied = 0
@@ -310,11 +306,24 @@ def backup_replace_cleanup(plans, errors):
     return entries
 
 
-def rollback_replace_cleanup(entries, plans, errors):
-    """Put back every old file after a failed cleanup so no asset stays deleted."""
+def registry_folder_for_path(path):
+    """Asset registry folder (/Game/...) for a disk file under Content, or None."""
+    relative = path.relative_to(PROJECT_ROOT).as_posix()
+    if relative.startswith("Content/"):
+        return "/Game/" + relative[len("Content/"):].rpartition("/")[0]
+    return None
+
+
+def restore_old_files(entries, errors, label):
+    """Put back every old file of entries that is missing from disk.
+
+    Each file comes from its hard link in the backup folder, or a copy when a link
+    is not possible. Returns (restored count, registry folders).
+    """
     restored = 0
+    folders = set()
     for original, backup in entries:
-        if not backup.exists() or original.exists():
+        if original.exists() or not backup.exists():
             continue
         try:
             original.parent.mkdir(parents=True, exist_ok=True)
@@ -323,19 +332,32 @@ def rollback_replace_cleanup(entries, plans, errors):
             except OSError:
                 shutil.copy2(backup, original)
             restored += 1
+            folder = registry_folder_for_path(original)
+            if folder:
+                folders.add(folder)
         except OSError as error:  # noqa: BLE001
-            errors.append("rollback: could not restore %s: %s" % (original, error))
-    folders = set()
-    for plan in plans:
-        folders.add(plan["folder"])
-        folders.add(plan["folder"] + "/Textures")
-    touch_registry_folders(sorted(folders), "rollback")
+            errors.append("replace %s: could not restore %s: %s" % (label, original, error))
+    return restored, folders
+
+
+def rescan_after_restore(folders, errors, label):
+    """Touch the folders and rescan the asset registry after old files came back."""
+    if not folders:
+        return
+    folders = sorted(folders)
+    touch_registry_folders(folders, label)
     try:
         registry = unreal.AssetRegistryHelpers.get_asset_registry()
-        registry.scan_paths_synchronous(sorted(folders), True, True)
-        log("replace rollback: rescanned asset registry for %s" % ", ".join(sorted(folders)))
+        registry.scan_paths_synchronous(folders, True, True)
+        log("replace %s: rescanned asset registry for %s" % (label, ", ".join(folders)))
     except Exception as error:  # noqa: BLE001
-        errors.append("rollback: asset registry rescan failed: %s" % error)
+        errors.append("replace %s: asset registry rescan failed: %s" % (label, error))
+
+
+def rollback_replace_cleanup(entries, errors):
+    """Put back every old file after a failed cleanup so no asset stays deleted."""
+    restored, folders = restore_old_files(entries, errors, "rollback")
+    rescan_after_restore(folders, errors, "rollback")
     log("replace rollback: restored %d old file(s)" % restored)
     return restored
 
@@ -366,34 +388,10 @@ def recover_interrupted_replace(errors, label="recovery"):
     """
     if not REPLACE_BACKUP_ROOT.is_dir():
         return 0
-    restored = 0
-    folders = set()
-    for backup in sorted(REPLACE_BACKUP_ROOT.rglob("*")):
-        if not backup.is_file():
-            continue
-        original = PROJECT_ROOT / backup.relative_to(REPLACE_BACKUP_ROOT)
-        if original.exists():
-            continue
-        try:
-            original.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                os.link(backup, original)
-            except OSError:
-                shutil.copy2(backup, original)
-            restored += 1
-            relative = original.relative_to(PROJECT_ROOT).as_posix()
-            if relative.startswith("Content/"):
-                folders.add("/Game/" + relative[len("Content/"):].rpartition("/")[0])
-        except OSError as error:  # noqa: BLE001
-            errors.append("replace %s: could not restore %s: %s" % (label, original, error))
-    if folders:
-        touch_registry_folders(sorted(folders), label)
-        try:
-            registry = unreal.AssetRegistryHelpers.get_asset_registry()
-            registry.scan_paths_synchronous(sorted(folders), True, True)
-            log("replace %s: rescanned asset registry for %s" % (label, ", ".join(sorted(folders))))
-        except Exception as error:  # noqa: BLE001
-            errors.append("replace %s: asset registry rescan failed: %s" % (label, error))
+    entries = [(PROJECT_ROOT / backup.relative_to(REPLACE_BACKUP_ROOT), backup)
+               for backup in sorted(REPLACE_BACKUP_ROOT.rglob("*")) if backup.is_file()]
+    restored, folders = restore_old_files(entries, errors, label)
+    rescan_after_restore(folders, errors, label)
     log("replace %s: restored %d missing old file(s) from the backup of an interrupted cleanup" % (label, restored))
     return restored
 
@@ -444,46 +442,18 @@ def restore_failed_replace(failed_plans, entries, errors):
     partial new files, then restore the old files from the backup. The content
     folder keeps one complete version of every asset.
     """
-    library = unreal.EditorAssetLibrary
     for plan in failed_plans:
-        asset_path = plan["asset_path"]
-        if library.does_asset_exist(asset_path) or asset_disk_files(asset_path):
-            strict_delete_asset(asset_path, errors, plan["id"])
+        strict_delete_asset(plan["asset_path"], errors, plan["id"])
         texture_folder = plan["folder"] + "/Textures"
         prefix = "T_" + plan["asset_name"] + "_"
         disk_dir = package_disk_folder(texture_folder)
         if disk_dir is not None and disk_dir.is_dir():
             for file_path in sorted(disk_dir.glob(prefix + "*.uasset")):
-                package = texture_folder + "/" + file_path.stem
-                if library.does_asset_exist(package) or asset_disk_files(package):
-                    strict_delete_asset(package, errors, plan["id"])
-    restored = 0
-    folders = set()
-    for original, backup in entries:
-        if original.exists() or not backup.exists():
-            continue
-        if not any(plan_owns_disk_file(plan, original) for plan in failed_plans):
-            continue
-        try:
-            original.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                os.link(backup, original)
-            except OSError:
-                shutil.copy2(backup, original)
-            restored += 1
-            relative = original.relative_to(PROJECT_ROOT).as_posix()
-            if relative.startswith("Content/"):
-                folders.add("/Game/" + relative[len("Content/"):].rpartition("/")[0])
-        except OSError as error:  # noqa: BLE001
-            errors.append("replace restore: could not restore %s: %s" % (original, error))
-    if folders:
-        touch_registry_folders(sorted(folders), "restore")
-        try:
-            registry = unreal.AssetRegistryHelpers.get_asset_registry()
-            registry.scan_paths_synchronous(sorted(folders), True, True)
-            log("replace restore: rescanned asset registry for %s" % ", ".join(sorted(folders)))
-        except Exception as error:  # noqa: BLE001
-            errors.append("replace restore: asset registry rescan failed: %s" % error)
+                strict_delete_asset(texture_folder + "/" + file_path.stem, errors, plan["id"])
+    owned = [(original, backup) for original, backup in entries
+             if any(plan_owns_disk_file(plan, original) for plan in failed_plans)]
+    restored, folders = restore_old_files(owned, errors, "restore")
+    rescan_after_restore(folders, errors, "restore")
     log("replace restore: restored %d old file(s) for %d failed asset(s)" % (restored, len(failed_plans)))
     return restored
 
@@ -1913,6 +1883,8 @@ def main():
             write_log(dry_run)
             log("import log written to " + str(LOG_PATH))
             return 1
+        # A finished recovery leaves no backup folder behind for the next run.
+        discard_replace_backup("recovery")
 
     if replace_existing and not dry_run and not (collision_only or verify_only or fix_textures_only
                                                 or verify_textures_only or fix_scale_only or verify_scale_only):
@@ -1950,20 +1922,20 @@ def main():
                 cleanup_errors.append("replace: cleanup stopped with an error: %s" % error)
         rollback_errors = []
         if cleanup_errors and not backup_failed:
-            rollback_replace_cleanup(backup_entries, plans, rollback_errors)
+            rollback_replace_cleanup(backup_entries, rollback_errors)
         if cleanup_errors:
             for message in cleanup_errors + rollback_errors:
                 error_line = "[SR-Import] ERROR: " + message
                 LOG_LINES.append(error_line)
                 unreal.log_error(error_line)
-            if backup_failed:
-                discard_replace_backup("replace")
-                log("replace backup failed: no old asset was deleted")
-            elif rollback_errors:
+            if rollback_errors:
                 log("replace cleanup failed and the rollback has errors; old files kept in %s" % REPLACE_BACKUP_ROOT)
             else:
                 discard_replace_backup("replace")
-                log("replace cleanup failed: all old files were put back; no asset is deleted")
+                if backup_failed:
+                    log("replace backup failed: no old asset was deleted")
+                else:
+                    log("replace cleanup failed: all old files were put back; no asset is deleted")
             log("result: FAIL")
             log("cleanup errors: %d" % len(cleanup_errors + rollback_errors))
             write_log(dry_run)
