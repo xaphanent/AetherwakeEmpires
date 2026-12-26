@@ -2978,9 +2978,12 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 					if (Label == TEXT("Alien Robot Boss") || Label == TEXT("Alien Robot Miniboss"))
 					{
 						const SRWeaponTorsoGap::FWeaponTorsoGap TorsoGap = SRWeaponTorsoGap::Measure(E);
-						Check(TorsoGap.bValid && TorsoGap.GapCm > 0.0f,
+						Check(TorsoGap.Torso.bValid && TorsoGap.Torso.GapCm > 0.0f,
 							FString::Printf(TEXT("%s weapon rear stays clear of the torso in the hold pose"), *Label),
 							SRWeaponTorsoGap::Text(TorsoGap));
+						Check(TorsoGap.ShoulderArm.bValid && TorsoGap.ShoulderArm.GapCm > 0.0f,
+							FString::Printf(TEXT("%s weapon rear stays clear of the shoulder and arm armor in the hold pose"), *Label),
+							SRWeaponTorsoGap::TextShoulderArm(TorsoGap));
 					}
 				}
 			}
@@ -3618,9 +3621,12 @@ void ASRWeaponHoldCaptureTest::TickClipShowcase(float DeltaSeconds)
 			// The weapon rear stays ahead of the torso surface in every clip pose; the front
 			// clip camera hides the contact point, so measure the gap directly.
 			const SRWeaponTorsoGap::FWeaponTorsoGap TorsoGap = SRWeaponTorsoGap::Measure(EnemySubject);
-			Check(TorsoGap.bValid && TorsoGap.GapCm > 0.0f,
+			Check(TorsoGap.Torso.bValid && TorsoGap.Torso.GapCm > 0.0f,
 				FString::Printf(TEXT("%s weapon rear stays clear of the torso on %s"), GroupNames[ClipShotGroup], ShotClipKey),
 				SRWeaponTorsoGap::Text(TorsoGap) + FString::Printf(TEXT(" | %s"), *FileName));
+			Check(TorsoGap.ShoulderArm.bValid && TorsoGap.ShoulderArm.GapCm > 0.0f,
+				FString::Printf(TEXT("%s weapon rear stays clear of the shoulder and arm armor on %s"), GroupNames[ClipShotGroup], ShotClipKey),
+				SRWeaponTorsoGap::TextShoulderArm(TorsoGap) + FString::Printf(TEXT(" | %s"), *FileName));
 		}
 		bClipShotEntered = false;
 		bShotRequested = false;
