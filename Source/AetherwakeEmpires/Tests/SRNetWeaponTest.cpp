@@ -33,6 +33,7 @@ void ASRNetWeaponTest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(ASRNetWeaponTest, CommandSeq);
 	DOREPLIFETIME(ASRNetWeaponTest, CommandedCase);
 	DOREPLIFETIME(ASRNetWeaponTest, bAllCasesDone);
+	DOREPLIFETIME(ASRNetWeaponTest, bDoneAckConfirmed);
 }
 
 void ASRNetWeaponTest::BeginPlay()
@@ -111,6 +112,14 @@ void ASRNetWeaponTest::ApplyHostNetSettings()
 		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[WeaponNetHost] host link latency %d ms: %s"),
 			HostLag, *Reply.TrimStartAndEnd());
 	}
+	float LaneHold = 0.0f;
+	if (FParse::Value(FCommandLine::Get(), TEXT("SRLaneHold="), LaneHold) && LaneHold > 0.0f)
+	{
+		LaneHoldSeconds = FMath::Clamp(LaneHold, 0.0f, 30.0f);
+		UE_LOG(LogAetherwakeEmpires, Warning,
+			TEXT("[WeaponNetHost] lane hold %.1f s per moving case: the client copy holds W and runs the open lane past the turn points before the host checks the case."),
+			LaneHoldSeconds);
+	}
 }
 
 void ASRNetWeaponTest::Check(bool bCondition, const FString& Step, const FString& Detail)
@@ -156,7 +165,52 @@ void ASRNetWeaponTest::Tick(float DeltaSeconds)
 	ApplyHostNetSettings();
 	TotalTime += DeltaSeconds;
 
-	if (TotalTime > 240.0f)
+	if (bWaitingDone)
+	{
+		DoneTime += DeltaSeconds;
+		// The client writes its report when the replicated all-cases-done flag reaches it,
+		// then sends a final done acknowledgement (DoneAckSeq) on the reliable step ack RPC
+		// and repeats it until it gets the confirmation below. Wait for that acknowledgement
+		// instead of a fixed time, so the host never quits before the client report is
+		// written, also under heavy loss. The wait runs before the client lookup and the
+		// total timeout so a null ClientMarine cannot stall it.
+		if (!ClientMarine)
+		{
+			ClientMarine = FindOtherMarine();
+		}
+		if (ClientMarine && ClientMarine->GetClientCustomizationAckSeq() >= SRNetWeaponTest::DoneAckSeq)
+		{
+			// Set the replicated confirmation flag so the client exits, and keep the host
+			// open a few seconds so the flag reaches the client before the host quits.
+			const float EchoGraceSeconds = 5.0f;
+			if (!bDoneAckSeen)
+			{
+				bDoneAckSeen = true;
+				DoneAckSeenTime = DoneTime;
+				bDoneAckConfirmed = true;
+				ForceNetUpdate();
+				UE_LOG(LogAetherwakeEmpires, Warning,
+					TEXT("[WeaponNetHost] client final done acknowledgement at %.2f s (%.2f s after the last case); confirmation flag sent, host exits after %.0f s."),
+					TotalTime, DoneTime, EchoGraceSeconds);
+			}
+			if (DoneTime - DoneAckSeenTime >= EchoGraceSeconds)
+			{
+				Finish();
+			}
+			return;
+		}
+		if (!bDoneAckSeen && DoneTime >= SRNetWeaponTest::DoneAckTimeoutSeconds)
+		{
+			Check(false, TEXT("client final done acknowledgement"),
+				FString::Printf(TEXT("no done ack from the client within %.0f s"), SRNetWeaponTest::DoneAckTimeoutSeconds));
+			Finish();
+		}
+		return;
+	}
+
+	// The lane hold keeps each moving case live longer, so the total limit grows with it.
+	const float TotalLimit = 240.0f + LaneHoldSeconds * SRNetWeaponTest::NumAnimFamilies * 3.0f;
+	if (TotalTime > TotalLimit)
 	{
 		Check(false, TEXT("catalog weapon net test completes"), TEXT("timeout after 240 s"));
 		bAllCasesDone = true;
@@ -171,19 +225,6 @@ void ASRNetWeaponTest::Tick(float DeltaSeconds)
 	}
 	if (!ClientMarine)
 	{
-		return;
-	}
-
-	if (bWaitingDone)
-	{
-		DoneTime += DeltaSeconds;
-		// The client writes its report when the replicated all-cases-done flag reaches it.
-		// Under heavy loss that flag needs a few retransmits, so keep the host open long
-		// enough for the client to see it before the host quits.
-		if (DoneTime >= 8.0f)
-		{
-			Finish();
-		}
 		return;
 	}
 
@@ -264,6 +305,20 @@ void ASRNetWeaponTest::Tick(float DeltaSeconds)
 			Finish();
 		}
 		return;
+	}
+
+	// Lane hold: the case is ready and acknowledged, but the host keeps it live for
+	// LaneHoldSeconds so the client copy, with W still held by ApplyAnimInput, runs the
+	// open lane from the runway start to the east turn point and back to the west turn
+	// point. Only Run, Sprint and Walk move forward; Idle and CoverCrouching stand still.
+	if (LaneHoldSeconds > 0.0f && SRNetWeaponTest::IsAnimationCase(ActiveCase))
+	{
+		const SRNetWeaponTest::FAnimExpectation HoldAnim = SRNetWeaponTest::GetAnimExpectation(ActiveCase);
+		const bool bMoving = HoldAnim.State == TEXT("Run") || HoldAnim.State == TEXT("Sprint") || HoldAnim.State == TEXT("Walk");
+		if (bMoving && StageTime < LaneHoldSeconds)
+		{
+			return;
+		}
 	}
 
 	Check(true, Step, Detail);

@@ -2,6 +2,7 @@
 
 #include "AetherwakeEmpires.h"
 #include "Components/CapsuleComponent.h"
+#include "Containers/Ticker.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -61,12 +62,17 @@ namespace
 	constexpr float OverlapKeyHoldSeconds = 0.14f;
 	constexpr float OverlapKeyIntervalSeconds = 0.09f;
 
-	// Open lane on L_CoverTest: the runway start is at X -1850 and the east wall face is at
-	// X 1980. That is about 6.7 s of floor at Sprint speed (565 cm/s), and under heavy loss
-	// the host can take longer than that to command the next case. Turn the Marine back
-	// toward the runway before the east wall, then east again near the runway start.
+	// Open lane on L_CoverTest: the runway start is at X -1850, the west wall face is at
+	// X -1980 and the east wall face is at X 1980. That is about 7 s of floor at Sprint
+	// speed (565 cm/s), and under heavy loss the host can take longer than that to command
+	// the next case. Turn the Marine back before the east wall, then east again before the
+	// west wall. At 300 ms lag and 45 percent loss the turn arrives late: a turn commanded
+	// at the west point overshot it by 335 cm (the old -1600 point let the Marine reach
+	// X -1935, 45 cm from the west wall face). The west turn point is now -1000, the mirror
+	// of the east point: 980 cm to each wall face, so the same overshoot ends about 645 cm
+	// from the wall.
 	constexpr float AnimTurnEastX = 1000.0f;
-	constexpr float AnimTurnWestX = -1600.0f;
+	constexpr float AnimTurnWestX = -1000.0f;
 }
 
 ASRNetWeaponObserver::ASRNetWeaponObserver()
@@ -183,13 +189,16 @@ void ASRNetWeaponObserver::Check(bool bCondition, const FString& Step, const FSt
 void ASRNetWeaponObserver::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	TotalTime += DeltaSeconds;
 	if (bFinished)
 	{
+		// The report is written. Keep the process alive until the host confirms the final
+		// done acknowledgement.
+		TickDoneAck();
 		return;
 	}
 
 	ApplyClientNetSettings();
-	TotalTime += DeltaSeconds;
 	StageTime += DeltaSeconds;
 	TickAnimCRelease();
 	TickOverlapStressBurst();
@@ -657,7 +666,7 @@ void ASRNetWeaponObserver::UpdateAnimHeading()
 		HeadingPC->SetControlRotation(FRotator(0.0f, Yaw, 0.0f));
 		UE_LOG(LogAetherwakeEmpires, Warning,
 			TEXT("[WeaponNetObserve] case %d turns the Marine to yaw %.0f at %.2f s, x=%.0f, %s."),
-			ActiveCase, Yaw, TotalTime, X, bAnimHeadingWest ? TEXT("back toward the runway") : TEXT("east again"));
+			ActiveCase, Yaw, TotalTime, X, bAnimHeadingWest ? TEXT("west again") : TEXT("east again"));
 	}
 }
 
@@ -847,7 +856,50 @@ void ASRNetWeaponObserver::Finish()
 	FFileHelper::SaveStringToFile(FString::Join(Lines, TEXT("\n")) + TEXT("\n"), *Path);
 	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[WeaponNetObserve] report written to %s"), *Path);
 
-	// Exit the client process directly. When the listen host quits first, the client can
-	// travel to the default map and clear a pending quit timer, leaving the process open.
-	FPlatformMisc::RequestExit(false);
+	// Final done acknowledgement: tell the host the report is on disk and keep repeating it
+	// until the host sets the replicated confirmation flag, so the host never quits before
+	// this report exists. Backstop: the core ticker still exits the process if the map
+	// changes first, because this observer stops ticking after a map change.
+	FTSTicker::GetCoreTicker().AddTicker(
+		FTickerDelegate::CreateLambda([](float) { FPlatformMisc::RequestExit(false); return false; }),
+		SRNetWeaponTest::DoneAckTimeoutSeconds);
+	DoneAckStartTime = TotalTime;
+	NextDoneAckTime = TotalTime + 1.0f;
+	if (!Marine)
+	{
+		Marine = FindLocalMarine();
+	}
+	if (Marine)
+	{
+		Marine->Server_ConfirmCustomizationStep(SRNetWeaponTest::DoneAckSeq);
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[WeaponNetObserve] final done acknowledgement sent at %.2f s."), TotalTime);
+	}
+}
+
+void ASRNetWeaponObserver::TickDoneAck()
+{
+	if (!Marine)
+	{
+		Marine = FindLocalMarine();
+	}
+	if (!TestActor)
+	{
+		TestActor = FindTestActor();
+	}
+	const bool bConfirmed = TestActor && TestActor->IsDoneAckConfirmed();
+	if (bConfirmed || TotalTime - DoneAckStartTime > SRNetWeaponTest::DoneAckTimeoutSeconds - 5.0f)
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning,
+			TEXT("[WeaponNetObserve] final done acknowledgement %s at %.2f s; client exits."),
+			bConfirmed ? TEXT("confirmed by the host") : TEXT("not confirmed, exit on timeout"), TotalTime);
+		// Exit the client process directly. When the listen host quits first, the client can
+		// travel to the default map and clear a pending quit timer, leaving the process open.
+		FPlatformMisc::RequestExit(false);
+		return;
+	}
+	if (Marine && TotalTime >= NextDoneAckTime)
+	{
+		Marine->Server_ConfirmCustomizationStep(SRNetWeaponTest::DoneAckSeq);
+		NextDoneAckTime = TotalTime + 1.0f;
+	}
 }

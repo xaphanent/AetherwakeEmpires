@@ -40,6 +40,7 @@ protected:
 	void TickAnimCRelease();
 	void ResetAnimRunway();
 	void Finish();
+	void TickDoneAck();
 	APlayerController* FindLocalController() const;
 	ASRMarineCharacter* FindLocalMarine() const;
 	ASRNetWeaponTest* FindTestActor() const;
@@ -92,5 +93,7 @@ protected:
 	float StressKeyDownTime = 0.0f;
 	float StressNextPressTime = 0.0f;
 	bool bFinished = false;
+	float DoneAckStartTime = 0.0f;
+	float NextDoneAckTime = 0.0f;
 	FTimerHandle FinishTimer;
 };
