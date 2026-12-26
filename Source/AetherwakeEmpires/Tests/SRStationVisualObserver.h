@@ -61,6 +61,10 @@ protected:
 	TArray<FString> Results;
 	float TotalTime = 0.0f;
 	float ShotRequestTime = 0.0f;
+	/** Synced server clock estimate stability: last offset value and how long it has held steady. */
+	float ClockOffsetReference = 0.0f;
+	float ClockStableTime = 0.0f;
+	bool bClockOffsetSeen = false;
 	int32 Checks = 0;
 	int32 Failures = 0;
 	bool bVisualChecksDone = false;

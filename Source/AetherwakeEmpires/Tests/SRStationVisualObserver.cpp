@@ -25,6 +25,12 @@ namespace
 	constexpr float LightHistoryIntervalSeconds = 0.03f;
 	constexpr float LightSampleMatchWindowSeconds = 0.12f;
 	constexpr float LightWindowGuardSeconds = 0.2f;
+	// Server clock estimate stability for the flicker range check: the offset between the synced
+	// server clock and the client local clock must stay within the band for the hold time, and the
+	// host sample window must hold at least this many client samples, before the window is read.
+	constexpr float LightClockStableBandSeconds = 0.15f;
+	constexpr float LightClockStableSeconds = 0.5f;
+	constexpr int32 LightRangeMinSamples = 40;
 	constexpr float LightMatchTolerance = 0.03f;
 	constexpr float ObserverLightMinFlickerRange = 0.05f;
 	constexpr float ObserverLightMinScale = 0.85f;
@@ -297,25 +303,53 @@ void ASRStationVisualObserver::RunLightChecks(UWorld* World)
 	const bool bShotFile = IFileManager::Get().FileSize(*ShotPath) > 0;
 	const bool bShotPending = !bShotFile && TotalTime - ShotRequestTime < LightShotWaitSeconds;
 
-	// The client flicker lamps run on the client's local world clock. At the same server time the
-	// client value is the pattern shifted by the client clock offset; the lamp sample window on the
-	// client local clock is the host sample window shifted by that offset.
+	// The client flicker lamps run on the synced server clock (the station generator reads the
+	// game state server time on a client), so at the same server time the client lamps follow the
+	// host flicker pattern. The client sample history is stamped with the same server clock too,
+	// so the host sample window applies to it directly. The client local clock offset is kept for
+	// the diagnostic: lamp values read on the client local clock are shifted by it.
 	const float ClockOffset = GetServerClock(World) - World->GetTimeSeconds();
 	const float HostFirstTime = HostSampleTimes[0];
 	const float HostLastTime = HostSampleTimes.Last();
-	const float WindowStart = HostFirstTime + ClockOffset;
-	const float WindowEnd = HostLastTime + ClockOffset;
-	const bool bHistoryReady = FlickerHistory.Num() > 0 && FlickerHistory.Last().Time >= WindowEnd + LightWindowGuardSeconds;
+	const float WindowStart = HostFirstTime;
+	const float WindowEnd = HostLastTime;
+	// The client samples are stamped with the synced server clock estimate, which the game state
+	// smooths from replicated time updates. On a slow lossy link (300 ms, 45 percent loss) the
+	// estimate can still be moving when the host sample window arrives, and a step in the clock
+	// leaves the window with no client samples. Wait until the offset has held steady, the history
+	// covers the window and client samples sit inside the window before the range check reads it.
+	if (!bClockOffsetSeen || FMath::Abs(ClockOffset - ClockOffsetReference) > LightClockStableBandSeconds)
+	{
+		bClockOffsetSeen = true;
+		ClockOffsetReference = ClockOffset;
+		ClockStableTime = 0.0f;
+	}
+	else
+	{
+		ClockStableTime += World->GetDeltaSeconds();
+	}
+	const bool bClockStable = ClockStableTime >= LightClockStableSeconds;
+	int32 ReadyWindowSamples = 0;
+	for (const FFlickerSample& Sample : FlickerHistory)
+	{
+		if (Sample.Time >= WindowStart - 0.05f && Sample.Time <= WindowEnd + 0.05f)
+		{
+			++ReadyWindowSamples;
+		}
+	}
+	const bool bHistoryReady = bClockStable && FlickerHistory.Num() > 0
+		&& FlickerHistory.Last().Time >= WindowEnd + LightWindowGuardSeconds
+		&& ReadyWindowSamples >= LightRangeMinSamples;
 	if (!bHistoryReady || bShotPending)
 	{
 		if (!bWaitingLogged)
 		{
 			bWaitingLogged = true;
 			UE_LOG(LogAetherwakeEmpires, Warning,
-				TEXT("[StationVisualObserve] client light check waiting at %.2f s: lights %d/%d, history %d samples to %.2f s, window %.2f..%.2f s, local clock offset %.2f s, frame=%s."),
+				TEXT("[StationVisualObserve] client light check waiting at %.2f s: lights %d/%d, history %d samples to %.2f s, window %.2f..%.2f s (%d samples in window), local clock offset %.2f s stable %.2f s, frame=%s."),
 				TotalTime, DerelictGenerator->GetLightCount(), HostLightCount, FlickerHistory.Num(),
 				FlickerHistory.Num() > 0 ? FlickerHistory.Last().Time : -1.0f, WindowStart, WindowEnd,
-				ClockOffset, bShotFile ? TEXT("yes") : TEXT("no"));
+				ReadyWindowSamples, ClockOffset, ClockStableTime, bShotFile ? TEXT("yes") : TEXT("no"));
 		}
 		return;
 	}
@@ -464,7 +498,7 @@ void ASRStationVisualObserver::RunLightChecks(UWorld* World)
 			ClientMax[Lamp] = FMath::Max(ClientMax[Lamp], Sample.Scales[Lamp]);
 		}
 	}
-	bool bClientFlickerOk = HostFlickerCount == ASRStationVisualTest::ExpectedFlickerLampCount && WindowSamples >= 40;
+	bool bClientFlickerOk = HostFlickerCount == ASRStationVisualTest::ExpectedFlickerLampCount && WindowSamples >= LightRangeMinSamples;
 	FString ClientFlickerDetail;
 	for (int32 Lamp = 0; Lamp < HostFlickerCount; ++Lamp)
 	{
@@ -504,9 +538,6 @@ void ASRStationVisualObserver::RunLightChecks(UWorld* World)
 	float WorstClientScale = 0.0f;
 	float WorstSampleTime = 0.0f;
 	int32 WorstFlickerLamp = -1;
-	int32 ShiftMatched = 0;
-	float ShiftMaxDiff = 0.0f;
-	float ShiftSumDiff = 0.0f;
 	int32 ComparedValues = 0;
 	for (int32 SampleIndex = 0; SampleIndex < HostSampleCount; ++SampleIndex)
 	{
@@ -539,38 +570,15 @@ void ASRStationVisualObserver::RunLightChecks(UWorld* World)
 				}
 			}
 		}
-		// Diagnostic: the client lamps read at the client local time equal to the host sample
-		// time, which is the client sample at server time HostTime + clock offset.
-		float ShiftDelta = 0.0f;
-		if (const FFlickerSample* ShiftedSample = FindNearest(HostTime + ClockOffset, ShiftDelta))
-		{
-			if (ShiftDelta <= LightSampleMatchWindowSeconds)
-			{
-				++ShiftMatched;
-				for (int32 Lamp = 0; Lamp < HostFlickerCount; ++Lamp)
-				{
-					const int32 FlatIndex = SampleIndex * HostFlickerCount + Lamp;
-					if (!HostSampleScales.IsValidIndex(FlatIndex) || !ShiftedSample->Scales.IsValidIndex(Lamp))
-					{
-						continue;
-					}
-					const float Diff = FMath::Abs(ShiftedSample->Scales[Lamp] - HostSampleScales[FlatIndex]);
-					ShiftMaxDiff = FMath::Max(ShiftMaxDiff, Diff);
-					ShiftSumDiff += Diff;
-				}
-			}
-		}
 	}
 	const float MeanDiff = ComparedValues > 0 ? SumDiff / ComparedValues : 1.0f;
-	const float ShiftMeanDiff = ShiftMatched > 0 ? ShiftSumDiff / FMath::Max(1, ShiftMatched * HostFlickerCount) : 1.0f;
 	const bool bMatchOk = HostFlickerCount == ASRStationVisualTest::ExpectedFlickerLampCount
 		&& MatchedSamples >= FMath::CeilToInt(HostSampleCount * 0.9f) && MaxDiff <= LightMatchTolerance;
 	Check(bMatchOk, TEXT("client 7 flicker lamps match the host at the same server time"),
-		FString::Printf(TEXT("matched %d/%d host samples within %.2f s (mean |dt| %.3f s), max brightness diff %.3f (lamp %d at server %.2f s: host %.3f, client %.3f), mean diff %.3f; client local clock offset %.2f s gives same-pattern max diff %.3f, mean diff %.3f (%d/%d samples)"),
+		FString::Printf(TEXT("matched %d/%d host samples within %.2f s (mean |dt| %.3f s), max brightness diff %.3f (lamp %d at server %.2f s: host %.3f, client %.3f), mean diff %.3f; client local clock offset %.2f s"),
 			MatchedSamples, HostSampleCount, LightSampleMatchWindowSeconds,
 			MatchedSamples > 0 ? SumAbsTimeDelta / MatchedSamples : 0.0f,
-			MaxDiff, WorstFlickerLamp + 1, WorstSampleTime, WorstHostScale, WorstClientScale, MeanDiff,
-			ClockOffset, ShiftMaxDiff, ShiftMeanDiff, ShiftMatched, HostSampleCount));
+			MaxDiff, WorstFlickerLamp + 1, WorstSampleTime, WorstHostScale, WorstClientScale, MeanDiff, ClockOffset));
 
 	bLightChecksDone = true;
 	// Same-spot view frames: the windowed client places a camera at each host station view and

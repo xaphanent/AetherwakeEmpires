@@ -53,6 +53,7 @@ private:
 	float RequestTime = 0.0f;
 	bool bRequested = false;
 	bool bActive = false;
+	bool bHudWasShown = false;
 };
 
 /**

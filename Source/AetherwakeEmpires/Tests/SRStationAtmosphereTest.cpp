@@ -317,8 +317,8 @@ void ASRStationAtmosphereTest::Setup()
 			return FMath::IsNearlyEqual(C.R, R, 0.02f) && FMath::IsNearlyEqual(C.G, G, 0.02f)
 				&& FMath::IsNearlyEqual(C.B, B, 0.02f);
 		};
-		return Close(1.0f, 0.08f, 0.05f) || Close(0.32f, 0.95f, 0.18f)
-			|| Close(1.0f, 0.68f, 0.10f) || Close(0.52f, 0.18f, 0.72f);
+		return Close(0.88f, 0.42f, 0.38f) || Close(0.52f, 0.78f, 0.44f)
+			|| Close(0.90f, 0.76f, 0.50f) || Close(0.66f, 0.46f, 0.74f);
 	};
 
 	const TArray<FLinearColor> DerelictColors = Generator->GetLightColors();
@@ -330,10 +330,10 @@ void ASRStationAtmosphereTest::Setup()
 	for (const FLinearColor& Color : DerelictColors)
 	{
 		bAllCreepy = bAllCreepy && IsCreepyColor(Color);
-		bHasRed |= FMath::IsNearlyEqual(Color.R, 1.0f, 0.02f) && FMath::IsNearlyEqual(Color.G, 0.08f, 0.02f);
-		bHasGreen |= FMath::IsNearlyEqual(Color.R, 0.32f, 0.02f) && FMath::IsNearlyEqual(Color.G, 0.95f, 0.02f);
-		bHasYellow |= FMath::IsNearlyEqual(Color.R, 1.0f, 0.02f) && FMath::IsNearlyEqual(Color.G, 0.68f, 0.02f);
-		bHasViolet |= FMath::IsNearlyEqual(Color.R, 0.52f, 0.02f) && FMath::IsNearlyEqual(Color.B, 0.72f, 0.02f);
+		bHasRed |= FMath::IsNearlyEqual(Color.R, 0.88f, 0.02f) && FMath::IsNearlyEqual(Color.G, 0.42f, 0.02f);
+		bHasGreen |= FMath::IsNearlyEqual(Color.R, 0.52f, 0.02f) && FMath::IsNearlyEqual(Color.G, 0.78f, 0.02f);
+		bHasYellow |= FMath::IsNearlyEqual(Color.R, 0.90f, 0.02f) && FMath::IsNearlyEqual(Color.G, 0.76f, 0.02f);
+		bHasViolet |= FMath::IsNearlyEqual(Color.R, 0.66f, 0.02f) && FMath::IsNearlyEqual(Color.B, 0.74f, 0.02f);
 	}
 	Check(bAllCreepy && bHasRed && bHasGreen && bHasYellow && bHasViolet,
 		TEXT("derelict station lights use the creepy palette"),
@@ -360,8 +360,10 @@ void ASRStationAtmosphereTest::Setup()
 		MinIntensity = FMath::Min(MinIntensity, Light->Intensity);
 		MaxIntensity = FMath::Max(MaxIntensity, Light->Intensity);
 	}
+	// Derelict pools run at corridor 2500 and room 3500 (was 3500 and 4000), so the wash-out
+	// level is 4500 at the top and the flicker dip stays above 1800 (0.86 of 2500 is 2150).
 	Check(DerelictLights.Num() > 0 && MaxRadius <= 1300.0f && MinRadius >= 900.0f
-		&& MaxIntensity <= 15000.0f && MinIntensity >= 5000.0f,
+		&& MaxIntensity <= 4500.0f && MinIntensity >= 1800.0f,
 		TEXT("derelict light pools stay dim and leave dark gaps"),
 		FString::Printf(TEXT("%d lights, radius %.0f to %.0f cm, intensity %.0f to %.0f"),
 			DerelictLights.Num(), MinRadius, MaxRadius, MinIntensity, MaxIntensity));

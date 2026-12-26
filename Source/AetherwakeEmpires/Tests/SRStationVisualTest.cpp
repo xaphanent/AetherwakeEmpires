@@ -8,6 +8,7 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/HUD.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
@@ -188,6 +189,15 @@ bool FSRStationViewCapture::Start(UWorld* InWorld, APlayerController* InPC, cons
 	{
 		It->SetActorHiddenInGame(true);
 	}
+	// Hide the game HUD (crosshair, health, light, armor, ammo, hints, cover label) so the
+	// frames show only the station. The canvas HUD draws on top of every view target, so
+	// hiding the pawns alone is not enough.
+	bHudWasShown = false;
+	if (AHUD* Hud = InPC->GetHUD())
+	{
+		bHudWasShown = Hud->bShowHUD != 0;
+		Hud->bShowHUD = false;
+	}
 	return true;
 }
 
@@ -207,6 +217,10 @@ void FSRStationViewCapture::Stop()
 	}
 	if (APlayerController* LocalPC = PC.Get())
 	{
+		if (AHUD* Hud = LocalPC->GetHUD())
+		{
+			Hud->bShowHUD = bHudWasShown;
+		}
 		if (APawn* Pawn = LocalPC->GetPawn())
 		{
 			LocalPC->SetViewTarget(Pawn);
@@ -257,6 +271,15 @@ bool FSRStationViewCapture::Tick(float DeltaSeconds)
 		Camera->SetActorLocationAndRotation(CameraPos, (TargetPos - CameraPos).Rotation());
 		Camera->GetCameraComponent()->SetFieldOfView(Shot.Fov);
 		LocalPC->SetViewTarget(Camera.Get());
+		// Keep the HUD hidden for every frame in case it was created after Start().
+		if (AHUD* Hud = LocalPC->GetHUD())
+		{
+			if (Hud->bShowHUD)
+			{
+				bHudWasShown = true;
+			}
+			Hud->bShowHUD = false;
+		}
 		// Let the renderer draw a few frames from the new camera before the screenshot.
 		if (PhaseTime >= ViewWarmupSeconds)
 		{
