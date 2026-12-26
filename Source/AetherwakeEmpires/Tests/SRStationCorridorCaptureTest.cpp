@@ -723,6 +723,9 @@ void ASRStationCorridorCaptureTest::AuditVisualPass(ASRStationGenerator* Station
 		Report.Add(FString::Printf(TEXT("FAIL: kit portal shape counts straight %d/%d, corner %d/%d, T %d/%d, cross %d/%d"),
 			ActualStraight, LogicalStraight, ActualCorner, LogicalCorner, ActualTee, LogicalTee, ActualCross, LogicalCross));
 	}
+	// Derelict rooms draw no floor panels, so the flat collision floor is the visible floor
+	// and no 500 cm tile grid shows. Corporate rooms draw one floor panel per room cell.
+	const bool bCorporateRooms = Station->IsCorporate();
 	int32 ExpectedRoomFloor = 0;
 	int32 ExpectedRoomCeiling = 0;
 	int32 ExpectedRoomWall = 0;
@@ -732,7 +735,10 @@ void ASRStationCorridorCaptureTest::AuditVisualPass(ASRStationGenerator* Station
 		const int32 CellsX = Room.Cells.Max.X - Room.Cells.Min.X + 1;
 		const int32 CellsY = Room.Cells.Max.Y - Room.Cells.Min.Y + 1;
 		const int32 CellCount = CellsX * CellsY;
-		ExpectedRoomFloor += CellCount;
+		if (bCorporateRooms)
+		{
+			ExpectedRoomFloor += CellCount;
+		}
 		ExpectedRoomCeiling += CellCount;
 		int32 DoorCellCount = 0;
 		for (const SRStation::FGridRect& Door : Room.Doors)
