@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "InputCoreTypes.h"
+#include "Tests/SRTestHarness.h"
 #include "SRCoverStanceCheck.generated.h"
 
 class ASRCoverActor;
@@ -19,6 +20,10 @@ class UPointLightComponent;
  * take cover, waits, aims (RMB), and leaves with Space. At each cover it logs and checks the
  * stance, the cover label the HUD rule gives, the gap between the weapon and the cover mesh,
  * and the player camera (inside the cover, blocked line to the Marine, distance, FOV).
+ * Cover_High_B (160 cm) is tall cover within the raised limit: the Marine stands in the raised
+ * standing hold and the weapon top clears the rim by TallCoverRimClearance (12 cm) on every
+ * frame, fire open. Cover_Wall_D (220 cm) is above the raised limit and keeps the low-ready
+ * crouch behind the face, fire blocked.
  * Frames come from the real player view: Saved/CoverStance_*.png. Report:
  * Saved/CoverStanceReport.txt.
  *
@@ -53,6 +58,7 @@ private:
 		void Reset();
 		float MinWpnGap = 1000.0f;
 		float MaxWpnGap = 0.0f;
+		bool bWpnSampled = false;
 		bool bWpnOverlap = false;
 		float MinFace = 1000.0f;
 		float MaxFace = -1000.0f;
@@ -89,8 +95,6 @@ private:
 	APlayerController* GetPC() const;
 	void SetKey(const FKey& Key, bool bDown);
 	void ReleaseAllInput();
-	void PlaceCaptureLight();
-	void ApplyCaptureExposure(bool bEnable);
 	ASRCoverActor* FindCover(const TCHAR* LabelFragment) const;
 	ASRCoverActor* CurrentCoverActor() const;
 	FString HudLabel() const;
@@ -98,8 +102,6 @@ private:
 	void Sample(ASRCoverActor* Cover, FSample& Out);
 	void StartCover();
 	void NextCover();
-	void RequestShot(const FString& FileName, const FString& Detail);
-	void TickShot();
 	void Evaluate(const TCHAR* WindowName, ASRCoverActor* Cover, const FSample& S);
 	void LogStep(const FString& Label, const FString& Detail);
 	void Check(bool bCondition, const FString& Label, const FString& Detail);
@@ -133,15 +135,8 @@ private:
 	FSample AimSamples;
 	int32 ShotCount = 0;
 	float NextShotTime = 0.0f;
-	bool bShotRequested = false;
-	float ShotRequestTime = 0.0f;
-	FString ShotFile;
-	FString PendingDetail;
+	SRTestHarness::FShot Shot;
 
-	// Exposure state saved from the player camera.
-	bool bExposureSaved = false;
-	float SavedMinBrightness = 0.0f;
-	float SavedMaxBrightness = 0.0f;
-	bool bSavedMinOverride = false;
-	bool bSavedMaxOverride = false;
+	// Exposure values saved from the player camera.
+	SRTestHarness::FExposure Exposure;
 };

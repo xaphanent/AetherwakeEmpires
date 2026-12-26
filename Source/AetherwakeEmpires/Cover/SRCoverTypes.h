@@ -53,14 +53,30 @@ struct AETHERWAKEEMPIRES_API FSRCoverMath
 		return ESRCoverType::None;
 	}
 
-	/** Cover the Marine takes in the low-ready crouch stance: every cover piece. A wall is never
-	 *  aimed or fired over the top: the Marine crouches behind it and leans out past the edge. */
-	static bool UsesLowReadyCover(float CoverHeight)
+	/** Rim clearance rule for the raised standing hold at tall cover: the top of the weapon box
+	 *  must sit at least Clearance centimetres above the cover rim. The live stance check and
+	 *  the hold capture call this one rule. */
+	static bool HasRimClearance(float WeaponTopZ, float RimTopZ, float Clearance)
 	{
-		return CoverHeight > KINDA_SMALL_NUMBER;
+		return WeaponTopZ - RimTopZ >= Clearance;
 	}
 
-	/** True for a wall (high cover): crouched and stood back from the face. */
+	/** Tall cover up to RaisedMax height uses the raised standing hold: the Marine stands at the
+	 *  wall and aims over the rim. Taller walls keep the low-ready crouch. */
+	static bool UsesRaisedStandingCover(float CoverHeight, float LowMax, float RaisedMax)
+	{
+		return CoverHeight > LowMax && CoverHeight <= RaisedMax;
+	}
+
+	/** Cover the Marine takes in the low-ready crouch stance: low cover and tall walls the raised
+	 *  standing hold cannot clear. The Marine crouches behind the face and leans out past the edge. */
+	static bool UsesLowReadyCover(float CoverHeight, float LowMax, float RaisedMax)
+	{
+		return CoverHeight > KINDA_SMALL_NUMBER && !UsesRaisedStandingCover(CoverHeight, LowMax, RaisedMax);
+	}
+
+	/** True for a wall (high cover): stood back from the face; crouched unless the raised standing
+	 *  hold aims over the rim. */
 	static bool IsTallWall(float CoverHeight, float LowMax)
 	{
 		return CoverHeight > LowMax;

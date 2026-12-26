@@ -19,7 +19,7 @@ public:
 	virtual void DrawHUD() override;
 
 	/** Centre-top cover label for a cover state: LOW COVER, VAULTING, MOVING UP, or empty. */
-	static const TCHAR* GetCoverLabel(ESRCoverState State);
+	static const TCHAR* GetCoverLabel(ESRCoverState State, bool bRaisedStanding = false);
 
 	/** The cover label the HUD drew on its last frame (empty when it drew none). */
 	const FString& GetDrawnCoverLabel() const { return DrawnCoverLabel; }

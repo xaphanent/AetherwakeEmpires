@@ -229,6 +229,7 @@ void ASRMarineCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	DOREPLIFETIME(ASRMarineCharacter, SlideStartAckSeq);
 	DOREPLIFETIME(ASRMarineCharacter, bIsAiming);
 	DOREPLIFETIME(ASRMarineCharacter, bCoverCrouching);
+	DOREPLIFETIME(ASRMarineCharacter, bCoverStanding);
 	DOREPLIFETIME(ASRMarineCharacter, GrenadeCount);
 	DOREPLIFETIME(ASRMarineCharacter, FlashBlindEndTime);
 	DOREPLIFETIME(ASRMarineCharacter, bFlashlightOn);
@@ -501,10 +502,26 @@ float ASRMarineCharacter::ResolveBodyAnimationRate(const FString& State, const F
 	}
 	if (State == TEXT("Walk"))
 	{
-		if (Family == TEXT("Rifle")) return 0.9f;
-		if (Family == TEXT("Sniper")) return 0.85f;
-		if (Family == TEXT("Pistol")) return 1.1f;
-		return 1.0f;
+		const float WalkRate = Family == TEXT("Rifle") ? 0.9f
+			: Family == TEXT("Sniper") ? 0.85f
+			: Family == TEXT("Pistol") ? 1.1f
+			: 1.0f;
+		if (!bIsCrouched && !bIsAiming)
+		{
+			return WalkRate;
+		}
+		// Crouch-walk and aimed walk play the walk clip with both hands on the rifle. Its fixed
+		// rate covers a slower stride (WalkClipStride, about 150 cm/s on AM_Walk_Rifle at the
+		// 0.9 rate), so at the walking ground speed the planted foot slides. Scale the rate by
+		// the walking ground speed (CrouchSpeed for a crouched Marine, WalkSpeed for an upright
+		// aimed Marine, with armor and aim scale as in ApplyMovementSpeeds) over that stride
+		// speed. Plain upright walking keeps its fixed rate.
+		const USRTunables& Settings = USRTunables::Get();
+		const float Scale = FMath::Max(0.1f, LoadoutSpeedScale);
+		const float WeaponAimScale = EquippedWeapon ? EquippedWeapon->GetAimMoveSpeedScale() : 1.0f;
+		const float AimScale = bIsAiming ? Settings.AimSpeedScale * WeaponAimScale : 1.0f;
+		const float WalkGroundSpeed = (bIsCrouched ? Settings.CrouchSpeed : Settings.WalkSpeed) * Scale * AimScale;
+		return FMath::Clamp(WalkRate * WalkGroundSpeed / FMath::Max(1.0f, Settings.WalkClipStride), 0.1f, 3.0f);
 	}
 	if (State == TEXT("Run"))
 	{
@@ -581,8 +598,9 @@ void ASRMarineCharacter::UpdateBodyAnimation(float DeltaSeconds)
 	FString State = TEXT("Idle");
 	if (IsInCover())
 	{
-		// Every cover piece, low cover or wall, uses the low-ready crouch stance.
-		State = TEXT("CoverCrouching");
+		// Tall cover within the raised limit stands the Marine up in the raised standing hold to
+		// aim over the rim. Low cover and taller walls keep the low-ready crouch.
+		State = IsRaisedCoverStanding() ? TEXT("CoverStanding") : TEXT("CoverCrouching");
 	}
 	else if (bIsCrouched && Speed2D > 18.0f)
 	{
@@ -599,6 +617,14 @@ void ASRMarineCharacter::UpdateBodyAnimation(float DeltaSeconds)
 	else if (Speed2D > 560.0f)
 	{
 		State = TEXT("Sprint");
+	}
+	else if (bIsAiming && !bIsSprinting && !bIsSliding && Speed2D > 240.0f)
+	{
+		// Aimed forward movement: aiming slows the 430 cm/s walk to 280 cm/s, above the run
+		// threshold. It is still a walking fight step, so it uses the two-hand walk clip
+		// (State Walk, rate scaled to the aimed walk speed) instead of the upright run clip.
+		// Aimed backpedal is caught above and keeps the backward clip.
+		State = TEXT("Walk");
 	}
 	else if (Speed2D > 240.0f)
 	{
@@ -2353,6 +2379,11 @@ void ASRMarineCharacter::SetCoverCrouch(bool bNewCrouching)
 	bCoverCrouching = bNewCrouching;
 }
 
+void ASRMarineCharacter::SetCoverStanding(bool bNewStanding)
+{
+	bCoverStanding = bNewStanding;
+}
+
 void ASRMarineCharacter::AddRecoil(float PitchDegrees, float YawDegrees)
 {
 	if (!IsAlive())
@@ -2412,6 +2443,12 @@ bool ASRMarineCharacter::IsTallCoverFiringBlocked() const
 {
 	if (!CoverComponent || !CoverComponent->IsInCover()
 		|| CoverComponent->GetCoverType() != ESRCoverType::High)
+	{
+		return false;
+	}
+	// The raised standing hold at tall cover aims over the rim: the weapon clears the rim by
+	// the rim clearance rule, so fire is open without a lean.
+	if (IsRaisedCoverStanding())
 	{
 		return false;
 	}

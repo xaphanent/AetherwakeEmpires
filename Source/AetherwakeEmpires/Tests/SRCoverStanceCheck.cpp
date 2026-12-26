@@ -10,6 +10,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Cover/SRCoverActor.h"
 #include "Cover/SRCoverComponent.h"
+#include "Cover/SRCoverTypes.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -32,25 +33,6 @@ namespace
 {
 	const TCHAR* const CoverTags[2] = { TEXT("HighB"), TEXT("WallD") };
 	const TCHAR* const CoverLabels[2] = { TEXT("Cover_High_B"), TEXT("Cover_Wall_D") };
-
-	FBox SRCSWeaponBounds(const ASRWeaponBase* Weapon)
-	{
-		FBox Bounds(ForceInit);
-		if (!Weapon)
-		{
-			return Bounds;
-		}
-		TArray<UStaticMeshComponent*> Meshes;
-		Weapon->GetComponents(Meshes);
-		for (const UStaticMeshComponent* Mesh : Meshes)
-		{
-			if (Mesh && Mesh->IsVisible() && Mesh->GetStaticMesh())
-			{
-				Bounds += Mesh->Bounds.GetBox();
-			}
-		}
-		return Bounds;
-	}
 
 	float SRCSHandGap(const USkeletalMeshComponent* Mesh)
 	{
@@ -142,36 +124,12 @@ APlayerController* ASRCoverStanceCheck::GetPC() const
 
 void ASRCoverStanceCheck::SetKey(const FKey& Key, bool bDown)
 {
-	if (!Key.IsValid() || bDown == DownKeys.Contains(Key))
-	{
-		return;
-	}
-	APlayerController* PC = GetPC();
-	if (!PC)
-	{
-		return;
-	}
-	SRTestInput::SendKey(PC, Key, bDown);
-	if (bDown)
-	{
-		DownKeys.Add(Key);
-	}
-	else
-	{
-		DownKeys.Remove(Key);
-	}
+	SRTestHarness::SetKey(GetPC(), DownKeys, Key, bDown);
 }
 
 void ASRCoverStanceCheck::ReleaseAllInput()
 {
-	for (const FKey& Key : DownKeys)
-	{
-		if (APlayerController* PC = GetPC())
-		{
-			SRTestInput::SendKey(PC, Key, false);
-		}
-	}
-	DownKeys.Reset();
+	SRTestHarness::ReleaseKeys(GetPC(), DownKeys);
 }
 
 ASRCoverActor* ASRCoverStanceCheck::FindCover(const TCHAR* LabelFragment) const
@@ -205,62 +163,6 @@ FString ASRCoverStanceCheck::HudLabel() const
 	return Drawn.IsEmpty() ? FString(TEXT("none")) : Drawn;
 }
 
-void ASRCoverStanceCheck::PlaceCaptureLight()
-{
-	if (!Marine.IsValid())
-	{
-		return;
-	}
-	if (!CaptureLight)
-	{
-		CaptureLight = NewObject<UPointLightComponent>(this, TEXT("CoverStanceCaptureLight"));
-		CaptureLight->SetMobility(EComponentMobility::Movable);
-		CaptureLight->SetIntensityUnits(ELightUnits::Candelas);
-		CaptureLight->SetAttenuationRadius(1800.0f);
-		CaptureLight->SetSourceRadius(12.0f);
-		CaptureLight->SetCastShadows(false);
-		CaptureLight->RegisterComponent();
-	}
-	const FVector CamPos = Marine->GetCameraLocation();
-	const FVector Focus = Marine->GetActorLocation() + FVector(0.0f, 0.0f, 60.0f);
-	const float Dist = FVector::Dist(CamPos, Focus);
-	CaptureLight->SetWorldLocation(CamPos + FVector(0.0f, 0.0f, 20.0f));
-	CaptureLight->SetIntensity(0.012f * Dist * Dist);
-}
-
-void ASRCoverStanceCheck::ApplyCaptureExposure(bool bEnable)
-{
-	UCameraComponent* Cam = PlayerCamera.Get();
-	if (!Cam)
-	{
-		return;
-	}
-	FPostProcessSettings& PostProcess = Cam->PostProcessSettings;
-	if (bEnable)
-	{
-		if (!bExposureSaved)
-		{
-			bExposureSaved = true;
-			bSavedMinOverride = PostProcess.bOverride_AutoExposureMinBrightness;
-			bSavedMaxOverride = PostProcess.bOverride_AutoExposureMaxBrightness;
-			SavedMinBrightness = PostProcess.AutoExposureMinBrightness;
-			SavedMaxBrightness = PostProcess.AutoExposureMaxBrightness;
-		}
-		PostProcess.bOverride_AutoExposureMinBrightness = true;
-		PostProcess.bOverride_AutoExposureMaxBrightness = true;
-		PostProcess.AutoExposureMinBrightness = 6.3f;
-		PostProcess.AutoExposureMaxBrightness = 6.3f;
-		Cam->PostProcessBlendWeight = 1.0f;
-	}
-	else if (bExposureSaved)
-	{
-		PostProcess.bOverride_AutoExposureMinBrightness = bSavedMinOverride;
-		PostProcess.bOverride_AutoExposureMaxBrightness = bSavedMaxOverride;
-		PostProcess.AutoExposureMinBrightness = SavedMinBrightness;
-		PostProcess.AutoExposureMaxBrightness = SavedMaxBrightness;
-	}
-}
-
 FString ASRCoverStanceCheck::StanceDetail(ASRCoverActor* Cover) const
 {
 	if (!Marine.IsValid())
@@ -275,13 +177,13 @@ FString ASRCoverStanceCheck::StanceDetail(ASRCoverActor* Cover) const
 	const float CamDist = static_cast<float>(FVector::Dist(Cam, Loc + FVector(0.0f, 0.0f, 60.0f)));
 	const float HandGap = SRCSHandGap(Marine->GetMesh());
 	FString Text = FString::Printf(
-		TEXT("cover=%s height=%.0f type=%d inCover=%d coverState=%d stance=%s montage=%s pose=%s aim=%d crouch=%d coverCrouch=%d lean=%.2f fireBlocked=%d label=\"%s\" handGap=%.1f cam=(%.0f,%.0f,%.0f) camDist=%.0f camFov=%.1f"),
+		TEXT("cover=%s height=%.0f type=%d inCover=%d coverState=%d stance=%s montage=%s pose=%s aim=%d crouch=%d coverCrouch=%d coverStand=%d lean=%.2f fireBlocked=%d label=\"%s\" handGap=%.1f cam=(%.0f,%.0f,%.0f) camDist=%.0f camFov=%.1f"),
 		Cover ? *Cover->GetActorNameOrLabel() : TEXT("none"), Cover ? Cover->CoverHeight : 0.0f,
 		Cover ? static_cast<int32>(Cover->GetCoverType()) : -1,
 		Marine->IsInCover() ? 1 : 0, CoverComp ? static_cast<int32>(CoverComp->GetCoverState()) : -1,
 		*Marine->GetBodyAnimationStateName(), *Marine->GetActiveBodyAnimationName(),
 		Anim ? *Anim->GetCurrentPoseName() : TEXT("none"), Marine->IsAiming() ? 1 : 0, Marine->bIsCrouched ? 1 : 0,
-		Marine->IsCrouchingForCover() ? 1 : 0, CoverComp ? CoverComp->GetLeanAmount() : 0.0f,
+		Marine->IsCrouchingForCover() ? 1 : 0, Marine->IsRaisedCoverStanding() ? 1 : 0, CoverComp ? CoverComp->GetLeanAmount() : 0.0f,
 		Marine->IsTallCoverFiringBlocked() ? 1 : 0, *HudLabel(), HandGap, Cam.X, Cam.Y, Cam.Z, CamDist, Marine->GetCameraFov());
 	return Text;
 }
@@ -293,7 +195,7 @@ void ASRCoverStanceCheck::Sample(ASRCoverActor* Cover, FSample& Out)
 		return;
 	}
 	const ASRWeaponBase* Weapon = Marine->GetEquippedWeapon();
-	const FBox WpnBox = SRCSWeaponBounds(Weapon);
+	const FBox WpnBox = SRTestHarness::WeaponBounds(Weapon);
 	const FBox CoverBox = Cover->CoverMesh ? Cover->CoverMesh->Bounds.GetBox() : FBox(ForceInit);
 	const FVector Normal = Cover->GetCoverNormal();
 	const FVector Origin = Cover->GetCoverOrigin();
@@ -301,6 +203,10 @@ void ASRCoverStanceCheck::Sample(ASRCoverActor* Cover, FSample& Out)
 	const float CoverTopZ = static_cast<float>(Origin.Z) + Cover->CoverHeight;
 	bool bOverlap = false;
 	const float Gap = (WpnBox.IsValid && CoverBox.IsValid) ? SRCSBoxGap(WpnBox, CoverBox, bOverlap) : -1.0f;
+	if (WpnBox.IsValid)
+	{
+		Out.bWpnSampled = true;
+	}
 	Out.bWpnOverlap |= bOverlap;
 	Out.MinWpnGap = FMath::Min(Out.MinWpnGap, Gap);
 	Out.MaxWpnGap = FMath::Max(Out.MaxWpnGap, Gap);
@@ -348,7 +254,7 @@ void ASRCoverStanceCheck::Sample(ASRCoverActor* Cover, FSample& Out)
 	Out.MinCamLookCos = FMath::Min(Out.MinCamLookCos, static_cast<float>(FVector::DotProduct(CamRot.Vector(), ToHead)));
 
 	Out.bCoverCrouching |= Marine->IsCrouchingForCover();
-	Out.bCoverStanding |= !Marine->IsCrouchingForCover();
+	Out.bCoverStanding |= Marine->IsRaisedCoverStanding();
 	Out.bAiming |= Marine->IsAiming();
 	Out.bBlockedFire |= Marine->IsTallCoverFiringBlocked();
 	const USRCoverComponent* CoverComp = Marine->GetCoverComponent();
@@ -386,37 +292,6 @@ void ASRCoverStanceCheck::Check(bool bCondition, const FString& Label, const FSt
 	}
 }
 
-void ASRCoverStanceCheck::RequestShot(const FString& FileName, const FString& Detail)
-{
-	bShotRequested = true;
-	ShotRequestTime = TotalTime;
-	ShotFile = FileName;
-	PendingDetail = Detail;
-	if (!GEngine || !GEngine->GameViewport)
-	{
-		return;
-	}
-	FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / FileName), false, false);
-	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[CoverStance] frame requested at %.2f s to %s"), TotalTime, *FileName);
-}
-
-void ASRCoverStanceCheck::TickShot()
-{
-	if (!bShotRequested || FScreenshotRequest::IsScreenshotRequested())
-	{
-		return;
-	}
-	// The PNG lands a moment after the request clears. Wait up to 2 s for a written file so a
-	// slow write never reads as a missing frame.
-	const bool bFile = IFileManager::Get().FileSize(*FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / ShotFile)) > 0;
-	if (!bFile && TotalTime - ShotRequestTime < 2.0f)
-	{
-		return;
-	}
-	bShotRequested = false;
-	Check(bFile, FString::Printf(TEXT("frame saved %s"), *ShotFile), PendingDetail);
-}
-
 void ASRCoverStanceCheck::StartCover()
 {
 	ReleaseAllInput();
@@ -443,7 +318,7 @@ void ASRCoverStanceCheck::StartCover()
 	SettleSamples.Reset();
 	AimSamples.Reset();
 	ShotCount = 0;
-	bShotRequested = false;
+	Shot.bRequested = false;
 	bSpaceDown = false;
 	bExitTapDone = false;
 	Step = EStep::Stage;
@@ -479,24 +354,47 @@ void ASRCoverStanceCheck::Evaluate(const TCHAR* WindowName, ASRCoverActor* Cover
 	LogStep(TEXT("result"), Detail);
 
 	const FString Prefix = FString::Printf(TEXT("%s %s"), *Tag, WindowName);
-	// Stance: every cover piece, low cover or wall, is the low-ready crouch.
-	Check(bAny && S.bCoverCrouching && !S.bCoverStanding && S.States == TEXT("CoverCrouching"),
-		FString::Printf(TEXT("%s stance is the low-ready cover crouch"), *Prefix), Detail);
-	// Cover label matches the stance.
-	Check(S.Labels == TEXT("LOW COVER"),
+	// Tall cover within the raised limit uses the raised standing hold: the Marine stands at
+	// the wall and aims over the rim. Taller walls keep the low-ready crouch.
+	const bool bRaisedStanding = FSRCoverMath::UsesRaisedStandingCover(Cover->CoverHeight, Settings.LowCoverMaxHeight, Settings.TallCoverAimMaxHeight);
+	const bool bWeaponSampled = bAny && S.bWpnSampled;
+	if (bRaisedStanding)
+	{
+		Check(bAny && S.bCoverStanding && !S.bCoverCrouching && S.States == TEXT("CoverStanding"),
+			FString::Printf(TEXT("%s stance is the raised standing hold at tall cover"), *Prefix), Detail);
+	}
+	else
+	{
+		// Low cover and tall walls above the raised limit stay in the low-ready crouch.
+		Check(bAny && S.bCoverCrouching && !S.bCoverStanding && S.States == TEXT("CoverCrouching"),
+			FString::Printf(TEXT("%s stance is the low-ready cover crouch"), *Prefix), Detail);
+	}
+	Check(S.Labels == (bRaisedStanding ? TEXT("HIGH COVER") : TEXT("LOW COVER")),
 		FString::Printf(TEXT("%s HUD cover label matches the stance"), *Prefix), Detail);
 	// Two-hand hold at the weapon (reference only). The low-ready crouch clip holds the rifle
-	// across the body, so the hands sit about 34 cm apart; the band catches a lost hand.
+	// across the body, so the hands sit about 34 cm apart; the raised hold keeps both wrists
+	// about 16 cm apart on a level weapon. The band catches a lost hand.
 	Check(S.MinHandGap >= 11.0f && S.MaxHandGap <= 40.0f, FString::Printf(TEXT("%s hands stay on the rifle"), *Prefix), Detail);
 	// Weapon stays clear of the cover mesh.
 	// Clear of the cover mesh: no frame overlaps the cover box and every frame keeps at least
 	// 1 cm between the rifle box and the cover mesh.
 	const bool bClear = bAny && !S.bWpnOverlap && S.MinWpnGap >= 1.0f;
 	Check(bClear, FString::Printf(TEXT("%s rifle box stays clear of the cover mesh (no overlap)"), *Prefix), Detail);
-	// Wall: the low-ready weapon stays at least 5 cm behind the face plane and its top
-	// at least 5 cm under the rim. No frame aims or fires over the top.
-	Check(bAny && S.MinFace >= 5.0f && S.MaxTop <= -5.0f,
-		FString::Printf(TEXT("%s rifle stays behind and below the wall"), *Prefix), Detail);
+	if (bRaisedStanding)
+	{
+		// Rim clearance rule: the top of the weapon box sits above the rim by at least the rim
+		// clearance on every sampled frame. The weapon aims over the rim, so the trigger is open.
+		const float MinWeaponTopZ = CoverTopZ + S.MinBoxTopClear;
+		Check(bWeaponSampled && FSRCoverMath::HasRimClearance(MinWeaponTopZ, CoverTopZ, Settings.TallCoverRimClearance),
+			FString::Printf(TEXT("%s rifle clears the cover rim by the %.0f cm rim clearance"), *Prefix, Settings.TallCoverRimClearance), Detail);
+	}
+	else
+	{
+		// Wall: the low-ready weapon stays at least 5 cm behind the face plane and its top
+		// at least 5 cm under the rim. No frame aims or fires over the top.
+		Check(bWeaponSampled && S.MinFace >= 5.0f && S.MaxTop <= -5.0f,
+			FString::Printf(TEXT("%s rifle stays behind and below the wall"), *Prefix), Detail);
+	}
 	// Player camera.
 	const float ArmLo = bSettle ? Settings.CameraArmLength - 60.0f : Settings.AimCameraArmLength - 50.0f;
 	const float ArmHi = bSettle ? Settings.CameraArmLength + 40.0f : Settings.AimCameraArmLength + 40.0f;
@@ -504,7 +402,18 @@ void ASRCoverStanceCheck::Evaluate(const TCHAR* WindowName, ASRCoverActor* Cover
 	const bool bCamOk = bAny && !S.bCamInside && !S.bCamBlocked && !S.bCamWrongSide && S.MinCamClear >= 25.0f
 		&& S.MinCamDist >= ArmLo && S.MaxCamDist <= ArmHi && bFovOk && S.MinCamLookCos >= 0.85f;
 	Check(bCamOk, FString::Printf(TEXT("%s player camera is clear of the cover and sees the Marine"), *Prefix), Detail);
-	if (bSettle)
+	if (bRaisedStanding)
+	{
+		if (bSettle)
+		{
+			Check(!S.bAiming && !S.bBlockedFire, FString::Printf(TEXT("%s rest state: aim off, fire open over the rim"), *Prefix), Detail);
+		}
+		else
+		{
+			Check(S.bAiming && !S.bBlockedFire && !S.bLeaning, FString::Printf(TEXT("%s aim key held in raised cover: lean stays 0, fire open over the rim"), *Prefix), Detail);
+		}
+	}
+	else if (bSettle)
 	{
 		Check(!S.bAiming && S.bBlockedFire, FString::Printf(TEXT("%s rest state: aim off, fire blocked in cover"), *Prefix), Detail);
 	}
@@ -518,7 +427,7 @@ void ASRCoverStanceCheck::Finish()
 {
 	bFinished = true;
 	ReleaseAllInput();
-	ApplyCaptureExposure(false);
+	SRTestHarness::RestoreExposure(PlayerCamera.Get(), Exposure);
 	const FString Summary = FString::Printf(TEXT("RESULT: %s (%d checks, %d failed)"), Failures == 0 ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
 	Results.Add(Summary);
 	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[CoverStance] %s"), *Summary);
@@ -585,7 +494,7 @@ void ASRCoverStanceCheck::Tick(float DeltaSeconds)
 			Finish();
 			return;
 		}
-		ApplyCaptureExposure(true);
+		SRTestHarness::ApplyExposure(PlayerCamera.Get(), Exposure);
 		StartCover();
 	}
 	ASRCoverActor* Cover = Covers[CoverIndex].Get();
@@ -594,14 +503,19 @@ void ASRCoverStanceCheck::Tick(float DeltaSeconds)
 		NextCover();
 		return;
 	}
-	PlaceCaptureLight();
-	TickShot();
+	SRTestHarness::UpdateCaptureLight(this, CaptureLight, Marine->GetCameraLocation(),
+		Marine->GetActorLocation() + FVector(0.0f, 0.0f, 60.0f), 20.0f);
+	bool bFrameSaved = false;
+	if (SRTestHarness::PollShot(Shot, TotalTime, bFrameSaved))
+	{
+		Check(bFrameSaved, FString::Printf(TEXT("frame saved %s"), *Shot.File), Shot.Detail);
+	}
 	if (bSpaceDown && TotalTime >= SpaceReleaseTime)
 	{
 		SetKey(EKeys::SpaceBar, false);
 		bSpaceDown = false;
 	}
-	if (bShotRequested)
+	if (Shot.bRequested)
 	{
 		return;
 	}
@@ -652,9 +566,9 @@ void ASRCoverStanceCheck::Tick(float DeltaSeconds)
 	case EStep::Settle:
 	{
 		Sample(Cover, SettleSamples);
-		if (!bShotRequested && ShotCount < 2 && StepTime >= NextShotTime)
+		if (!Shot.bRequested && ShotCount < 2 && StepTime >= NextShotTime)
 		{
-			RequestShot(FString::Printf(TEXT("CoverStance_%s_Settle_%02d.png"), CoverTags[CoverIndex], ShotCount + 1), StanceDetail(Cover));
+			SRTestHarness::RequestShot(Shot, TotalTime, FString::Printf(TEXT("CoverStance_%s_Settle_%02d.png"), CoverTags[CoverIndex], ShotCount + 1), StanceDetail(Cover));
 			NextShotTime = StepTime + 0.55f;
 			++ShotCount;
 			break;
@@ -681,9 +595,9 @@ void ASRCoverStanceCheck::Tick(float DeltaSeconds)
 		{
 			Sample(Cover, AimSamples);
 		}
-		if (!bShotRequested && ShotCount < 1 && StepTime >= NextShotTime)
+		if (!Shot.bRequested && ShotCount < 1 && StepTime >= NextShotTime)
 		{
-			RequestShot(FString::Printf(TEXT("CoverStance_%s_Aim.png"), CoverTags[CoverIndex]), StanceDetail(Cover));
+			SRTestHarness::RequestShot(Shot, TotalTime, FString::Printf(TEXT("CoverStance_%s_Aim.png"), CoverTags[CoverIndex]), StanceDetail(Cover));
 			++ShotCount;
 			break;
 		}

@@ -165,7 +165,6 @@ protected:
 	int32 WatchOverlapFrames = 0;
 	float WatchClearMin = 0.0f;
 	float WatchLeanClearMin = 0.0f;
-	float WatchRimClearMin = 0.0f;
 	float WatchBeyondEdgeMax = 0.0f;
 	int32 WatchFireAmmoBefore[2] = { 0, 0 };
 	int32 WatchFireAmmoAfter[2] = { 0, 0 };

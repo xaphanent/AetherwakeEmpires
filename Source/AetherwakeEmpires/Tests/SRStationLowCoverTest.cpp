@@ -285,7 +285,7 @@ void ASRStationLowCoverTest::CheckLowCover()
 			WalkTravel, WalkStandDist, bStandReached ? 1 : 0, WalkGap, bWalkReached ? 1 : 0));
 
 	const bool bInLow = CoverComp && Cover && CoverComp->IsInCover() && CoverComp->GetCurrentCover() == Cover
-		&& Cover->GetCoverType() == ESRCoverType::Low && M->IsCrouchingForCover();
+		&& Cover->GetCoverType() == ESRCoverType::Low && M->IsCrouchingForCover() && !M->IsRaisedCoverStanding();
 	Check(bInLow, TEXT("Space enters the low-cover piece on the station"),
 		FString::Printf(TEXT("inCover=%d state=%d cover=%s type=%d height=%.0f slot=%d crouching=%d loc=(%.0f,%.0f)"),
 			CoverComp && CoverComp->IsInCover() ? 1 : 0,
@@ -535,7 +535,7 @@ void ASRStationLowCoverTest::Tick(float DeltaSeconds)
 	{
 		const ASRCoverActor* Cover = LowCover.Get();
 		const bool bIn = CoverComp && Cover && CoverComp->IsInCover() && CoverComp->GetCurrentCover() == Cover;
-		const bool bCrouch = Marine->IsCrouchingForCover();
+		const bool bCrouch = Marine->IsCrouchingForCover() && !Marine->IsRaisedCoverStanding();
 		const bool bBody = IsLowReadyCoverBody();
 		const bool bPose = Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverCrouching;
 		const bool bInHand = Weapon && Weapon->IsWeaponHeldInHand() && Weapon->GetRootComponent() && Marine->GetMesh()

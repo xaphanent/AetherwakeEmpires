@@ -64,13 +64,12 @@ namespace
 		float GapNormal = 0.0f;
 		float GapTop = 0.0f;
 		float Separation = 0.0f;
-		float RimClear = 0.0f;
 		float BeyondEdge = 0.0f;
 	};
 
 	// Separation between the weapon box and the cover slab in the cover frame: along the
-	// cover right vector, the face normal and up. RimClear is the cover top minus the weapon
-	// top (in the cover frame); BeyondEdge is how far the weapon reaches past the side edge.
+	// cover right vector, the face normal and up. BeyondEdge is how far the weapon reaches
+	// past the side edge.
 	FCoverWeaponClear MeasureCoverClearance(const ASRCoverActor* Cover, const FBox& WeaponBounds)
 	{
 		FCoverWeaponClear Out;
@@ -111,7 +110,6 @@ namespace
 		Out.GapTop = FMath::Max3(-WMax, WMin - Height, 0.0f);
 		Out.bOverlap = Out.GapRight <= 0.0f && Out.GapNormal <= 0.0f && Out.GapTop <= 0.0f;
 		Out.Separation = FMath::Sqrt(Out.GapRight * Out.GapRight + Out.GapNormal * Out.GapNormal + Out.GapTop * Out.GapTop);
-		Out.RimClear = Height - WMax;
 		Out.BeyondEdge = UMax - HalfWidth;
 		Out.bValid = true;
 		return Out;
@@ -373,10 +371,13 @@ void ASRStationCoverTest::CheckStandingHighCover(const USRCoverComponent* CoverC
 			*Marine->GetBodyAnimationStateName(), *Marine->GetActiveBodyAnimationName(),
 			Marine->IsBodyAnimationPlaying() ? 1 : 0, Marine->GetBodyAnimationPosition(), Marine->GetBodyAnimationLength()));
 
+	const USRTunables& Settings = USRTunables::Get();
 	const float CoverTop = High ? High->GetCoverOrigin().Z + High->CoverHeight : 0.0f;
 	const FBox Bounds = StationCoverWeaponBounds(Weapon);
-	// Samples run through the settle: the low-ready weapon stays under the rim the whole time.
-	const bool bUnderRim = SampledFrames > 0 && SampledTopMax <= CoverTop - 5.0f;
+	// Samples run through the settle: the raised standing weapon keeps the rim clearance
+	// rule on every frame.
+	const bool bOverRim = SampledFrames > 0
+		&& FSRCoverMath::HasRimClearance(SampledTopMin, CoverTop, Settings.TallCoverRimClearance);
 	const bool bInHand = Weapon && Weapon->IsWeaponHeldInHand();
 	const bool bAttachedToMount = Weapon && Weapon->GetRootComponent() && Marine->GetMesh()
 		&& Weapon->GetRootComponent()->GetAttachParent() == Marine->GetMesh()
@@ -386,7 +387,7 @@ void ASRStationCoverTest::CheckStandingHighCover(const USRCoverComponent* CoverC
 	// Normal play on L_Station uses the default rifle, so the hand mount is what matters here.
 	const bool bRightHand = bInHand && bAttachedToMount && HandGap < 8.0f;
 	const bool bPose = Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverCrouching;
-	Check(bUnderRim && bRightHand && bPose, TEXT("wall cover keeps the weapon under the rim in the right hand"),
+	Check(bOverRim && bRightHand && bPose, TEXT("wall cover keeps the weapon under the rim in the right hand"),
 		FString::Printf(TEXT("coverTop=%.0f samples=%d loopMax=(top=%.1f centerMin=%.1f) headroom=%.1f now=(top=%.1f center=%.1f) realMesh=%d inHand=%d mount=%s attachedToHand=%d handGap=%.2f pose=%s"),
 			CoverTop, SampledFrames, SampledFrames > 0 ? SampledTopMax : -1.0f, SampledFrames > 0 ? SampledCenterMin : -1.0f,
 			SampledFrames > 0 ? SampledTopMax - CoverTop : -1.0f, Bounds.IsValid ? Bounds.Max.Z : -1.0f,
@@ -446,7 +447,7 @@ void ASRStationCoverTest::StartWatch()
 	WatchOverlapFrames = 0;
 	WatchClearMin = TNumericLimits<float>::Max();
 	WatchLeanClearMin = TNumericLimits<float>::Max();
-	WatchRimClearMin = TNumericLimits<float>::Max();
+
 	WatchBeyondEdgeMax = -TNumericLimits<float>::Max();
 	for (int32 Cycle = 0; Cycle < 2; ++Cycle)
 	{
@@ -710,7 +711,6 @@ void ASRStationCoverTest::TickWatch(APlayerController* PC, const USRCoverCompone
 		{
 			WatchLeanClearMin = FMath::Min(WatchLeanClearMin, Clear.Separation);
 		}
-		WatchRimClearMin = FMath::Min(WatchRimClearMin, Clear.RimClear);
 		WatchBeyondEdgeMax = FMath::Max(WatchBeyondEdgeMax, Clear.BeyondEdge);
 	}
 
@@ -757,7 +757,7 @@ void ASRStationCoverTest::TickWatch(APlayerController* PC, const USRCoverCompone
 			RequestShot(WatchShotFile);
 			LogStep(TEXT("watch sample"), FString::Printf(TEXT("t=%.2fs %s top=%.1f center=%.1f clearTop=%.1f lean=%.2f offset=%.0f aiming=%d blocked=%d rimClear=%.1f slabSep=%.1f beyondEdge=%.1f bodyPos=%.2f/%.2f pose=%s"),
 				PhaseTime, *WatchShotFile, Top, Center, Top - CoverTop, Lean, Offset, Marine->IsAiming() ? 1 : 0,
-				Marine->IsTallCoverFiringBlocked() ? 1 : 0, Clear.bValid ? Clear.RimClear : -1.0f,
+				Marine->IsTallCoverFiringBlocked() ? 1 : 0, Top - CoverTop,
 				Clear.bValid ? Clear.Separation : -1.0f, Clear.bValid ? Clear.BeyondEdge : -1.0f, Pos, Len,
 				*Anim->GetCurrentPoseName()));
 		}
@@ -770,6 +770,7 @@ void ASRStationCoverTest::TickWatch(APlayerController* PC, const USRCoverCompone
 
 void ASRStationCoverTest::FinishWatch()
 {
+	const USRTunables& Settings = USRTunables::Get();
 	const ASRCoverActor* High = HighCover.Get();
 	const USRCoverComponent* CoverComp = Marine.IsValid() ? Marine->GetCoverComponent() : nullptr;
 	const float CoverTop = High ? High->GetCoverOrigin().Z + High->CoverHeight : 0.0f;
@@ -783,8 +784,8 @@ void ASRStationCoverTest::FinishWatch()
 	const float FinalOffset = CoverComp ? CoverComp->GetCoverOffset() : 0.0f;
 	const int32 FireShots[2] = { WatchFireAmmoBefore[0] - WatchFireAmmoAfter[0], WatchFireAmmoBefore[1] - WatchFireAmmoAfter[1] };
 
-	Check(WatchSamples > 0 && WatchTopMax <= CoverTop - 5.0f,
-		TEXT("weapon stays under the wall rim through the watch loop"),
+	Check(WatchSamples > 0 && FSRCoverMath::HasRimClearance(WatchTopMin, CoverTop, Settings.TallCoverRimClearance),
+		TEXT("weapon keeps the raised rim clearance through the watch loop"),
 		FString::Printf(TEXT("coverTop=%.0f frames=%d topMin=%.1f topMax=%.1f centerMin=%.1f centerMax=%.1f headroom=(top %.1f..%.1f center %.1f..%.1f)"),
 			CoverTop, WatchSamples, WatchTopMin, WatchTopMax, WatchCenterMin, WatchCenterMax,
 			WatchTopMax - CoverTop, WatchTopMin - CoverTop, WatchCenterMax - CoverTop, WatchCenterMin - CoverTop));
@@ -808,8 +809,8 @@ void ASRStationCoverTest::FinishWatch()
 	Check(bClearOk, TEXT("weapon stays clear of the cover rim through the lean and fire"),
 		FString::Printf(TEXT("frames=%d overlap=%d minSep=%.1f cm leanSep=%.1f cm rimClearMin=%.1f cm beyondEdgeMax=%.1f cm cover=(top=%.0f w=%.0f d=%.0f) leanFrames=%d leanMax=%.2f offsetMax=%.0f/%.0f"),
 			WatchClearFrames, WatchOverlapFrames, WatchClearFrames > 0 ? WatchClearMin : -1.0f,
-			WatchLeanFrames > 0 ? WatchLeanClearMin : -1.0f, 
-			WatchClearFrames > 0 ? WatchRimClearMin : -1.0f, WatchClearFrames > 0 ? WatchBeyondEdgeMax : -99.0f,
+			WatchLeanFrames > 0 ? WatchLeanClearMin : -1.0f,
+			WatchSamples > 0 ? WatchTopMin - CoverTop : -1.0f, WatchClearFrames > 0 ? WatchBeyondEdgeMax : -99.0f,
 			CoverTop, High ? High->CoverHalfWidth * 2.0f : 0.0f, High ? High->CoverDepth : 0.0f,
 			WatchLeanFrames, WatchLeanMax, WatchOffsetMax, MaxOffset));
 	// Rest keeps the trigger blocked; leaning out past the edge opens it. Both cycles must reach

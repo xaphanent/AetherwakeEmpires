@@ -106,6 +106,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Marine")
 	bool IsCrouchingForCover() const { return bCoverCrouching; }
 
+	/** True in tall cover within the raised limit: the Marine stands at the wall and aims over the rim. */
+	UFUNCTION(BlueprintPure, Category = "Marine")
+	bool IsRaisedCoverStanding() const { return bCoverStanding; }
+
 	UFUNCTION(BlueprintPure, Category = "Marine")
 	int32 GetGrenadeCount() const { return GrenadeCount; }
 
@@ -294,6 +298,7 @@ public:
 
 	/** Called by the cover component when the Marine takes low or high cover. */
 	void SetCoverCrouch(bool bNewCrouching);
+	void SetCoverStanding(bool bNewStanding);
 	void ApplyFlashbang(float BlindDuration);
 
 	/** True after the local player input mapping is ready for simulated keys. */
@@ -648,6 +653,10 @@ protected:
 
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Marine")
 	bool bCoverCrouching = false;
+
+	/** Tall cover within the raised limit: standing raised hold with the weapon over the rim. */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Marine")
+	bool bCoverStanding = false;
 
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Marine")
 	int32 GrenadeCount = 3;

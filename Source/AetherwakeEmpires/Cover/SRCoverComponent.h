@@ -90,8 +90,12 @@ protected:
 	/** Clear the cover correction ignore unless a slide owns it. */
 	void ClearClientIgnoreMovementCorrections();
 	void ApplyCoverPlacement();
-	/** True when a cover uses the low-ready crouch stance: low cover and tall walls. */
+	/** True when a cover uses the low-ready crouch stance: low cover and tall walls the raised
+	 *  standing hold cannot clear. */
 	bool UsesLowReadyStance(const ASRCoverActor* Cover) const;
+	/** True when a tall cover uses the raised standing hold: the Marine stands and aims over
+	 *  the rim. */
+	bool UsesRaisedStandingStance(const ASRCoverActor* Cover) const;
 	/** Snap gap from a cover face: the base gap plus the stand-back for a tall wall. */
 	float GetCoverStandGap(const ASRCoverActor* Cover) const;
 	void UpdateLean(float DeltaSeconds);

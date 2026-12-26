@@ -229,7 +229,7 @@ void ASRHUD::DrawStatus(const ASRMarineCharacter* Marine, float ScreenWidth, flo
 	// Cover state, centre top. The harnesses read DrawnCoverLabel, so this is the one place
 	// that names the label.
 	const TCHAR* CoverText = Marine->GetCoverComponent()
-		? ASRHUD::GetCoverLabel(Marine->GetCoverComponent()->GetCoverState()) : TEXT("");
+		? ASRHUD::GetCoverLabel(Marine->GetCoverComponent()->GetCoverState(), Marine->IsRaisedCoverStanding()) : TEXT("");
 	DrawnCoverLabel = CoverText;
 	if (CoverText[0] != 0)
 	{
@@ -237,14 +237,15 @@ void ASRHUD::DrawStatus(const ASRMarineCharacter* Marine, float ScreenWidth, flo
 	}
 }
 
-const TCHAR* ASRHUD::GetCoverLabel(ESRCoverState State)
+const TCHAR* ASRHUD::GetCoverLabel(ESRCoverState State, bool bRaisedStanding)
 {
 	switch (State)
 	{
 	case ESRCoverState::InCover:
-		// Every cover piece, low cover or wall, puts the Marine in the low-ready crouch
-		// behind the face, so the label always names that stance.
-		return TEXT("LOW COVER");
+		// Tall cover within the raised limit stands the Marine up in the raised standing hold
+		// and aims over the rim. Low cover and taller walls keep the low-ready crouch behind
+		// the face, so the label names the stance the Marine holds.
+		return bRaisedStanding ? TEXT("HIGH COVER") : TEXT("LOW COVER");
 	case ESRCoverState::Vaulting:
 		return TEXT("VAULTING");
 	case ESRCoverState::CoverToCover:

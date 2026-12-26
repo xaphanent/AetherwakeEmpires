@@ -9,6 +9,7 @@
 #include "Animation/AnimSequence.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -22,11 +23,16 @@
 #include "HAL/FileManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Player/SRMarineCharacter.h"
+#include "SRTypes.h"
 #include "Weapons/SRWeaponAnimComponent.h"
 #include "Weapons/SRWeaponBase.h"
+#include "Weapons/SRWeaponCatalog.h"
+#include "Weapons/SRWeaponInventoryComponent.h"
 #include "UnrealClient.h"
 
 namespace
@@ -75,25 +81,6 @@ namespace
 		const FVector Wrist = ToComponent.TransformPosition(Mesh->GetBoneLocation(WristBone, EBoneSpaces::WorldSpace));
 		const FVector Tip = ToComponent.TransformPosition(Mesh->GetBoneLocation(TipBone, EBoneSpaces::WorldSpace));
 		return FVector::Dist(Tip, Wrist) / RestDist;
-	}
-
-	FBox SRCoverWeaponBounds(const ASRWeaponBase* Weapon)
-	{
-		FBox Bounds(ForceInit);
-		if (!Weapon)
-		{
-			return Bounds;
-		}
-		TArray<UStaticMeshComponent*> Meshes;
-		Weapon->GetComponents(Meshes);
-		for (const UStaticMeshComponent* Mesh : Meshes)
-		{
-			if (Mesh && Mesh->IsVisible() && Mesh->GetStaticMesh())
-			{
-				Bounds += Mesh->Bounds.GetBox();
-			}
-		}
-		return Bounds;
 	}
 
 	// Distance from a hand bone to the weapon box; 0 when the hand is inside the box.
@@ -177,94 +164,23 @@ APlayerController* ASRCoverMotionCheck::GetPC() const
 
 void ASRCoverMotionCheck::SetKey(const FKey& Key, bool bDown)
 {
-	if (!Key.IsValid() || bDown == DownKeys.Contains(Key))
-	{
-		return;
-	}
-	APlayerController* PC = GetPC();
-	if (!PC)
-	{
-		return;
-	}
-	SRTestInput::SendKey(PC, Key, bDown);
-	if (bDown)
-	{
-		DownKeys.Add(Key);
-	}
-	else
-	{
-		DownKeys.Remove(Key);
-	}
+	SRTestHarness::SetKey(GetPC(), DownKeys, Key, bDown);
 }
 
 void ASRCoverMotionCheck::ReleaseAllInput()
 {
-	for (const FKey& Key : DownKeys)
-	{
-		if (APlayerController* PC = GetPC())
-		{
-			SRTestInput::SendKey(PC, Key, false);
-		}
-	}
-	DownKeys.Reset();
+	SRTestHarness::ReleaseKeys(GetPC(), DownKeys);
 }
 
-FString ASRCoverMotionCheck::ShotPath(const FString& FileName) const
+void ASRCoverMotionCheck::TickShotCheck(const TCHAR* StepLabel)
 {
-	return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / FileName);
-}
-
-void ASRCoverMotionCheck::RequestShot(const FString& FileName, const FString& Detail)
-{
-	bShotRequested = true;
-	ShotFile = FileName;
-	PendingDetail = Detail;
-	ShotRequestTime = TotalTime;
-	if (!GEngine || !GEngine->GameViewport)
+	bool bFile = false;
+	if (!SRTestHarness::PollShot(Shot, TotalTime, bFile))
 	{
 		return;
 	}
-	FScreenshotRequest::RequestScreenshot(ShotPath(FileName), false, false);
-	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[CoverMotion] frame requested at %.2f s to %s"), TotalTime, *ShotPath(FileName));
-}
-
-bool ASRCoverMotionCheck::ShotFinished() const
-{
-	return bShotRequested && !FScreenshotRequest::IsScreenshotRequested();
-}
-
-bool ASRCoverMotionCheck::TickShotCheck(const TCHAR* StepLabel)
-{
-	if (!bShotRequested || !ShotFinished())
-	{
-		return false;
-	}
-	// The PNG lands a moment after the request clears. Wait up to 2 s for a written file so a
-	// slow write never reads as a missing frame.
-	const bool bFile = IFileManager::Get().FileSize(*ShotPath(ShotFile)) > 0;
-	if (!bFile && TotalTime - ShotRequestTime < 2.0f)
-	{
-		return false;
-	}
-	bShotRequested = false;
 	if (bFile) { ++ShotOk; } else { ++ShotBad; }
-	Check(bFile, FString::Printf(TEXT("frame saved %s %s"), StepLabel, *ShotFile), PendingDetail);
-	return true;
-}
-
-UPointLightComponent* ASRCoverMotionCheck::EnsureCaptureLight()
-{
-	if (!CaptureLight)
-	{
-		CaptureLight = NewObject<UPointLightComponent>(this, TEXT("CoverMotionCaptureLight"));
-		CaptureLight->SetMobility(EComponentMobility::Movable);
-		CaptureLight->SetIntensityUnits(ELightUnits::Candelas);
-		CaptureLight->SetAttenuationRadius(1800.0f);
-		CaptureLight->SetSourceRadius(12.0f);
-		CaptureLight->SetCastShadows(false);
-		CaptureLight->RegisterComponent();
-	}
-	return CaptureLight;
+	Check(bFile, FString::Printf(TEXT("frame saved %s %s"), StepLabel, *Shot.File), Shot.Detail);
 }
 
 void ASRCoverMotionCheck::PlaceFollowCamera(const AActor* Subject, float SideDist, float ForwardDist, float UpDist, float FocusUp, float Fov)
@@ -294,18 +210,8 @@ void ASRCoverMotionCheck::PlaceFollowCamera(const AActor* Subject, float SideDis
 	Cam->SetFieldOfView(Fov);
 	// Capture light and fixed exposure, so the motion frames stay readable in the dim parts
 	// of the test room (about 120 lux on the subject).
-	FPostProcessSettings& PostProcess = Cam->PostProcessSettings;
-	PostProcess.bOverride_AutoExposureMinBrightness = true;
-	PostProcess.bOverride_AutoExposureMaxBrightness = true;
-	PostProcess.AutoExposureMinBrightness = 6.3f;
-	PostProcess.AutoExposureMaxBrightness = 6.3f;
-	Cam->PostProcessBlendWeight = 1.0f;
-	if (UPointLightComponent* Light = EnsureCaptureLight())
-	{
-		const float Dist = FVector::Dist(CamPos, Focus);
-		Light->SetWorldLocation(CamPos + FVector(0.0f, 0.0f, 25.0f));
-		Light->SetIntensity(0.012f * Dist * Dist);
-	}
+	SRTestHarness::ApplyExposure(Cam, Exposure);
+	SRTestHarness::UpdateCaptureLight(this, CaptureLight, CamPos, Focus, 25.0f);
 	PC->SetViewTarget(CaptureCamera);
 }
 
@@ -325,7 +231,7 @@ FString ASRCoverMotionCheck::MarineDetail() const
 		? Mesh->GetBoneLocation(FName(TEXT("hand_r")), EBoneSpaces::WorldSpace) : FVector::ZeroVector;
 	const FVector HandL = (Mesh && Mesh->GetBoneIndex(FName(TEXT("hand_l"))) != INDEX_NONE)
 		? Mesh->GetBoneLocation(FName(TEXT("hand_l")), EBoneSpaces::WorldSpace) : HandR;
-	const FBox Bounds = SRCoverWeaponBounds(Weapon);
+	const FBox Bounds = SRTestHarness::WeaponBounds(Weapon);
 	const float HandGap = static_cast<float>(FVector::Dist(HandR, HandL));
 	const float RWpn = SRCoverHandToWeapon(Mesh, TEXT("hand_r"), Bounds);
 				const float LWpn = SRCoverHandToWeapon(Mesh, TEXT("hand_l"), Bounds);
@@ -354,7 +260,7 @@ FString ASRCoverMotionCheck::EnemyDetail(const ASREnemyCharacter* Enemy) const
 		? Mesh->GetBoneLocation(FName(TEXT("hand_r")), EBoneSpaces::WorldSpace) : Enemy->GetActorLocation();
 	const FVector HandL = (Mesh && Mesh->GetBoneIndex(FName(TEXT("hand_l"))) != INDEX_NONE)
 		? Mesh->GetBoneLocation(FName(TEXT("hand_l")), EBoneSpaces::WorldSpace) : HandR;
-	const FBox Bounds = SRCoverWeaponBounds(EnemyWeapon);
+	const FBox Bounds = SRTestHarness::WeaponBounds(EnemyWeapon);
 	return FString::Printf(
 		TEXT("%s archetype=%d mesh=%s clip=%s state=%s animPos=%.2f speed=%.0f back=%.0f handGap=%.1f rCurl=%.2f lCurl=%.2f rWpn=%.1f lWpn=%.1f"),
 		*Enemy->GetName(), static_cast<int32>(Enemy->GetEnemyArchetype()), Skinned ? *Skinned->GetName() : TEXT("none"),
@@ -394,7 +300,7 @@ void ASRCoverMotionCheck::RecordMarineSample()
 {
 	const USkeletalMeshComponent* Mesh = Marine.IsValid() ? Marine->GetMesh() : nullptr;
 	const ASRWeaponBase* Weapon = Marine.IsValid() ? Marine->GetEquippedWeapon() : nullptr;
-	const FBox Bounds = SRCoverWeaponBounds(Weapon);
+	const FBox Bounds = SRTestHarness::WeaponBounds(Weapon);
 	const FVector HandR = (Mesh && Mesh->GetBoneIndex(FName(TEXT("hand_r"))) != INDEX_NONE)
 		? Mesh->GetBoneLocation(FName(TEXT("hand_r")), EBoneSpaces::WorldSpace) : FVector::ZeroVector;
 	const FVector HandL = (Mesh && Mesh->GetBoneIndex(FName(TEXT("hand_l"))) != INDEX_NONE)
@@ -442,6 +348,197 @@ void ASRCoverMotionCheck::RecordMarineSample()
 	}
 }
 
+void ASRCoverMotionCheck::SampleFootSlide()
+{
+	const USkeletalMeshComponent* Mesh = Marine.IsValid() ? Marine->GetMesh() : nullptr;
+	const UCapsuleComponent* Capsule = Marine.IsValid() ? Marine->GetCapsuleComponent() : nullptr;
+	if (!Mesh || !Capsule)
+	{
+		return;
+	}
+	FFootSlideFrame Frame;
+	Frame.Time = TotalTime;
+	Frame.Body = Marine->GetActorLocation();
+	Frame.Speed = static_cast<float>(Marine->GetVelocity().Size2D());
+	Frame.Rate = Marine->GetBodyAnimationPlayRate();
+	Frame.Length = Marine->GetBodyAnimationLength();
+	Frame.Position = Marine->GetBodyAnimationPosition();
+	Frame.bCrouched = Marine->bIsCrouched;
+	Frame.bAiming = Marine->IsAiming();
+	Frame.State = Marine->GetBodyAnimationStateName();
+	Frame.Montage = Marine->GetActiveBodyAnimationName();
+	const FName FootL(TEXT("foot_l"));
+	const FName FootR(TEXT("foot_r"));
+	Frame.bFootLOk = Mesh->GetBoneIndex(FootL) != INDEX_NONE;
+	Frame.bFootROk = Mesh->GetBoneIndex(FootR) != INDEX_NONE;
+	if (Frame.bFootLOk)
+	{
+		Frame.FootL = Mesh->GetBoneLocation(FootL, EBoneSpaces::WorldSpace);
+	}
+	if (Frame.bFootROk)
+	{
+		Frame.FootR = Mesh->GetBoneLocation(FootR, EBoneSpaces::WorldSpace);
+	}
+	SlideFrames.Add(MoveTemp(Frame));
+}
+
+void ASRCoverMotionCheck::EvaluateFootSlide(const FMoveStep& Step)
+{
+	// Foot slide from the live frames. The steady window starts 0.45 s into the step so the
+	// start ramp is out. Every recorded frame pair gives the move of each foot bone against
+	// the body along the move direction (Rel) and against the clip position (Pos). When the
+	// foot moves back against the body it is in the stance (planted) part of the stride:
+	// its backward travel against the body, the clip position it spans, its world travel and
+	// the wall time are summed. The clip stride speed is the total backward travel over the
+	// clip time it spans at the current play rate. The foot slide is the total world travel
+	// of the foot over the wall time of the same stance pairs: a planted foot must stay
+	// still on the ground. Frame hitches show as large pairs and do not upset the sums.
+	const float SteadyStart = StepStartTime + 0.45f;
+	const FVector MoveDir = Marine.IsValid()
+		? Marine->GetActorForwardVector() * (Step.MoveDir < 0 ? -1.0f : 1.0f) : FVector::ForwardVector;
+	float GroundSum = 0.0f;
+	int32 GroundCount = 0;
+	float StanceTravel = 0.0f;
+	float StanceClipAdvance = 0.0f;
+	float StanceWorld = 0.0f;
+	float StanceWallTime = 0.0f;
+	int32 StancePairs = 0;
+	float ClipAdvance = 0.0f;
+	float ClipAdvanceTime = 0.0f;
+	int32 CrouchWalkFrames = 0;
+	int32 AimedWalkFrames = 0;
+	int32 RunFrames = 0;
+	FString LastState;
+	FString LastMontage;
+	float LastRate = 0.0f;
+	float LastLength = 0.0f;
+	for (const FFootSlideFrame& Frame : SlideFrames)
+	{
+		if (Frame.Time < SteadyStart)
+		{
+			continue;
+		}
+		GroundSum += Frame.Speed;
+		++GroundCount;
+		LastState = Frame.State;
+		LastMontage = Frame.Montage;
+		LastRate = Frame.Rate;
+		LastLength = Frame.Length;
+		if (Frame.State == TEXT("Walk") && Frame.bCrouched)
+		{
+			++CrouchWalkFrames;
+		}
+		if (Frame.State == TEXT("Walk") && !Frame.bCrouched && Frame.bAiming)
+		{
+			++AimedWalkFrames;
+		}
+		if (Frame.State == TEXT("Run"))
+		{
+			++RunFrames;
+		}
+	}
+	const bool bCrouchWalk = GroundCount > 0 && CrouchWalkFrames * 10 >= GroundCount * 9;
+	const bool bAimedWalk = GroundCount > 0 && AimedWalkFrames * 10 >= GroundCount * 9;
+	for (int32 Index = 1; Index < SlideFrames.Num(); ++Index)
+	{
+		const FFootSlideFrame& Prev = SlideFrames[Index - 1];
+		const FFootSlideFrame& Curr = SlideFrames[Index];
+		if (Prev.Time < SteadyStart || Curr.Length <= 0.05f || Curr.Montage != Prev.Montage)
+		{
+			continue;
+		}
+		const float Dt = Curr.Time - Prev.Time;
+		if (Dt <= KINDA_SMALL_NUMBER || Dt > 0.40f)
+		{
+			continue;
+		}
+		float Advance = Curr.Position - Prev.Position;
+		if (Advance < -0.5f * Curr.Length)
+		{
+			Advance += Curr.Length;
+		}
+		else if (Advance > 0.5f * Curr.Length)
+		{
+			Advance -= Curr.Length;
+		}
+		if (Advance <= 0.001f)
+		{
+			continue;
+		}
+		ClipAdvance += Advance;
+		ClipAdvanceTime += Dt;
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			const bool bPrevOk = Side == 0 ? Prev.bFootLOk : Prev.bFootROk;
+			const bool bCurrOk = Side == 0 ? Curr.bFootLOk : Curr.bFootROk;
+			if (!bPrevOk || !bCurrOk)
+			{
+				continue;
+			}
+			const FVector FootPrev = Side == 0 ? Prev.FootL : Prev.FootR;
+			const FVector FootCurr = Side == 0 ? Curr.FootL : Curr.FootR;
+			const float RelPrev = static_cast<float>(FVector::DotProduct(FootPrev - Prev.Body, MoveDir));
+			const float RelCurr = static_cast<float>(FVector::DotProduct(FootCurr - Curr.Body, MoveDir));
+			const float BackTravel = RelPrev - RelCurr;
+			if (BackTravel <= 0.02f)
+			{
+				// Swing: the foot moves forward against the body.
+				continue;
+			}
+			const FVector Delta = FootCurr - FootPrev;
+			StanceTravel += BackTravel;
+			StanceClipAdvance += Advance;
+			StanceWorld += static_cast<float>(FVector(Delta.X, Delta.Y, 0.0f).Size());
+			StanceWallTime += Dt;
+			++StancePairs;
+		}
+	}
+	const float EffectiveRate = ClipAdvanceTime > 0.0f ? ClipAdvance / ClipAdvanceTime : 0.0f;
+	const float GroundSpeed = GroundCount > 0 ? GroundSum / GroundCount : 0.0f;
+	// Clip time of the counted stance advance: Advance is in clip seconds, so the clip time
+	// the stance spans is Advance / rate wall seconds.
+	const float StanceClipTime = EffectiveRate > 0.05f ? StanceClipAdvance / EffectiveRate : 0.0f;
+	const float StrideSpeed = StanceClipTime > 0.0f ? StanceTravel / StanceClipTime : 0.0f;
+	const float SlideMean = StanceWallTime > 0.0f ? StanceWorld / StanceWallTime : -1.0f;
+	// Foot slide: the stance stride speed against the ground speed. A planted foot stays on the
+	// ground over the stance when the clip stride speed matches the ground speed; the net slide
+	// is ground speed minus clip stride speed. 25 cm/s (10 percent of the 250 cm/s crouch walk)
+	// leaves room for the run-to-run noise of the live measure. The world speed of the planted
+	// foot (SlideMean) is logged too; a matched stride still shows 30 to 60 cm/s there because
+	// the clip foot speeds up and slows down inside one stance.
+	const float NetSlide = StrideSpeed > 0.0f ? FMath::Abs(GroundSpeed - StrideSpeed) : 1000.0f;
+	const float NetSlideLimit = 25.0f;
+	const FString Detail = FString::Printf(
+		TEXT("ground=%.0f cm/s clipStride=%.0f cm/s netSlide=%.0f cm/s (limit %.0f) plantedFootWorldSpeed=%.0f cm/s (stance travel=%.0f cm over %.2f s, %d pairs, %d frames) state=%s montage=%s rate=%.2f clipRate=%.2f len=%.2f"),
+		GroundSpeed, StrideSpeed, NetSlide, NetSlideLimit, SlideMean, StanceTravel, StanceClipTime, StancePairs, GroundCount,
+		*LastState, *LastMontage, LastRate, EffectiveRate, LastLength);
+	LogStep(TEXT("foot slide"), FString::Printf(TEXT("%s %s"), Step.Name, *Detail));
+	// The Walk rate scaling uses WalkClipStride, measured on AM_Walk_Rifle at the 0.9 rate. The
+	// other families play their own walk clips (Shotgun Walk_Fight_Forward, Sniper
+	// Walk_Forward_While_Shooting, Pistol_Walk) with other strides, so the slide is logged for
+	// them but the limit check runs on the rifle family only (no -SRMotionWeapon, or Rifle).
+	const bool bRifleFamily = MotionWeaponFamily.IsEmpty() || MotionWeaponFamily.Equals(TEXT("Rifle"), ESearchCase::IgnoreCase);
+	if ((bCrouchWalk || bAimedWalk) && bRifleFamily)
+	{
+		const FString SlideStep = bCrouchWalk
+			? FString::Printf(TEXT("crouch-walk planted foot does not slide in %s"), Step.Name)
+			: FString::Printf(TEXT("aimed walk planted foot does not slide in %s"), Step.Name);
+		Check(GroundSpeed >= 30.0f && StancePairs >= 20 && StrideSpeed > 0.0f && NetSlide <= NetSlideLimit, SlideStep, Detail);
+	}
+	if (Step.bAim && Step.MoveDir > 0 && !bCrouchWalk)
+	{
+		// Aimed forward movement uses the two-hand walk clip, not the upright run clip. Over the
+		// 240 cm/s run threshold (Rifle 280 cm/s) that needs the aimed walk rule in
+		// UpdateBodyAnimation; below it (families with a lower aim speed scale) Walk is the
+		// normal state.
+		Check(bAimedWalk && RunFrames == 0,
+			FString::Printf(TEXT("aimed forward walk plays the two-hand walk clip in %s"), Step.Name),
+			FString::Printf(TEXT("ground=%.0f cm/s (run threshold 240) state=%s montage=%s rate=%.2f clipRate=%.2f walkFrames=%d runFrames=%d frames=%d"),
+				GroundSpeed, *LastState, *LastMontage, LastRate, EffectiveRate, AimedWalkFrames, RunFrames, GroundCount));
+	}
+}
+
+
 void ASRCoverMotionCheck::RecordEnemySample(const ASREnemyCharacter* Enemy, bool bClipPhase)
 {
 	if (!Enemy || !bClipPhase)
@@ -449,18 +546,22 @@ void ASRCoverMotionCheck::RecordEnemySample(const ASREnemyCharacter* Enemy, bool
 		return;
 	}
 	const USkeletalMeshComponent* Mesh = Enemy->GetEnemySkeletalMesh();
-	const FBox Bounds = SRCoverWeaponBounds(Enemy->GetEnemyWeapon());
+	const FBox Bounds = SRTestHarness::WeaponBounds(Enemy->GetEnemyWeapon());
 	const FVector HandR = (Mesh && Mesh->GetBoneIndex(FName(TEXT("hand_r"))) != INDEX_NONE)
 		? Mesh->GetBoneLocation(FName(TEXT("hand_r")), EBoneSpaces::WorldSpace) : Enemy->GetActorLocation();
 	const FVector HandL = (Mesh && Mesh->GetBoneIndex(FName(TEXT("hand_l"))) != INDEX_NONE)
 		? Mesh->GetBoneLocation(FName(TEXT("hand_l")), EBoneSpaces::WorldSpace) : HandR;
 	const float HandGap = static_cast<float>(FVector::Dist(HandR, HandL));
+	const FSRCoverSupportHand LSupport = SRCoverSupportHandMeasure(Enemy->GetEnemyWeapon(), Mesh, TEXT("hand_l"));
 	ClipMinGap = FMath::Min(ClipMinGap, HandGap);
 	ClipMaxGap = FMath::Max(ClipMaxGap, HandGap);
 	ClipMaxRWpn = FMath::Max(ClipMaxRWpn, SRCoverHandToWeapon(Mesh, TEXT("hand_r"), Bounds));
 	ClipMaxLWpn = FMath::Max(ClipMaxLWpn, SRCoverHandToWeapon(Mesh, TEXT("hand_l"), Bounds));
 	ClipMaxRCurl = FMath::Max(ClipMaxRCurl, SRCoverFingerCurl(Mesh, TEXT("r")));
 	ClipMaxLCurl = FMath::Max(ClipMaxLCurl, SRCoverFingerCurl(Mesh, TEXT("l")));
+	ClipMaxLBoreCm = FMath::Max(ClipMaxLBoreCm, LSupport.BoreCm);
+	ClipMinLAlongPct = FMath::Min(ClipMinLAlongPct, LSupport.AlongPct);
+	ClipMaxLAlongPct = FMath::Max(ClipMaxLAlongPct, LSupport.AlongPct);
 }
 
 void ASRCoverMotionCheck::SelectEnemies()
@@ -483,12 +584,20 @@ void ASRCoverMotionCheck::SelectEnemies()
 
 void ASRCoverMotionCheck::TickMarineStep(float DeltaSeconds, APlayerController* PC)
 {
+	// The AimRun step holds the right mouse button and W. Aiming scales the 430 cm/s walk
+	// speed by AimSpeedScale 0.65 to 280 cm/s, above the 240 cm/s run threshold. Aimed
+	// forward movement is a walking fight step: it plays the two-hand walk clip (AM_Walk_Rifle,
+	// state Walk) with the rate scaled to the 280 cm/s ground speed, not the upright run clip.
+	// The crouched walk with aim (CrouchWalkAim) is the walking fight at crouch speed with aim
+	// (162 cm/s), also the two-hand walk clip.
 	static const FMoveStep Steps[] = {
 		{ TEXT("Backpedal"), false, -1, false, 1.7f, 4 },
-		{ TEXT("WalkFight"), true, 1, false, 1.7f, 4 },
+		{ TEXT("AimRun"), true, 1, false, 1.7f, 4 },
 		{ TEXT("CrouchWalk"), false, 1, true, 1.7f, 4 },
 		{ TEXT("CrouchWalkAim"), true, 1, false, 1.7f, 4 },
 		{ TEXT("StandUp"), false, 0, true, 1.0f, 0 },
+		// Upright forward run (W only, not aimed, standing): State Run, AM_Run_<Family>.
+		{ TEXT("RunFwd"), false, 1, false, 1.7f, 4 },
 	};
 	const int32 StepCount = UE_ARRAY_COUNT(Steps);
 	if (StepIndex >= StepCount)
@@ -499,13 +608,21 @@ void ASRCoverMotionCheck::TickMarineStep(float DeltaSeconds, APlayerController* 
 		// The upper hand gap limit is gone on purpose: 21 cm fitted the former 16 cm hold only.
 		// A support hand on the fore-end of this 65 cm test rifle sits about 36 cm from the
 		// trigger hand. The bore line and fore-end limits now decide where the left hand is.
-		Check(AllMinGap >= 11.0f && AllMaxRWpn <= 8.0f && AllMaxLWpn <= 8.0f
-			&& AllMaxRCurl <= 0.75f && AllMaxLCurl <= 0.75f
-			&& AllMaxLBoreCm <= CoverSupportMaxBoreCm && AllMinLAlongPct >= CoverSupportMinAlongPct
-			&& AllMaxLAlongPct <= CoverSupportMaxAlongPct,
-			TEXT("Marine two-hand hold stays on the rifle across all motions"),
-			FString::Printf(TEXT("states=%s handGap=%.1f..%.1f cm maxRWpn=%.1f cm maxLWpn=%.1f cm maxRCurl=%.2f maxLCurl=%.2f maxLBore=%.1f cm lAlong=%.2f..%.2f L"),
-				*AllStates, AllMinGap, AllMaxGap, AllMaxRWpn, AllMaxLWpn, AllMaxRCurl, AllMaxLCurl,
+		// The pistol wraps both hands together at the grip (Pistol_Walk, Pistol_Backpedal,
+		// Pistol_CoverCrouching): the hands sit 1 to 14 cm apart with the left hand on the pistol,
+		// so the fore-end and bore-line limits do not apply to it.
+		const bool bPistolFamily = Marine->GetBodyAnimationFamilyName().Equals(TEXT("Pistol"), ESearchCase::IgnoreCase);
+		const bool bAllHoldOk = bPistolFamily
+			? (AllMinGap >= 1.0f && AllMaxGap <= 14.0f && AllMaxRWpn <= 8.0f && AllMaxLWpn <= 8.0f
+				&& AllMaxRCurl <= 0.75f && AllMaxLCurl <= 0.75f)
+			: (AllMinGap >= 11.0f && AllMaxRWpn <= 8.0f && AllMaxLWpn <= 8.0f
+				&& AllMaxRCurl <= 0.75f && AllMaxLCurl <= 0.75f
+				&& AllMaxLBoreCm <= CoverSupportMaxBoreCm && AllMinLAlongPct >= CoverSupportMinAlongPct
+				&& AllMaxLAlongPct <= CoverSupportMaxAlongPct);
+		Check(bAllHoldOk,
+			TEXT("Marine two-hand hold stays on the weapon across all motions"),
+			FString::Printf(TEXT("family=%s states=%s handGap=%.1f..%.1f cm maxRWpn=%.1f cm maxLWpn=%.1f cm maxRCurl=%.2f maxLCurl=%.2f maxLBore=%.1f cm lAlong=%.2f..%.2f L"),
+				*Marine->GetBodyAnimationFamilyName(), *AllStates, AllMinGap, AllMaxGap, AllMaxRWpn, AllMaxLWpn, AllMaxRCurl, AllMaxLCurl,
 				AllMaxLBoreCm, AllMinLAlongPct, AllMaxLAlongPct));
 		Phase = EPhase::EnemySpawn;
 		PhaseTime = 0.0f;
@@ -545,6 +662,8 @@ void ASRCoverMotionCheck::TickMarineStep(float DeltaSeconds, APlayerController* 
 		StepMaxLAlongPct = -1000.0f;
 		StepStates.Reset();
 		StepMontages.Reset();
+		StepStartTime = TotalTime;
+		SlideFrames.Reset();
 		if (Step.bAim)
 		{
 			SetKey(EKeys::RightMouseButton, true);
@@ -593,19 +712,24 @@ void ASRCoverMotionCheck::TickMarineStep(float DeltaSeconds, APlayerController* 
 		}
 		bStepReleased = true;
 	}
-	if (!bShotRequested && ShotCount < Step.Shots && StepTime >= NextShotTime && !bStepReleased)
+	if (bStepStarted && !bStepReleased && Step.MoveDir != 0)
+	{
+		// Live foot frames of the moving window for the foot slide measure.
+		SampleFootSlide();
+	}
+	if (!Shot.bRequested && ShotCount < Step.Shots && StepTime >= NextShotTime && !bStepReleased)
 	{
 		const FString File = FString::Printf(TEXT("CoverMotion_%s_%02d.png"), Step.Name, ShotCount + 1);
 		RecordMarineSample();
-		RequestShot(File, MarineDetail());
+		SRTestHarness::RequestShot(Shot, TotalTime, File, MarineDetail());
 		NextShotTime = StepTime + 0.33f;
 		++ShotCount;
 	}
-	if (bShotRequested)
+	if (Shot.bRequested)
 	{
 		TickShotCheck(TEXT("marine step"));
 	}
-	if (bStepReleased && !bShotRequested)
+	if (bStepReleased && !Shot.bRequested)
 	{
 		const int32 StepFrames = ShotOk - StepShotOkStart;
 		const FString Detail = FString::Printf(
@@ -616,11 +740,22 @@ void ASRCoverMotionCheck::TickMarineStep(float DeltaSeconds, APlayerController* 
 		if (Step.Shots > 0)
 		{
 			Check(StepFrames == Step.Shots, FString::Printf(TEXT("%s motion frames saved"), Step.Name), Detail);
-			Check(StepMinGap >= 11.0f && StepMaxRWpn <= 8.0f && StepMaxLWpn <= 8.0f
-				&& StepMaxRCurl <= 0.75f && StepMaxLCurl <= 0.75f
-				&& StepMaxLBoreCm <= CoverSupportMaxBoreCm && StepMinLAlongPct >= CoverSupportMinAlongPct
-				&& StepMaxLAlongPct <= CoverSupportMaxAlongPct,
-				FString::Printf(TEXT("two-hand hold stays on the rifle in %s"), Step.Name), Detail);
+			// Long guns: left hand on the fore-end, bore line and fore-end limits. Pistol: the
+			// two-hand wrap at the grip, both hands close together and on the pistol.
+			const bool bPistolFamily = Marine->GetBodyAnimationFamilyName().Equals(TEXT("Pistol"), ESearchCase::IgnoreCase);
+			const bool bStepHoldOk = bPistolFamily
+				? (StepMinGap >= 1.0f && StepMaxGap <= 14.0f && StepMaxRWpn <= 8.0f && StepMaxLWpn <= 8.0f
+					&& StepMaxRCurl <= 0.75f && StepMaxLCurl <= 0.75f)
+				: (StepMinGap >= 11.0f && StepMaxRWpn <= 8.0f && StepMaxLWpn <= 8.0f
+					&& StepMaxRCurl <= 0.75f && StepMaxLCurl <= 0.75f
+					&& StepMaxLBoreCm <= CoverSupportMaxBoreCm && StepMinLAlongPct >= CoverSupportMinAlongPct
+					&& StepMaxLAlongPct <= CoverSupportMaxAlongPct);
+			Check(bStepHoldOk,
+				FString::Printf(TEXT("two-hand hold stays on the weapon in %s"), Step.Name), Detail);
+		}
+		if (Step.MoveDir != 0)
+		{
+			EvaluateFootSlide(Step);
 		}
 		++StepIndex;
 		bStepStarted = false;
@@ -661,6 +796,8 @@ void ASRCoverMotionCheck::TickEnemySpawn(float DeltaSeconds, APlayerController* 
 		EnemySubject = 0;
 		WatchShotCount = 0;
 		EnemyNextShotTime = 0.45f;
+		bReloadDriveTried = false;
+		bReloadDriven = false;
 		Phase = EPhase::EnemyWatch;
 		PhaseTime = 0.0f;
 		Check(Enemies.Num() == SpawnPresses, TEXT("T key spawns the enemies in normal play"),
@@ -724,18 +861,52 @@ void ASRCoverMotionCheck::TickEnemyWatch(float DeltaSeconds)
 	{
 		PlaceFollowCamera(Marine.Get(), 330.0f, 110.0f, 52.0f, 30.0f, 48.0f);
 	}
-	if (!bShotRequested && WatchShotCount < 18 && PhaseTime >= EnemyNextShotTime)
+	// The AI decides by itself when to reload, so the reload clip can be missed inside the
+	// watch. One second in, empty the watched enemy magazine and call the public
+	// StartReload() once. The reload state and the clip choice stay the real enemy code.
+	if (!bReloadDriveTried && PhaseTime >= ReloadDriveTime)
+	{
+		bReloadDriveTried = true;
+		int32 LoaderIndex = INDEX_NONE;
+		for (int32 Index = 0; Index < Enemies.Num(); ++Index)
+		{
+			const ASREnemyCharacter* Candidate = Enemies[Index].Get();
+			if (!Candidate || !Candidate->IsAlive() || Candidate->IsReloading())
+			{
+				continue;
+			}
+			if (LoaderIndex == INDEX_NONE)
+			{
+				LoaderIndex = Index;
+			}
+			if (Index == EnemySubject)
+			{
+				LoaderIndex = Index;
+				break;
+			}
+		}
+		if (LoaderIndex != INDEX_NONE)
+		{
+			ASREnemyCharacter* Loader = Enemies[LoaderIndex].Get();
+			Loader->CurrentAmmo = 0;
+			Loader->StartReload();
+			bReloadDriven = Loader->IsReloading();
+			LogStep(TEXT("reload drive"), FString::Printf(TEXT("%s ammo=0/%d reloading=%d reloadTime=%.1fs"),
+				*Loader->GetName(), Loader->GetMagazineSize(), bReloadDriven ? 1 : 0, static_cast<float>(Loader->ReloadTime)));
+		}
+	}
+	if (!Shot.bRequested && WatchShotCount < 18 && PhaseTime >= EnemyNextShotTime)
 	{
 		const FString File = FString::Printf(TEXT("CoverMotion_Enemy_%02d.png"), WatchShotCount + 1);
-		RequestShot(File, EnemyDetail(Subject));
+		SRTestHarness::RequestShot(Shot, TotalTime, File, EnemyDetail(Subject));
 		EnemyNextShotTime = PhaseTime + 0.36f;
 		++WatchShotCount;
 	}
-	if (bShotRequested)
+	if (Shot.bRequested)
 	{
 		TickShotCheck(TEXT("enemy watch"));
 	}
-	if (PhaseTime >= WatchDuration && !bShotRequested)
+	if (PhaseTime >= WatchDuration && !Shot.bRequested)
 	{
 		for (int32 Index = 0; Index < Enemies.Num(); ++Index)
 		{
@@ -770,10 +941,10 @@ void ASRCoverMotionCheck::TickEnemyWatch(float DeltaSeconds)
 				bReloadCrouchClip = true;
 			}
 		}
-		LogStep(TEXT("enemy watch"), FString::Printf(TEXT("liveAIClipWalkingFight=%d liveAIClipReloadCrouchWalkBackward=%d clipsSeen=%d saved=%d Watch=%.1fs"),
-			bWalkFightClip ? 1 : 0, bReloadCrouchClip ? 1 : 0, ClipsSeen.Num(), ShotOk, WatchDuration));
-		Check(bReloadCrouchClip, TEXT("enemy AI plays the crouch-walk backward clip during reload"),
-			FString::Printf(TEXT("clipsSeen=%d saved=%d Watch=%.1fs"), ClipsSeen.Num(), ShotOk, WatchDuration));
+		LogStep(TEXT("enemy watch"), FString::Printf(TEXT("liveAIClipWalkingFight=%d liveAIClipReloadCrouchWalkBackward=%d reloadDriven=%d clipsSeen=%d saved=%d Watch=%.1fs"),
+			bWalkFightClip ? 1 : 0, bReloadCrouchClip ? 1 : 0, bReloadDriven ? 1 : 0, ClipsSeen.Num(), ShotOk, WatchDuration));
+		Check(bReloadCrouchClip, TEXT("enemy plays the crouch-walk backward clip during reload"),
+			FString::Printf(TEXT("clipsSeen=%d saved=%d Watch=%.1fs reloadDriven=%d"), ClipsSeen.Num(), ShotOk, WatchDuration, bReloadDriven ? 1 : 0));
 		Phase = EPhase::EnemyClips;
 		PhaseTime = 0.0f;
 	}
@@ -855,7 +1026,7 @@ void ASRCoverMotionCheck::TickEnemyClips(float DeltaSeconds)
 		ClipTime = 0.0f;
 		bClipStarted = false;
 		ClipShotCount = 0;
-		bShotRequested = false;
+	Shot.bRequested = false;
 		PhaseTime = 0.0f;
 		return;
 	}
@@ -880,13 +1051,16 @@ void ASRCoverMotionCheck::TickEnemyClips(float DeltaSeconds)
 		bClipStarted = true;
 		ClipShotCount = 0;
 		ClipNextShotTime = 0.30f;
-		bShotRequested = false;
+	Shot.bRequested = false;
 		ClipMinGap = 1000.0f;
 		ClipMaxGap = 0.0f;
 		ClipMaxRWpn = 0.0f;
 		ClipMaxLWpn = 0.0f;
 		ClipMaxRCurl = 0.0f;
 		ClipMaxLCurl = 0.0f;
+		ClipMaxLBoreCm = 0.0f;
+		ClipMinLAlongPct = 1000.0f;
+		ClipMaxLAlongPct = -1000.0f;
 		const FString Path = FString::Printf(TEXT("/Game/Animations/Enemies/AS_%s.AS_%s"), ClipKeys[ClipIndex], ClipKeys[ClipIndex]);
 		ClipSequence = LoadObject<UAnimSequence>(nullptr, *Path);
 		if (!ClipSequence)
@@ -909,26 +1083,34 @@ void ASRCoverMotionCheck::TickEnemyClips(float DeltaSeconds)
 		return;
 	}
 	PlaceFollowCamera(Subject, SideDist, FMath::Max(90.0f, RigRadius * 0.6f), 60.0f, 30.0f, 44.0f);
-	if (!bShotRequested && ClipShotCount < 3 && ClipTime >= ClipNextShotTime && ClipTime < 1.2f)
+	if (!Shot.bRequested && ClipShotCount < 3 && ClipTime >= ClipNextShotTime && ClipTime < 1.2f)
 	{
 		RecordEnemySample(Subject, true);
 		const FString File = FString::Printf(TEXT("CoverMotion_EnemyClip_%s_%02d.png"), ClipLabels[ClipIndex], ClipShotCount + 1);
 		const FString Detail = FString::Printf(TEXT("%s clipPos=%.2f %s"), ClipLabels[ClipIndex], Mesh->GetPosition(), *EnemyDetail(Subject));
-		RequestShot(File, Detail);
+		SRTestHarness::RequestShot(Shot, TotalTime, File, Detail);
 		ClipNextShotTime = ClipTime + 0.28f;
 		++ClipShotCount;
 	}
-	if (bShotRequested)
+	if (Shot.bRequested)
 	{
 		TickShotCheck(TEXT("enemy clip"));
 	}
-	if (ClipTime >= 1.15f && !bShotRequested)
+	if (ClipTime >= 1.15f && !Shot.bRequested)
 	{
-		const FString Detail = FString::Printf(TEXT("%s enemy=%s handGap=%.1f..%.1f cm maxRWpn=%.1f cm maxLWpn=%.1f cm maxRCurl=%.2f maxLCurl=%.2f"),
-			ClipLabels[ClipIndex], *Subject->GetName(), ClipMinGap, ClipMaxGap, ClipMaxRWpn, ClipMaxLWpn, ClipMaxRCurl, ClipMaxLCurl);
+		const FString Detail = FString::Printf(TEXT("%s enemy=%s handGap=%.1f..%.1f cm maxRWpn=%.1f cm maxLWpn=%.1f cm maxRCurl=%.2f maxLCurl=%.2f maxLBore=%.1f cm lAlong=%.2f..%.2f L"),
+			ClipLabels[ClipIndex], *Subject->GetName(), ClipMinGap, ClipMaxGap, ClipMaxRWpn, ClipMaxLWpn, ClipMaxRCurl, ClipMaxLCurl,
+			ClipMaxLBoreCm, ClipMinLAlongPct, ClipMaxLAlongPct);
 		LogStep(TEXT("clip result"), Detail);
-		Check(ClipMinGap >= 11.0f && ClipMaxGap <= 21.0f && ClipMaxRWpn <= 8.0f && ClipMaxLWpn <= 8.0f
-			&& ClipMaxRCurl <= 0.75f && ClipMaxLCurl <= 0.75f,
+		// Same long-gun hold rule as the Marine steps: the old weapon box test alone (hands
+		// apart and inside the weapon box) also accepted a left hand off the rifle line. The
+		// upper hand gap cap is gone as on the Marine steps: the bore line and the fore-end
+		// span decide where the left hand is.
+		const bool bClipHoldOk = ClipMinGap >= 11.0f && ClipMaxRWpn <= 8.0f && ClipMaxLWpn <= 8.0f
+			&& ClipMaxRCurl <= 0.75f && ClipMaxLCurl <= 0.75f
+			&& ClipMaxLBoreCm <= CoverSupportMaxBoreCm && ClipMinLAlongPct >= CoverSupportMinAlongPct
+			&& ClipMaxLAlongPct <= CoverSupportMaxAlongPct;
+		Check(bClipHoldOk,
 			FString::Printf(TEXT("two-hand hold stays on the weapon in enemy clip %s"), ClipLabels[ClipIndex]), Detail);
 		++ClipIndex;
 		bClipStarted = false;
@@ -940,6 +1122,10 @@ void ASRCoverMotionCheck::Finish()
 {
 	bFinished = true;
 	ReleaseAllInput();
+	if (CaptureCamera)
+	{
+		SRTestHarness::RestoreExposure(CaptureCamera->GetCameraComponent(), Exposure);
+	}
 	const FString Summary = FString::Printf(TEXT("RESULT: %s (%d checks, %d failed)"), Failures == 0 ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
 	Results.Add(Summary);
 	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[CoverMotion] %s"), *Summary);
@@ -991,12 +1177,68 @@ void ASRCoverMotionCheck::Tick(float DeltaSeconds)
 		if (Phase == EPhase::WaitForWorld && !bWorldLogged)
 		{
 			bWorldLogged = true;
+			// Optional weapon family for the motion steps: -SRMotionWeapon=<Rifle|Shotgun|Sniper|Pistol>.
+			// The map starts with the rifle. Any other family is added to the inventory and
+			// equipped here, so the Backpedal, Walk and aim steps run on that family's clips
+			// (AM_<State>_<Family>) and holds.
+			FString WantedFamily;
+			if (FParse::Value(FCommandLine::Get(), TEXT("SRMotionWeapon="), WantedFamily))
+			{
+				WantedFamily.TrimStartAndEndInline();
+			}
+			if (!WantedFamily.IsEmpty())
+			{
+				FName WantedWeaponId = NAME_None;
+				for (const FSRWeaponDefinition& Def : SRWeaponCatalog::GetWeapons())
+				{
+					if (SRWeaponCatalog::GetFamilyName(Def.Family).Equals(WantedFamily, ESearchCase::IgnoreCase))
+					{
+						WantedWeaponId = Def.WeaponId;
+						break;
+					}
+				}
+				USRWeaponInventoryComponent* Inventory = Marine->GetWeaponInventory();
+				if (!WantedWeaponId.IsNone() && Inventory && !Inventory->OwnsWeapon(WantedWeaponId))
+				{
+					Inventory->AddOwnedWeapon(WantedWeaponId);
+				}
+				const bool bEquipped = !WantedWeaponId.IsNone() && Inventory && Marine->EquipWeaponById(WantedWeaponId);
+				Weapon = Marine->GetEquippedWeapon();
+				MotionWeaponFamily = WantedFamily;
+				LogStep(TEXT("weapon"), FString::Printf(TEXT("wanted family=%s weapon=%s equipped=%d actor=%s"),
+					*WantedFamily, *WantedWeaponId.ToString(), bEquipped ? 1 : 0, Weapon ? *Weapon->GetName() : TEXT("none")));
+				if (!bEquipped)
+				{
+					Check(false, TEXT("motion weapon family equips"), FString::Printf(TEXT("wanted=%s weapon=%s inventory=%d"),
+						*WantedFamily, *WantedWeaponId.ToString(), Inventory ? 1 : 0));
+					Finish();
+					return;
+				}
+			}
+		}
+		if (Phase == EPhase::WaitForWorld && !bMotionStartLogged)
+		{
+			// The body clip family follows the equipped weapon on the next animation update.
+			if (!MotionWeaponFamily.IsEmpty() && !Marine->GetBodyAnimationFamilyName().Equals(MotionWeaponFamily, ESearchCase::IgnoreCase))
+			{
+				return;
+			}
+			bMotionStartLogged = true;
 			Phase = EPhase::MarineStep;
 			const FVector Location = Marine->GetActorLocation();
 			Check(!Marine->IsA<ASRTestMarineCharacter>(), TEXT("Marine runs in normal play on the cover test map"),
-				FString::Printf(TEXT("pawn=%s weapon=%s pos=(%.0f,%.0f,%.0f)"), *Marine->GetName(), *Weapon->GetName(), Location.X, Location.Y, Location.Z));
+				FString::Printf(TEXT("pawn=%s weapon=%s family=%s pos=(%.0f,%.0f,%.0f)"), *Marine->GetName(), *Weapon->GetName(),
+					*Marine->GetBodyAnimationFamilyName(), Location.X, Location.Y, Location.Z));
+			if (!MotionWeaponFamily.IsEmpty())
+			{
+				Check(Marine->GetBodyAnimationFamilyName().Equals(MotionWeaponFamily, ESearchCase::IgnoreCase),
+					TEXT("motion weapon family is the body animation family"),
+					FString::Printf(TEXT("wanted=%s bodyFamily=%s weapon=%s"), *MotionWeaponFamily,
+						*Marine->GetBodyAnimationFamilyName(), Weapon ? *Weapon->GetName() : TEXT("none")));
+			}
 			PC->SetControlRotation(FRotator(0.0f, 90.0f, 0.0f));
-			LogStep(TEXT("start"), TEXT("face north (yaw 90) along the open lane at x=-800; keys: S backpedal, RMB+W walking fight, C+W crouch walk, T spawn enemies"));
+			LogStep(TEXT("start"), FString::Printf(TEXT("family=%s face north (yaw 90) along the open lane at x=-800; keys: S backpedal, RMB+W aimed run, C+W crouch walk, W run, T spawn enemies"),
+				*Marine->GetBodyAnimationFamilyName()));
 		}
 		TickMarineStep(DeltaSeconds, PC);
 		break;

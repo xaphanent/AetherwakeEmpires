@@ -161,6 +161,7 @@ enum class ESRWeaponHeldPose : uint8
 	LocomotionRun UMETA(DisplayName = "Run"),
 	LocomotionSprint UMETA(DisplayName = "Sprint"),
 	CoverCrouching UMETA(DisplayName = "Cover Crouching"),
+	CoverStanding UMETA(DisplayName = "Cover Standing"),
 	Reloading UMETA(DisplayName = "Reloading"),
 	Aiming UMETA(DisplayName = "Aiming")
 };

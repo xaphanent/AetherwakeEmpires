@@ -16,6 +16,7 @@
 #include "Player/SRMarineCharacter.h"
 #include "Player/SRMarineMovementComponent.h"
 #include "SRTunables.h"
+#include "Weapons/SRWeaponBase.h"
 #include "AetherwakeEmpires.h"
 
 namespace
@@ -493,13 +494,19 @@ void USRCoverComponent::SnapToCover(ASRCoverActor* CoverActor, int32 SlotIndex)
 	SetCoverState(ESRCoverState::InCover);
 	ApplyCoverPlacement();
 
-	// Every cover piece uses the low-ready crouch stance: low cover, and walls that are
-	// never aimed or fired over the top.
-	const bool bLowReadyCover = UsesLowReadyStance(CoverActor);
+	// Low cover and tall walls the raised hold cannot clear use the low-ready crouch. Tall cover
+	// within the raised limit stands the Marine up and holds the weapon over the rim. The pistol
+	// is too short for the raised hold, so it keeps the low-ready crouch at every cover and stays
+	// below the rim.
+	const ASRWeaponBase* HeldWeapon = Marine->GetEquippedWeapon();
+	const bool bPistolHold = HeldWeapon && HeldWeapon->GetStats().WeaponFamily == ESRWeaponFamily::Pistol;
+	const bool bLowReadyCover = UsesLowReadyStance(CoverActor) || bPistolHold;
+	const bool bRaisedCover = !bPistolHold && UsesRaisedStandingStance(CoverActor);
 	Marine->SetCoverCrouch(bLowReadyCover);
+	Marine->SetCoverStanding(bRaisedCover);
 
 	UE_LOG(LogAetherwakeEmpires, Log, TEXT("%s snapped to cover %s slot %d (%s, %s)"), *Marine->GetName(), *CoverActor->GetName(), SlotIndex,
-		CoverType == ESRCoverType::Low ? TEXT("low") : TEXT("high"), bLowReadyCover ? TEXT("low ready stance") : TEXT("raised aim stance"));
+		CoverType == ESRCoverType::Low ? TEXT("low") : TEXT("high"), bRaisedCover ? TEXT("raised standing hold") : TEXT("low ready stance"));
 }
 
 bool USRCoverComponent::UsesLowReadyStance(const ASRCoverActor* Cover) const
@@ -509,7 +516,17 @@ bool USRCoverComponent::UsesLowReadyStance(const ASRCoverActor* Cover) const
 		return false;
 	}
 	const USRTunables& Settings = USRTunables::Get();
-	return FSRCoverMath::UsesLowReadyCover(Cover->CoverHeight);
+	return FSRCoverMath::UsesLowReadyCover(Cover->CoverHeight, Settings.LowCoverMaxHeight, Settings.TallCoverAimMaxHeight);
+}
+
+bool USRCoverComponent::UsesRaisedStandingStance(const ASRCoverActor* Cover) const
+{
+	if (!Cover)
+	{
+		return false;
+	}
+	const USRTunables& Settings = USRTunables::Get();
+	return FSRCoverMath::UsesRaisedStandingCover(Cover->CoverHeight, Settings.LowCoverMaxHeight, Settings.TallCoverAimMaxHeight);
 }
 
 float USRCoverComponent::GetCoverStandGap(const ASRCoverActor* Cover) const
@@ -858,6 +875,7 @@ void USRCoverComponent::DetachFromCover(bool bReleaseSlot)
 	if (Marine)
 	{
 		Marine->SetCoverCrouch(false);
+		Marine->SetCoverStanding(false);
 		// A vault turns collision off; never leave it off if the vault is interrupted.
 		Marine->SetActorEnableCollision(true);
 	}

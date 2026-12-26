@@ -29,6 +29,14 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Movement")
 	float CrouchSpeed = 250.0f;
 
+	// Stride speed of the upright walk clip (AM_Walk_<Family>) at its fixed Walk play rate, in
+	// cm/s. AM_Walk_Rifle measures about 150 cm/s at the 0.9 rate in the live cover motion check
+	// (planted foot bone travel against the body over the stance). Crouched walking and aimed
+	// walking play that clip, so they scale the Walk rate by the walking ground speed over this
+	// stride speed; plain upright walking keeps the fixed rate.
+	UPROPERTY(Config, EditAnywhere, Category = "Movement")
+	float WalkClipStride = 150.0f;
+
 	UPROPERTY(Config, EditAnywhere, Category = "Movement")
 	float RoadieRunFovPenalty = 7.0f;
 
@@ -72,6 +80,16 @@ public:
 	/** Extra stand-back distance from a wall so the low-ready weapon stays behind the face. */
 	UPROPERTY(Config, EditAnywhere, Category = "Cover")
 	float TallCoverStandBack = 60.0f;
+
+	/** Tall cover up to this height uses the raised standing hold: the Marine stands at the wall
+	 *  and aims over the rim. Taller walls keep the low-ready crouch behind the face. */
+	UPROPERTY(Config, EditAnywhere, Category = "Cover")
+	float TallCoverAimMaxHeight = 170.0f;
+
+	/** Rim clearance rule for the raised standing hold: the top of the weapon box must sit at
+	 *  least this far above the cover rim. The live stance check and the hold capture share it. */
+	UPROPERTY(Config, EditAnywhere, Category = "Cover")
+	float TallCoverRimClearance = 12.0f;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Cover")
 	float VaultMaxHeight = 130.0f;
