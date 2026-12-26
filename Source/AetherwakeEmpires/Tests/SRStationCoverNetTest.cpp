@@ -532,9 +532,9 @@ void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 		}
 		if (!bRemoteLowMoveSent && !RemoteCover->IsInCover())
 		{
-			// The client leaves the Bridge low cover after its low-ready crouch settle there,
-			// then the host moves the client player to the corporate station the same way as
-			// the bench check: the host moves its copy and replicates the same place to the client.
+			// The client left the Bridge low cover after its low-ready crouch settle there. Move
+			// the client player's server copy to the corporate station the same way as the
+			// bench check: the host moves its copy and replicates the same place to the client.
 			bRemoteLowMoveSent = true;
 			if (!Generator || !CorporateGenerator)
 			{
@@ -544,14 +544,8 @@ void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 				Finish();
 				return;
 			}
-			// Move the client player's server copy to the corporate station the same way as the
-			// bench check: the host moves its copy and replicates the same place to the client.
 			const FVector Arrival = MapSpawnLocation + (CorporateGenerator->GetActorLocation() - Generator->GetActorLocation());
 			const FVector Before = RemoteMarine->GetActorLocation();
-			if (RemoteCover->IsInCover())
-			{
-				RemoteCover->ExitCover();
-			}
 			if (UCharacterMovementComponent* Move = RemoteMarine->GetCharacterMovement())
 			{
 				Move->StopMovementImmediately();
@@ -566,8 +560,7 @@ void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 		}
 		ASRCoverActor* RemoteActor = RemoteCover->IsInCover() ? RemoteCover->GetCurrentCover() : nullptr;
 		const bool bCorporatePiece = RemoteActor && CorporateGenerator && CorporateGenerator->GetCoverActors().Contains(RemoteActor);
-		const bool bInCorpLow = RemoteActor && RemoteActor != BridgeCover
-			&& RemoteActor->GetCoverType() == ESRCoverType::Low && bCorporatePiece;
+		const bool bInCorpLow = RemoteActor && RemoteActor->GetCoverType() == ESRCoverType::Low && bCorporatePiece;
 		if (bInCorpLow)
 		{
 			const int32 SlotIndex = RemoteCover->GetCurrentSlot().Index;

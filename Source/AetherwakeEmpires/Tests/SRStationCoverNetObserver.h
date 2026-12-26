@@ -57,8 +57,7 @@ protected:
 
 	void RunCompare();
 	void FinishEnter();
-	void FinishLowEnter();
-	void FinishCorporateLowEnter();
+	void FinishLowEnter(bool bCorporate);
 	void BeginCorporateLowWalk();
 	void FailCorporateLowChecks(const FString& Detail);
 	bool PickLowCover(ASRStationGenerator* Gen, const FVector& From, const FString& Label);
@@ -108,17 +107,16 @@ protected:
 	bool bPhaseActed = false;
 	bool bFinished = false;
 
-	// Bridge low-cover walk: pick, walk to the stand point, walk to the face, press Space.
-	// The same fields carry the corporate station low-cover walk after the Bridge checks.
-	bool bCorporateLowTarget = false;
-	FVector CorpArrival = FVector::ZeroVector;
+	// Low-cover walk (Bridge, then the corporate station): pick, walk to the stand point,
+	// walk to the face, press Space.
+	bool bCorporateLowLeg = false;
 	FString PickNote;
 	FVector LowStandStart = FVector::ZeroVector;
 	FVector LowStandPoint = FVector::ZeroVector;
-	float LowBridgeMinX = 0.0f;
-	float LowBridgeMaxX = 0.0f;
-	float LowBridgeMinY = 0.0f;
-	float LowBridgeMaxY = 0.0f;
+	float LowRoomMinX = 0.0f;
+	float LowRoomMaxX = 0.0f;
+	float LowRoomMinY = 0.0f;
+	float LowRoomMaxY = 0.0f;
 	float LowWalkStandDist = 0.0f;
 	float LowWalkTravel = 0.0f;
 	float LowWalkGap = 0.0f;
