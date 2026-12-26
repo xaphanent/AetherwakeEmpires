@@ -131,12 +131,13 @@ namespace SRWeaponMountHelper
     {
       return TargetWorld;
     }
-    // Same limits as the arm solve: keep a small elbow bend at full reach and do not fold
-    // the arm tighter than the upper-arm and forearm length difference.
+    // Same maximum as the arm solve: keep a small elbow bend at full reach.
     const float MaxReach = (UpperArmLength + ForearmLength) * 0.99f;
-    const float MinReach = FMath::Abs(UpperArmLength - ForearmLength) + 0.5f;
-    const float Reach = FMath::Clamp(Distance, FMath::Min(MinReach, MaxReach), MaxReach);
-    return ShoulderWorld + ToTarget * (Reach / Distance);
+    if (Distance <= MaxReach)
+    {
+      return TargetWorld;
+    }
+    return ShoulderWorld + ToTarget * (MaxReach / Distance);
   }
 
   FVector ResolveAimLeftHand(

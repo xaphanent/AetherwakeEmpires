@@ -65,8 +65,8 @@ namespace SRWeaponMountHelper
   /** Hold override for an enemy archetype; bValid is false for rigs with the shared hold. */
   FSRWeaponHoldOverride GetEnemyHoldOverride(ESREnemyArchetype Archetype);
 
-  /** Pull a hand target onto the two-bone arm reach. The hold override and the hold-reach
-   *  check use the same rule so a target that is out of reach clamps instead of missing. */
+  /** Limit a hand target to the two-bone arm maximum reach. The hold override and the
+   *  hold-reach check use the same rule so a target that is out of reach clamps instead of missing. */
   FVector ClampHoldTargetToArmReach(
     const FVector& ShoulderWorld,
     const FVector& TargetWorld,
