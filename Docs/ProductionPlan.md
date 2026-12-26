@@ -995,9 +995,8 @@ wrist along `dir` for `d = 0.20` m (Shotgun `dir [0.90, 0.28, 0.34]`, Sniper
 with the muzzle toward the deck. The Kubold rifle run, backpedal and sprint clips use the
 0.32 m fore-end hold (`d = 0.32`). The clips were rebuilt and re-imported.
 
-A windowed rerun on 12-26 with the current code (`Scripts/run_weapon_hold_capture.ps1`,
-all three tiers; Medium rerun again after the Boss/MiniBoss torso-gap fix) passed every
-tier, each with **PASS (117 checks, 0 failed)**. The 117 checks include the three
+The final hold capture runs on 12-26 (Light and Heavy windowed, Medium headless) passed
+every tier, each with **PASS (117 checks, 0 failed)**. The 117 checks include the three
 front-view idle checks (Pistol, Shotgun and Sniper idle front view frame saved) and the
 two Boss/MiniBoss hold-pose torso-gap checks:
 
@@ -1007,11 +1006,11 @@ two Boss/MiniBoss hold-pose torso-gap checks:
 | Medium | `line_marine` | `Saved/WeaponHoldCapture_MediumReport.txt` | PASS (117 checks, 0 failed) |
 | Heavy | `siege_breaker` | `Saved/WeaponHoldCapture_HeavyReport.txt` | PASS (117 checks, 0 failed) |
 
-The nine reference-hold checks pass on every tier. Pistol idle chest height: -13.6 cm
-Light, -14.3 cm Medium, -14.6 cm Heavy (floor -22 cm or higher). Pistol sprint chest
-height: -11.0 cm Light, -13.3 cm Medium, -14.1 cm Heavy (floor -22 cm or higher). Rifle
-support-hand gap: walk 2.82 cm Light, 2.78 cm Medium, 2.80 cm Heavy; run 2.16 cm Light,
-1.77 cm Medium, 1.90 cm Heavy (limit 4.5 cm).
+The nine reference-hold checks pass on every tier. Pistol idle chest height: -13.5 cm
+Light, -14.9 cm Medium, -14.6 cm Heavy (floor -22 cm or higher). Pistol sprint chest
+height: -10.9 cm Light, -13.4 cm Medium, -13.9 cm Heavy (floor -22 cm or higher). Rifle
+support-hand gap: walk 2.80 cm Light, 2.77 cm Medium, 2.79 cm Heavy; run 1.88 cm Light,
+2.55 cm Medium, 1.80 cm Heavy (limit 4.5 cm).
 
 Heavy Sniper walk sampling flake (12-26). The hold capture skips the first two Walk ticks
 of each Walk state before it samples the hands, so a long frame that switches to Walk
@@ -1055,7 +1054,7 @@ contact is the right hand and shoulder armor, which is not weighted to the trunk
 The pass limit stays 0 cm: a negative gap means the rear face is behind the torso surface.
 The smallest passing gaps are Boss +4.4 cm and MiniBoss +4.4 cm (clip,
 `Rifle_Charge_inplace`), plus Boss +5.2 cm (station side); hold gaps are +9.1 cm (Boss)
-and +13.7 cm (MiniBoss) on Light and Medium, +13.4 cm on Heavy, so no extra slack was
+and +13.4 cm (MiniBoss) on Light and Heavy, +13.7 cm on Medium, so no extra slack was
 added. The clip firing
 check also resets the brain's `SelfAmmo` context when it refills the Boss magazine, so a
 stale low-ammo value cannot choose `reload` and time out the firing check. A windowed
@@ -1068,20 +1067,20 @@ other hold and clip checks pass.
 Medium new numbers (latest Medium rerun, saved in
 `Saved/WeaponHoldCapture_MediumReport.txt`):
 
-- Pistol idle: left palm gap 25.9 cm, centre 14.3 cm below the chest bone, 15.7 cm ahead,
+- Pistol idle: left palm gap 25.8 cm, centre 14.9 cm below the chest bone, 15.9 cm ahead,
   forward dot 1.00, left curl 0.05, right curl 0.09.
 - Pistol walk and run: walk left palm gap 0.00 cm (both hands on the pistol), run left palm
   gap 27.29 cm (left hand off the weapon), left curl 0.05, right curl 0.09.
-- Pistol sprint: left palm gap 27.4 cm, centre 13.3 cm below the chest bone, 25.6 cm ahead,
+- Pistol sprint: left palm gap 27.4 cm, centre 13.4 cm below the chest bone, 25.7 cm ahead,
   forward dot 1.00.
-- Rifle: grip gap 0.00, palm gap 2.51 cm, hand separation 16.00 cm; walk support gap 2.78 cm,
-  run support gap 1.77 cm, left curl 0.05.
+- Rifle: grip gap 0.01, palm gap 2.51 cm, hand separation 16.00 cm; walk support gap 2.77 cm,
+  run support gap 2.55 cm, left curl 0.05.
 - Shotgun idle: left palm gap 0.0 cm, centre 6.7 cm below the chest bone, 18.4 cm ahead,
-  forward dot 0.37, muzzle down 0.24; sprint: 7.1 cm below, 24.3 cm ahead, forward dot 0.33,
-  muzzle down 0.21.
+  forward dot 0.37, muzzle down 0.24; sprint: 6.0 cm below, 23.9 cm ahead, forward dot 0.32,
+  muzzle down 0.26.
 - Sniper idle: left palm gap 0.0 cm, centre 48.8 cm below the chest bone, 23.1 cm ahead,
-  forward dot 0.47, muzzle down -0.33; sprint: 49.9 cm below, 26.7 cm ahead, forward dot
-  0.40, muzzle down -0.36.
+  forward dot 0.47, muzzle down -0.33; sprint: 49.8 cm below, 27.7 cm ahead, forward dot
+  0.42, muzzle down -0.36.
 
 Pistol hold numbers from the 78-check run:
 
@@ -1175,15 +1174,15 @@ unchanged):
 
 | Family | Pose | Rim rule | Worst weapon top | Slab gap | Fire | Ammo |
 | --- | --- | --- | --- | --- | --- | --- |
-| Pistol | `Cover_Crouching_Pistol` | 15.1 cm under the rim | 144.8 cm | 58.5 cm | blocked | 15/15 |
-| Rifle | `Cover_Standing_Rifle` | 27.6 cm over the rim | 187.6 cm | 41.0 cm | open | 29/30 |
+| Pistol | `Cover_Crouching_Pistol` | 15.1 cm under the rim | 144.9 cm | 58.5 cm | blocked | 15/15 |
+| Rifle | `Cover_Standing_Rifle` | 27.7 cm over the rim | 187.7 cm | 41.0 cm | open | 29/30 |
 | Shotgun | `Cover_Standing_Shotgun` | 23.6 cm over the rim | 183.6 cm | 14.8 cm | open | 5/6 |
 | Sniper | `Cover_Standing_Sniper` | 28.3 cm over the rim | 188.3 cm | 6.7 cm | open | 7/8 |
 
 The Light and Medium runs on 12-26 also give **PASS (117 checks, 0 failed)**
 (`Saved/WeaponHoldCapture_LightReport.txt`, `Saved/WeaponHoldCapture_MediumReport.txt`). Pistol
 under-rim clearance at `Cover_High_B`: Light 13.1 cm and Medium 16.1 cm (Heavy 15.1 cm). Raised
-hold rim clearance over the rim: Light 27.6 / 24.1 / 25.4 cm and Medium 27.7 / 21.7 / 25.7 cm
+hold rim clearance over the rim: Light 27.6 / 24.1 / 25.3 cm and Medium 27.6 / 21.7 / 25.6 cm
 (Rifle / Shotgun / Sniper).
 
 The `Cover_Wall_D` (220 cm) tall cover phase and the `Cover_Low_A` low cover phase keep the
