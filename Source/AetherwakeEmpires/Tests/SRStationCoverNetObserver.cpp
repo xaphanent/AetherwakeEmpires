@@ -721,7 +721,7 @@ void ASRStationCoverNetObserver::FinishLowEnter(bool bCorporate)
 	const bool bIn = CoverComp && LowCover && CoverComp->IsInCover() && CoverComp->GetCurrentCover() == LowCover;
 	const int32 SlotIndex = CoverComp ? CoverComp->GetCurrentSlot().Index : INDEX_NONE;
 	const bool bSlotOccupied = LowCover && SlotIndex != INDEX_NONE && LowCover->IsSlotOccupied(SlotIndex);
-	const bool bCrouch = LocalMarine && LocalMarine->IsCrouchingForCover();
+	const bool bCrouch = LocalMarine && LocalMarine->IsCrouchingForCover() && !LocalMarine->IsRaisedCoverStanding();
 
 	// The low cover must be one of the host's recorded pieces for that station (map or
 	// corporate), inside the Bridge room of that station.
@@ -1231,7 +1231,7 @@ void ASRStationCoverNetObserver::Tick(float DeltaSeconds)
 	{
 		USRCoverComponent* CoverComp = LocalMarine ? LocalMarine->GetCoverComponent() : nullptr;
 		const bool bIn = CoverComp && LowCover && CoverComp->IsInCover() && CoverComp->GetCurrentCover() == LowCover;
-		const bool bCrouch = LocalMarine && LocalMarine->IsCrouchingForCover();
+		const bool bCrouch = LocalMarine && LocalMarine->IsCrouchingForCover() && !LocalMarine->IsRaisedCoverStanding();
 		const ASRWeaponBase* Weapon = LocalMarine ? LocalMarine->GetEquippedWeapon() : nullptr;
 		const USRWeaponAnimComponent* Anim = Weapon ? Weapon->GetWeaponAnim() : nullptr;
 		const bool bBody = IsLowReadyCoverBody();

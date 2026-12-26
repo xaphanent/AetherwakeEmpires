@@ -484,7 +484,7 @@ void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 		{
 			const int32 SlotIndex = RemoteCover->GetCurrentSlot().Index;
 			const bool bSlotOccupied = RemoteActor->IsSlotOccupied(SlotIndex);
-			const bool bCrouch = RemoteMarine->IsCrouchingForCover();
+			const bool bCrouch = RemoteMarine->IsCrouchingForCover() && !RemoteMarine->IsRaisedCoverStanding();
 			bRemoteLowChecked = true;
 			RemoteLowTime = TotalTime;
 			Check(bBridgeLeft && bBridgeStanceDropped, TEXT("host sees the client leave the Bridge wall and drop the raised standing hold"),
@@ -565,7 +565,7 @@ void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 		{
 			const int32 SlotIndex = RemoteCover->GetCurrentSlot().Index;
 			const bool bSlotOccupied = RemoteActor->IsSlotOccupied(SlotIndex);
-			const bool bCrouch = RemoteMarine->IsCrouchingForCover();
+			const bool bCrouch = RemoteMarine->IsCrouchingForCover() && !RemoteMarine->IsRaisedCoverStanding();
 			bRemoteCorpLowChecked = true;
 			Check(bSlotOccupied && bCrouch, TEXT("host sees the client player enter the corporate station low cover in the low-ready crouch"),
 				FString::Printf(TEXT("remote=%s inCover=1 cover=%s type=%d height=%.0f slot=%d slotOccupied=%d crouching=%d remotePos=(%.0f,%.0f)"),

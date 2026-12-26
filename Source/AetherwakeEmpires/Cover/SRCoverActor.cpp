@@ -101,12 +101,6 @@ void ASRCoverActor::Tick(float DeltaSeconds)
 
 void ASRCoverActor::ApplyPendingStationCoverLook()
 {
-	if (StationCoverLook == StationLookNone)
-	{
-		bStationCoverLookPending = false;
-		SetActorTickEnabled(false);
-		return;
-	}
 	ASRStationGenerator* Generator = Cast<ASRStationGenerator>(GetOwner());
 	if (!Generator)
 	{
