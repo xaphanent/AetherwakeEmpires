@@ -41,6 +41,12 @@ const HOLDS = {
 };
 const DEFAULT_HOLD = { grip: [-0.05, -0.10, 0.12], d: 0.16 };
 
+// Shared clips must keep the level two-hand hold: the left wrist sits straight ahead of the
+// right wrist (+Z forward, no upward or downward drop), so the barrel line has no tilt and
+// dots 1.0 on forward. A family hold with a drop (Sniper low-ready) must stay in its own clip.
+const LEVEL_HOLD_MAX_TILT_DEG = 1.0;
+const LEVEL_HOLD_MIN_FORWARD_DOT = 0.999;
+
 // Kubold rifle clips keep their retargeted body and legs, but the Kubold arm poses carry
 // the rifle across the chest: the left hand sits 16 cm to the left of the right hand, so
 // the barrel points 26 degrees left of the facing in the idle and the left hand leaves
@@ -86,11 +92,11 @@ const PISTOL_HAND_L = qnorm([REF_HAND_R[0], -REF_HAND_R[1], -REF_HAND_R[2], REF_
 // clips leave the left arm down at the side (left wrist target from the shoulder midpoint)
 // instead of wrapping the grip. Pistol_Run is also the sprint clip: the sprint body leans
 // forward and the Heavy armor chest bone sits higher above the shoulder midpoint than the
-// Light one, so the grip sits 7 cm higher (up -0.09 instead of -0.16) and the pistol stays
-// in the chest band (>= -20 cm below spine_03) on every armor tier with margin.
+// Light one, so the grip sits 4 cm higher (up -0.09 instead of -0.13) and the pistol stays
+// in the chest band (>= -22 cm below spine_03) on every armor tier with margin.
 const PISTOL_FREE_LEFT = [0.20, -0.36, 0.06];
 const PISTOL_CLIPS = [
-  { name: 'Pistol_Idle', source: 'Idle', grip: [-0.05, -0.18, 0.10], leftFree: PISTOL_FREE_LEFT },
+  { name: 'Pistol_Idle', source: 'Idle', grip: [-0.05, -0.15, 0.10], leftFree: PISTOL_FREE_LEFT },
   // Pistol walk and backward walk: both hands on the pistol (the wrap above). The Backpedal
   // body state plays Pistol_Backpedal; the upright run and sprint keep the one-handed hold.
   { name: 'Pistol_Walk', source: 'Walk_Fight_Forward_inplace', grip: [-0.05, -0.10, 0.13] },
@@ -330,7 +336,7 @@ function sampleChannel(c, t) {
 // pelvis is not locked because the clip carries the vault turn.
 const VAULT_HOLD = { grip: [-0.11, -0.06, 0.14], dir: [0.90, -0.22, 0.25], d: 0.20 };
 
-function processAnimation(g, helpers, anim, hold, pistol, lockPelvis) {
+function processAnimation(g, helpers, anim, hold, pistol, lockPelvis, requireLevelHold) {
   hold = hold || HOLDS[anim.name] || DEFAULT_HOLD;
   const barrelDir = norm(hold.dir || [0, 0, 1]);
   const pistolWrap = pistol && !hold.leftFree;
@@ -351,20 +357,21 @@ function processAnimation(g, helpers, anim, hold, pistol, lockPelvis) {
   const armChannels = {};
   for (const bone of ['upperarm_l', 'lowerarm_l', 'hand_l', 'upperarm_r', 'lowerarm_r', 'hand_r']) {
     const c = channels.find(ch => ch.nodeName === bone && ch.path === 'rotation');
-    if (!c) { console.log('  missing rotation channel for', bone, 'in', anim.name); return; }
+    if (!c) { console.log('  missing rotation channel for', bone, 'in', anim.name); return false; }
     armChannels[bone] = c;
   }
   const times = armChannels.hand_r.input;
   for (const bone of Object.keys(armChannels)) {
     if (armChannels[bone].input.length !== times.length) {
       console.log('  key count mismatch', bone, armChannels[bone].input.length, 'vs', times.length, 'in', anim.name);
-      return;
+      return false;
     }
   }
   const pelvisIndex = helpers.nm('pelvis');
   const pelvisRestRotation = g.j.nodes[pelvisIndex].rotation || [0, 0, 0, 1];
   const supportHand = makeSupportHand(helpers, barrelDir);
   let maxShortfallR = 0, maxShortfallL = 0, maxSepError = 0;
+  let maxBarrelTiltDeg = 0, minLeftForwardDot = 1;
   for (let f = 0; f < times.length; f++) {
     const t = times[f];
     const vals = {};
@@ -389,14 +396,32 @@ function processAnimation(g, helpers, anim, hold, pistol, lockPelvis) {
     const sep = sub(solvedL.wrist, solvedR.wrist);
     maxSepError = Math.max(maxSepError, Math.abs(sep[0] - leftOffset[0]) + Math.abs(sep[1] - leftOffset[1])
       + Math.abs(sep[2] - leftOffset[2]));
+    if (requireLevelHold) {
+      const sepLength = len(sep);
+      if (sepLength > 1e-6) {
+        const lineDir = mul(sep, 1 / sepLength);
+        const tiltDeg = Math.abs(Math.asin(Math.max(-1, Math.min(1, lineDir[1])))) * 180 / Math.PI;
+        maxBarrelTiltDeg = Math.max(maxBarrelTiltDeg, tiltDeg);
+        minLeftForwardDot = Math.min(minLeftForwardDot, lineDir[2]);
+      } else {
+        maxBarrelTiltDeg = 90;
+        minLeftForwardDot = 0;
+      }
+    }
     for (const bone of Object.keys(armChannels)) {
       const local = vals[helpers.nm(bone)].rotation;
       writeAcc(g, armChannels[bone].outputIndex, f, local);
     }
   }
+  const levelOk = !requireLevelHold
+    || (maxBarrelTiltDeg <= LEVEL_HOLD_MAX_TILT_DEG && minLeftForwardDot >= LEVEL_HOLD_MIN_FORWARD_DOT);
+  const levelNote = requireLevelHold
+    ? ' tilt=' + maxBarrelTiltDeg.toFixed(2) + 'deg fwdDot=' + minLeftForwardDot.toFixed(3) + ' level=' + (levelOk ? 'PASS' : 'FAIL')
+    : '';
   console.log('  ' + anim.name.padEnd(40), 'frames=' + times.length,
     'shortR=' + maxShortfallR.toFixed(3), 'shortL=' + maxShortfallL.toFixed(3),
-    'sepErr=' + maxSepError.toFixed(3));
+    'sepErr=' + maxSepError.toFixed(3) + levelNote);
+  return levelOk;
 }
 
 function saveGlb(g, outPath) {
@@ -502,8 +527,13 @@ if (third === '--kubold') {
 }
 const helpers = makeHelpers(g);
 console.log('editing', inPath, 'animations', (g.j.animations || []).length);
+let levelHoldFailures = 0;
 for (const anim of g.j.animations || []) {
-  processAnimation(g, helpers, anim, null, false);
+  if (!processAnimation(g, helpers, anim, null, false, true, true)) ++levelHoldFailures;
+}
+if (levelHoldFailures) {
+  console.error('shared clip level hold check failed on ' + levelHoldFailures + ' clip(s); output not written');
+  process.exit(1);
 }
 saveGlb(g, outPath);
 
