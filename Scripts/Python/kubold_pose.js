@@ -146,7 +146,7 @@ function poseGlobals(fbx, L, ovMap) {
   return out;
 }
 
-module.exports = { sampleTake, bindGlobals, bindLocals, bindLocalsFrom, localsFromGlobals, poseGlobals, curveSamples };
+module.exports = { sampleTake, composeFbx, bindGlobals, bindLocals, bindLocalsFrom, localsFromGlobals, poseGlobals, curveSamples };
 
 if (require.main === module) {
   const [file, takeName, ...fracs] = process.argv.slice(2);

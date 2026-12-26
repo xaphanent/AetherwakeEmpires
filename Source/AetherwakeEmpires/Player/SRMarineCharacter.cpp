@@ -503,8 +503,9 @@ float ASRMarineCharacter::ResolveBodyAnimationRate(const FString& State, const F
 	if (State == TEXT("Walk"))
 	{
 		const float WalkRate = Family == TEXT("Rifle") ? 0.9f
-			: Family == TEXT("Sniper") ? 0.85f
-			: Family == TEXT("Pistol") ? 1.1f
+			: Family == TEXT("Sniper") ? 0.93f
+			: Family == TEXT("Shotgun") ? 0.93f
+			: Family == TEXT("Pistol") ? 1.15f
 			: 1.0f;
 		if (!bIsCrouched && !bIsAiming)
 		{
@@ -515,13 +516,22 @@ float ASRMarineCharacter::ResolveBodyAnimationRate(const FString& State, const F
 		// 0.9 rate), so at the walking ground speed the planted foot slides. Scale the rate by
 		// the walking ground speed (CrouchSpeed for a crouched Marine, WalkSpeed for an upright
 		// aimed Marine, with armor and aim scale as in ApplyMovementSpeeds) over that stride
-		// speed. Plain upright walking keeps its fixed rate.
+		// speed. Plain upright walking keeps its fixed rate. Shotgun, Sniper and Pistol use the
+		// CoverShooter walk clips; their WalkRate values keep the same 150 cm/s reference stride
+		// for the crouched clip pose. The upright aimed pose holds less leg bend, so its stance
+		// stride is shorter; use its own reference stride (tuned from the live cover motion check).
 		const USRTunables& Settings = USRTunables::Get();
 		const float Scale = FMath::Max(0.1f, LoadoutSpeedScale);
 		const float WeaponAimScale = EquippedWeapon ? EquippedWeapon->GetAimMoveSpeedScale() : 1.0f;
 		const float AimScale = bIsAiming ? Settings.AimSpeedScale * WeaponAimScale : 1.0f;
 		const float WalkGroundSpeed = (bIsCrouched ? Settings.CrouchSpeed : Settings.WalkSpeed) * Scale * AimScale;
-		return FMath::Clamp(WalkRate * WalkGroundSpeed / FMath::Max(1.0f, Settings.WalkClipStride), 0.1f, 3.0f);
+		float WalkClipStride = Settings.WalkClipStride;
+		if (!bIsCrouched && bIsAiming)
+		{
+			if (Family == TEXT("Shotgun") || Family == TEXT("Sniper")) WalkClipStride = 142.5f;
+			else if (Family == TEXT("Pistol")) WalkClipStride = 140.7f;
+		}
+		return FMath::Clamp(WalkRate * WalkGroundSpeed / FMath::Max(1.0f, WalkClipStride), 0.1f, 3.0f);
 	}
 	if (State == TEXT("Run"))
 	{
@@ -534,9 +544,9 @@ float ASRMarineCharacter::ResolveBodyAnimationRate(const FString& State, const F
 	if (State == TEXT("Backpedal"))
 	{
 		if (Family == TEXT("Rifle")) return 1.2f;
-		if (Family == TEXT("Shotgun")) return 1.25f;
-		if (Family == TEXT("Sniper")) return 1.1f;
-		if (Family == TEXT("Pistol")) return 1.1f;
+		if (Family == TEXT("Shotgun")) return 1.83f;
+		if (Family == TEXT("Sniper")) return 1.83f;
+		if (Family == TEXT("Pistol")) return 1.75f;
 		return 1.1f;
 	}
 	if (State == TEXT("Sprint"))

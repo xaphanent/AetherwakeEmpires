@@ -315,6 +315,7 @@ void ASRCoverMotionCheck::RecordMarineSample()
 	StepMaxGap = FMath::Max(StepMaxGap, HandGap);
 	StepMaxRWpn = FMath::Max(StepMaxRWpn, RWpn);
 	StepMaxLWpn = FMath::Max(StepMaxLWpn, LWpn);
+	StepMinLWpn = FMath::Min(StepMinLWpn, LWpn);
 	StepMaxRCurl = FMath::Max(StepMaxRCurl, RCurl);
 	StepMaxLCurl = FMath::Max(StepMaxLCurl, LCurl);
 	StepMaxLBoreCm = FMath::Max(StepMaxLBoreCm, LSupport.BoreCm);
@@ -332,6 +333,25 @@ void ASRCoverMotionCheck::RecordMarineSample()
 	if (Marine.IsValid())
 	{
 		const FString State = Marine->GetBodyAnimationStateName();
+		const bool bPistolMotion = Marine->GetBodyAnimationFamilyName().Equals(TEXT("Pistol"), ESearchCase::IgnoreCase);
+		if (bPistolMotion && State == TEXT("Run"))
+		{
+			++PistolRunFrames;
+			PistolRunMinLWpn = FMath::Min(PistolRunMinLWpn, LWpn);
+			PistolRunMaxRWpn = FMath::Max(PistolRunMaxRWpn, RWpn);
+			PistolRunMaxRCurl = FMath::Max(PistolRunMaxRCurl, RCurl);
+			PistolRunMaxLCurl = FMath::Max(PistolRunMaxLCurl, LCurl);
+		}
+		else if (bPistolMotion)
+		{
+			++PistolWrapFrames;
+			PistolWrapMinGap = FMath::Min(PistolWrapMinGap, HandGap);
+			PistolWrapMaxGap = FMath::Max(PistolWrapMaxGap, HandGap);
+			PistolWrapMaxRWpn = FMath::Max(PistolWrapMaxRWpn, RWpn);
+			PistolWrapMaxLWpn = FMath::Max(PistolWrapMaxLWpn, LWpn);
+			PistolWrapMaxRCurl = FMath::Max(PistolWrapMaxRCurl, RCurl);
+			PistolWrapMaxLCurl = FMath::Max(PistolWrapMaxLCurl, LCurl);
+		}
 		if (!StepStates.Contains(State))
 		{
 			StepStates += (StepStates.IsEmpty() ? TEXT("") : TEXT(",")) + State;
@@ -407,6 +427,7 @@ void ASRCoverMotionCheck::EvaluateFootSlide(const FMoveStep& Step)
 	float ClipAdvanceTime = 0.0f;
 	int32 CrouchWalkFrames = 0;
 	int32 AimedWalkFrames = 0;
+	int32 BackpedalFrames = 0;
 	int32 RunFrames = 0;
 	FString LastState;
 	FString LastMontage;
@@ -432,6 +453,10 @@ void ASRCoverMotionCheck::EvaluateFootSlide(const FMoveStep& Step)
 		{
 			++AimedWalkFrames;
 		}
+		if (Frame.State == TEXT("Backpedal"))
+		{
+			++BackpedalFrames;
+		}
 		if (Frame.State == TEXT("Run"))
 		{
 			++RunFrames;
@@ -439,6 +464,7 @@ void ASRCoverMotionCheck::EvaluateFootSlide(const FMoveStep& Step)
 	}
 	const bool bCrouchWalk = GroundCount > 0 && CrouchWalkFrames * 10 >= GroundCount * 9;
 	const bool bAimedWalk = GroundCount > 0 && AimedWalkFrames * 10 >= GroundCount * 9;
+	const bool bBackpedal = GroundCount > 0 && BackpedalFrames * 10 >= GroundCount * 9;
 	for (int32 Index = 1; Index < SlideFrames.Num(); ++Index)
 	{
 		const FFootSlideFrame& Prev = SlideFrames[Index - 1];
@@ -513,17 +539,22 @@ void ASRCoverMotionCheck::EvaluateFootSlide(const FMoveStep& Step)
 		GroundSpeed, StrideSpeed, NetSlide, NetSlideLimit, SlideMean, StanceTravel, StanceClipTime, StancePairs, GroundCount,
 		*LastState, *LastMontage, LastRate, EffectiveRate, LastLength);
 	LogStep(TEXT("foot slide"), FString::Printf(TEXT("%s %s"), Step.Name, *Detail));
-	// The Walk rate scaling uses WalkClipStride, measured on AM_Walk_Rifle at the 0.9 rate. The
-	// other families play their own walk clips (Shotgun Walk_Fight_Forward, Sniper
-	// Walk_Forward_While_Shooting, Pistol_Walk) with other strides, so the slide is logged for
-	// them but the limit check runs on the rifle family only (no -SRMotionWeapon, or Rifle).
+	// The Walk rate scaling uses WalkClipStride, measured on AM_Walk_Rifle at the 0.9 rate.
+	// Shotgun, Sniper and Pistol play their own CoverShooter walk clips with tuned strides, so
+	// the walk-clip limit check runs on every family. The Rifle Backpedal clip is still only
+	// logged; the cover-family Backpedal clips are checked against the same limit.
 	const bool bRifleFamily = MotionWeaponFamily.IsEmpty() || MotionWeaponFamily.Equals(TEXT("Rifle"), ESearchCase::IgnoreCase);
-	if ((bCrouchWalk || bAimedWalk) && bRifleFamily)
+	if (bCrouchWalk || bAimedWalk)
 	{
 		const FString SlideStep = bCrouchWalk
 			? FString::Printf(TEXT("crouch-walk planted foot does not slide in %s"), Step.Name)
 			: FString::Printf(TEXT("aimed walk planted foot does not slide in %s"), Step.Name);
 		Check(GroundSpeed >= 30.0f && StancePairs >= 20 && StrideSpeed > 0.0f && NetSlide <= NetSlideLimit, SlideStep, Detail);
+	}
+	if (bBackpedal && !bRifleFamily)
+	{
+		Check(GroundSpeed >= 30.0f && StancePairs >= 20 && StrideSpeed > 0.0f && NetSlide <= NetSlideLimit,
+			FString::Printf(TEXT("backpedal planted foot does not slide in %s"), Step.Name), Detail);
 	}
 	if (Step.bAim && Step.MoveDir > 0 && !bCrouchWalk)
 	{
@@ -608,22 +639,34 @@ void ASRCoverMotionCheck::TickMarineStep(float DeltaSeconds, APlayerController* 
 		// The upper hand gap limit is gone on purpose: 21 cm fitted the former 16 cm hold only.
 		// A support hand on the fore-end of this 65 cm test rifle sits about 36 cm from the
 		// trigger hand. The bore line and fore-end limits now decide where the left hand is.
-		// The pistol wraps both hands together at the grip (Pistol_Walk, Pistol_Backpedal,
-		// Pistol_CoverCrouching): the hands sit 1 to 14 cm apart with the left hand on the pistol,
-		// so the fore-end and bore-line limits do not apply to it.
+		// The pistol wraps both hands together at the grip on the walk and backpedal steps
+		// (Pistol_Walk, Pistol_Backpedal, Pistol_CoverCrouching), while the upright run keeps
+		// the one-handed carry with the left hand off the pistol (Pistol_Run), as the hold
+		// capture expects. The fore-end and bore-line limits do not apply to the pistol.
 		const bool bPistolFamily = Marine->GetBodyAnimationFamilyName().Equals(TEXT("Pistol"), ESearchCase::IgnoreCase);
+		const bool bPistolWrapOk = PistolWrapFrames > 0 && PistolWrapMinGap >= 1.0f && PistolWrapMaxGap <= 14.0f
+			&& PistolWrapMaxRWpn <= 8.0f && PistolWrapMaxLWpn <= 8.0f
+			&& PistolWrapMaxRCurl <= 0.75f && PistolWrapMaxLCurl <= 0.75f;
+		const bool bPistolRunOk = PistolRunFrames > 0 && PistolRunMinLWpn >= 8.0f
+			&& PistolRunMaxRWpn <= 8.0f && PistolRunMaxRCurl <= 0.75f && PistolRunMaxLCurl <= 0.75f;
 		const bool bAllHoldOk = bPistolFamily
-			? (AllMinGap >= 1.0f && AllMaxGap <= 14.0f && AllMaxRWpn <= 8.0f && AllMaxLWpn <= 8.0f
-				&& AllMaxRCurl <= 0.75f && AllMaxLCurl <= 0.75f)
+			? (bPistolWrapOk && bPistolRunOk)
 			: (AllMinGap >= 11.0f && AllMaxRWpn <= 8.0f && AllMaxLWpn <= 8.0f
 				&& AllMaxRCurl <= 0.75f && AllMaxLCurl <= 0.75f
 				&& AllMaxLBoreCm <= CoverSupportMaxBoreCm && AllMinLAlongPct >= CoverSupportMinAlongPct
 				&& AllMaxLAlongPct <= CoverSupportMaxAlongPct);
 		Check(bAllHoldOk,
-			TEXT("Marine two-hand hold stays on the weapon across all motions"),
-			FString::Printf(TEXT("family=%s states=%s handGap=%.1f..%.1f cm maxRWpn=%.1f cm maxLWpn=%.1f cm maxRCurl=%.2f maxLCurl=%.2f maxLBore=%.1f cm lAlong=%.2f..%.2f L"),
-				*Marine->GetBodyAnimationFamilyName(), *AllStates, AllMinGap, AllMaxGap, AllMaxRWpn, AllMaxLWpn, AllMaxRCurl, AllMaxLCurl,
-				AllMaxLBoreCm, AllMinLAlongPct, AllMaxLAlongPct));
+			bPistolFamily
+				? FString(TEXT("Pistol walk keeps both hands on the pistol and the run keeps the left hand off the weapon"))
+				: FString(TEXT("Marine two-hand hold stays on the weapon across all motions")),
+			bPistolFamily
+				? FString::Printf(TEXT("family=%s states=%s wrapFrames=%d wrapGap=%.1f..%.1f cm wrapMaxRWpn=%.1f wrapMaxLWpn=%.1f wrapCurl=%.2f/%.2f runFrames=%d runMinLWpn=%.1f cm runMaxRWpn=%.1f runCurl=%.2f/%.2f"),
+					*Marine->GetBodyAnimationFamilyName(), *AllStates, PistolWrapFrames, PistolWrapMinGap, PistolWrapMaxGap,
+					PistolWrapMaxRWpn, PistolWrapMaxLWpn, PistolWrapMaxRCurl, PistolWrapMaxLCurl,
+					PistolRunFrames, PistolRunMinLWpn, PistolRunMaxRWpn, PistolRunMaxRCurl, PistolRunMaxLCurl)
+				: FString::Printf(TEXT("family=%s states=%s handGap=%.1f..%.1f cm maxRWpn=%.1f cm maxLWpn=%.1f cm maxRCurl=%.2f maxLCurl=%.2f maxLBore=%.1f cm lAlong=%.2f..%.2f L"),
+					*Marine->GetBodyAnimationFamilyName(), *AllStates, AllMinGap, AllMaxGap, AllMaxRWpn, AllMaxLWpn, AllMaxRCurl, AllMaxLCurl,
+					AllMaxLBoreCm, AllMinLAlongPct, AllMaxLAlongPct));
 		Phase = EPhase::EnemySpawn;
 		PhaseTime = 0.0f;
 		return;
@@ -655,6 +698,7 @@ void ASRCoverMotionCheck::TickMarineStep(float DeltaSeconds, APlayerController* 
 		StepMaxGap = 0.0f;
 		StepMaxRWpn = 0.0f;
 		StepMaxLWpn = 0.0f;
+		StepMinLWpn = 1000.0f;
 		StepMaxRCurl = 0.0f;
 		StepMaxLCurl = 0.0f;
 		StepMaxLBoreCm = 0.0f;
@@ -741,9 +785,14 @@ void ASRCoverMotionCheck::TickMarineStep(float DeltaSeconds, APlayerController* 
 		{
 			Check(StepFrames == Step.Shots, FString::Printf(TEXT("%s motion frames saved"), Step.Name), Detail);
 			// Long guns: left hand on the fore-end, bore line and fore-end limits. Pistol: the
-			// two-hand wrap at the grip, both hands close together and on the pistol.
+			// two-hand wrap at the grip on walk/backpedal steps, and the one-handed carry with
+			// the left hand off the pistol on the upright run (as the hold capture expects).
 			const bool bPistolFamily = Marine->GetBodyAnimationFamilyName().Equals(TEXT("Pistol"), ESearchCase::IgnoreCase);
-			const bool bStepHoldOk = bPistolFamily
+			const bool bPistolRun = bPistolFamily && StepStates.Contains(TEXT("Run"));
+			const bool bStepHoldOk = bPistolRun
+				? (StepMinLWpn >= 8.0f && StepMaxRWpn <= 8.0f
+					&& StepMaxRCurl <= 0.75f && StepMaxLCurl <= 0.75f)
+				: bPistolFamily
 				? (StepMinGap >= 1.0f && StepMaxGap <= 14.0f && StepMaxRWpn <= 8.0f && StepMaxLWpn <= 8.0f
 					&& StepMaxRCurl <= 0.75f && StepMaxLCurl <= 0.75f)
 				: (StepMinGap >= 11.0f && StepMaxRWpn <= 8.0f && StepMaxLWpn <= 8.0f
@@ -751,7 +800,10 @@ void ASRCoverMotionCheck::TickMarineStep(float DeltaSeconds, APlayerController* 
 					&& StepMaxLBoreCm <= CoverSupportMaxBoreCm && StepMinLAlongPct >= CoverSupportMinAlongPct
 					&& StepMaxLAlongPct <= CoverSupportMaxAlongPct);
 			Check(bStepHoldOk,
-				FString::Printf(TEXT("two-hand hold stays on the weapon in %s"), Step.Name), Detail);
+				bPistolRun
+					? FString::Printf(TEXT("Pistol run keeps the left hand off the weapon in %s"), Step.Name)
+					: FString::Printf(TEXT("two-hand hold stays on the weapon in %s"), Step.Name),
+				Detail);
 		}
 		if (Step.MoveDir != 0)
 		{

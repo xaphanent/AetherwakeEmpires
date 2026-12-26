@@ -1336,11 +1336,14 @@ The first run showed the pistol one-handed: `Pistol_Walk` and the pistol Backped
 takes the two-hand wrap (`PISTOL_LEFT_OFFSET`, left hand around the right hand at the grip),
 and the new `Pistol_Backpedal` clip (source `Walk_Backward_with_Gun_inplace`, two-hand wrap)
 plays `AM_Backpedal_Pistol`. The pistol idle and run/sprint holds keep the one-handed carry.
-The motion check uses the pistol wrap rule for the Pistol family: both hands 1 to 14 cm apart,
-left hand and right hand each within 8 cm of the pistol, both finger curls at most 0.75; the
-fore-end and bore-line limits stay for the long guns. The hold capture rule is now "Pistol
-walk keeps both hands on the pistol and the run keeps the left hand off the weapon" (the run
-samples wait 0.12 s into the Run state so the blend out of the two-hand walk clip is out).
+The motion check uses the pistol wrap rule on the walk and backpedal steps: both hands 1 to
+14 cm apart, left hand and right hand each within 8 cm of the pistol, both finger curls at
+most 0.75. On the upright run (`RunFwd`) it uses the one-handed rule instead: right hand
+within 8 cm of the pistol, left hand at least 8 cm off the pistol, both finger curls at most
+0.75. The fore-end and bore-line limits stay for the long guns. This matches the hold
+capture rule "Pistol walk keeps both hands on the pistol and the run keeps the left hand off
+the weapon" (the run samples wait 0.12 s into the Run state so the blend out of the two-hand
+walk clip is out).
 The Medium hold capture run after the change: **PASS (117 checks, 0 failed)**; Pistol walk
 left palm gap 0.00 cm and left curl 0.05, run left palm gap 25.08 cm (one-handed run kept).
 
@@ -1380,32 +1383,39 @@ pistol wrap, and `close_hands_on_weapon.js` closes the fingers, as for the other
 |---|---|---|---|
 | Walk | Shotgun, Sniper | `AS_Cover_Rifle_WalkForward` | 0.93 |
 | Walk | Pistol | `AS_Cover_Pistol_WalkForward` | 1.15 |
-| Backpedal | Shotgun, Sniper | `AS_Cover_Rifle_RunBackward` | 1.86 |
+| Backpedal | Shotgun, Sniper | `AS_Cover_Rifle_RunBackward` | 1.83 |
 | Backpedal | Pistol | `AS_Cover_Pistol_RunBackward` | 1.75 |
 
-The walk rates feed the existing `WalkClipStride = 150` crouch/aim rate rule (the family
-`WalkRate` is set so the new clip's stance stride matches the ground speed). Live cover
-motion check reports (`Saved/CoverMotionReport_<Weapon>.txt`):
+The walk rates feed the existing `WalkClipStride = 150` rate rule for the crouched clip
+pose (the family `WalkRate` is set so the new clip's stance stride matches the ground
+speed). The upright aimed pose holds less leg bend and has a shorter stance stride, so
+`ResolveBodyAnimationRate` uses a separate upright aimed stride reference: 142.5 cm/s for
+Shotgun and Sniper, 140.7 cm/s for Pistol. The live slide limit check now runs on the walk
+steps for every family and on Backpedal for the CoverShooter families (the Rifle Backpedal
+step stays logged only). Live cover motion check reports
+(`Saved/CoverMotionReport_<Weapon>.txt`):
 
 | Family / step | Before net slide | After net slide | Result |
 |---|---|---|---|
-| Shotgun CrouchWalk | 145 cm/s | 3 cm/s | PASS 72 / 0 |
-| Shotgun CrouchWalkAim | 68 cm/s | 7 cm/s | PASS 72 / 0 |
-| Shotgun AimRun | 111 cm/s | 39 cm/s | PASS 72 / 0 |
-| Sniper CrouchWalk | 225 cm/s | 2 cm/s | PASS 72 / 0 |
-| Sniper CrouchWalkAim | 107 cm/s | 9 cm/s | PASS 72 / 0 |
-| Sniper AimRun | 199 cm/s | 36 cm/s | PASS 72 / 0 |
-| Pistol CrouchWalk | 118 cm/s | 8 cm/s | PASS 72 / 2 (RunFwd hold) |
-| Pistol CrouchWalkAim | 55 cm/s | 9 cm/s | PASS 72 / 2 (RunFwd hold) |
-| Pistol AimRun | 110 cm/s | 32 cm/s | PASS 72 / 2 (RunFwd hold) |
+| Shotgun CrouchWalk | 145 cm/s | 3 cm/s | PASS 76 / 0 |
+| Shotgun CrouchWalkAim | 68 cm/s | 9 cm/s | PASS 76 / 0 |
+| Shotgun AimRun | 111 cm/s | 11 cm/s | PASS 76 / 0 |
+| Shotgun Backpedal | 26 cm/s | 3 cm/s | PASS 76 / 0 |
+| Sniper CrouchWalk | 225 cm/s | 3 cm/s | PASS 76 / 0 |
+| Sniper CrouchWalkAim | 107 cm/s | 7 cm/s | PASS 76 / 0 |
+| Sniper AimRun | 199 cm/s | 11 cm/s | PASS 76 / 0 |
+| Sniper Backpedal | 31 cm/s | 11 cm/s | PASS 76 / 0 |
+| Pistol CrouchWalk | 118 cm/s | 7 cm/s | PASS 76 / 0 |
+| Pistol CrouchWalkAim | 55 cm/s | 9 cm/s | PASS 76 / 0 |
+| Pistol AimRun | 110 cm/s | 7 cm/s | PASS 76 / 0 |
+| Pistol Backpedal | 11 cm/s | 13 cm/s | PASS 76 / 0 |
 
-Backpedal net slide is now 26 cm/s (Shotgun), 31 cm/s (Sniper) and 11 cm/s (Pistol) at
-430 cm/s ground speed, down from the slow backward walk. The two Pistol failures are the
-pre-existing `RunFwd` one-handed hold (`AM_Run_Pistol` -> `Pistol_Run`), which the motion
-check's two-hand pistol rule rejects; the hold capture checks keep that run one-handed, so
-that conflict was not introduced here. The weapon hold capture after the clip change:
-Medium **PASS 117 / 0**, Heavy **PASS 117 / 0**. The shared clip level guard still passes
-(10 clips), the regression test passes, and the animation import reports PASS (34
+All slide and hold checks pass on all three reports. The Pistol `RunFwd` check now enforces
+the one-handed run carry (`AM_Run_Pistol` -> `Pistol_Run`, left hand 29.1 cm off the pistol,
+right hand 0.0 cm from it), and the motion summary splits the 16 wrap frames from the 4 run
+frames to apply the same rule as the hold capture. The weapon hold capture after the clip
+change: Medium **PASS 117 / 0**, Heavy **PASS 117 / 0**. The shared clip level guard still
+passes (10 clips), the regression test passes, and the animation import reports PASS (34
 sequences, 28 montages).
 
 ### Projectile family (M2, first family)

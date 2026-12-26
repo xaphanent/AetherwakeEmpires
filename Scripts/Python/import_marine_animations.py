@@ -22,7 +22,9 @@ retarget_kubold_rifle.js inside build_marine_animations.ps1): Idle, Walk, Run, S
 and CoverCrouching (CoverLo_AimR). Low cover and tall walls the raised hold cannot clear use
 the low-ready crouch hold (CoverCrouching). Tall cover up to TallCoverAimMaxHeight uses the
 raised standing hold (CoverStanding): the Marine stands at the wall and aims over the rim.
-The other families keep the Meshy / hand-edited clips.
+Shotgun, Sniper and Pistol use the CoverShooter walk clips (Walk) and backward-run clips
+(Backpedal) from cover_shooter.glb (retarget_cover_shooter.js inside build_marine_animations.ps1).
+The other states keep the Meshy / hand-edited clips.
 
 Run headless:
   UnrealEditor-Cmd.exe <project>.uproject -run=pythonscript -script="Scripts/Python/import_marine_animations.py"
@@ -59,20 +61,24 @@ PLAN = {
     ("Idle", "Sniper"): ("Sniper_Idle", 0.9),
     ("Idle", "Pistol"): ("Pistol_Idle", 1.0),
     ("Walk", "Rifle"): ("Kubold_Rifle_WalkFwdLoop", 0.9),
-    ("Walk", "Shotgun"): ("Walk_Fight_Forward_inplace", 1.0),
-    ("Walk", "Sniper"): ("Walk_Forward_While_Shooting_inplace", 0.85),
-    ("Walk", "Pistol"): ("Pistol_Walk", 1.1),
+    # Shotgun, Sniper and Pistol walk with the CoverShooter walk clips (see COVER_GLB),
+    # whose natural strides fit the crouch/aim walk rate rule much better than the old
+    # slow Meshy walk clips. Walk rates are tuned from the live cover motion check.
+    ("Walk", "Shotgun"): ("Cover_Rifle_WalkForward", 0.93),
+    ("Walk", "Sniper"): ("Cover_Rifle_WalkForward", 0.93),
+    ("Walk", "Pistol"): ("Cover_Pistol_WalkForward", 1.15),
     ("Run", "Rifle"): ("Kubold_Rifle_RunFwdLoop", 1.2),
     ("Run", "Shotgun"): ("Rifle_Charge_inplace", 1.06),
     ("Run", "Sniper"): ("Rifle_Charge_inplace", 0.9),
     ("Run", "Pistol"): ("Pistol_Run", 1.1),
     # Backpedal: fast backward movement. The rifle uses the retargeted Kubold backward run
-    # loop; the shotgun and sniper use the Meshy backward walk clip with both hands on the
-    # weapon; the pistol uses its own two-hand backward clip (Pistol_Backpedal).
+    # loop. The old Meshy backward walk clips moved the planted foot at about 160 cm/s
+    # against a 430 cm/s backward run; the CoverShooter backward run clips are a real
+    # backward run. Rates tuned from the live cover motion check (stride against 430 cm/s).
     ("Backpedal", "Rifle"): ("Kubold_Rifle_RunBwdLoop", 1.2),
-    ("Backpedal", "Shotgun"): ("Walk_Backward_with_Gun_inplace", 1.25),
-    ("Backpedal", "Sniper"): ("Walk_Backward_with_Gun_inplace", 1.1),
-    ("Backpedal", "Pistol"): ("Pistol_Backpedal", 1.1),
+    ("Backpedal", "Shotgun"): ("Cover_Rifle_RunBackward", 1.83),
+    ("Backpedal", "Sniper"): ("Cover_Rifle_RunBackward", 1.83),
+    ("Backpedal", "Pistol"): ("Cover_Pistol_RunBackward", 1.75),
     ("Sprint", "Rifle"): ("Kubold_Rifle_SprintLoop", 1.67),
     ("Sprint", "Shotgun"): ("Shotgun_Sprint", 1.24),
     ("Sprint", "Sniper"): ("Sniper_Sprint", 1.05),
@@ -92,6 +98,7 @@ PLAN = {
 # picks its clip by name from the GLB it lists.
 PISTOL_GLB = PROJECT_ROOT / "Saved" / "AssetGen" / "marine_animations" / "marine_animations_pistol.glb"
 KUBOLD_GLB = PROJECT_ROOT / "Saved" / "AssetGen" / "marine_animations" / "kubold_rifle.glb"
+COVER_GLB = PROJECT_ROOT / "Saved" / "AssetGen" / "marine_animations" / "cover_shooter.glb"
 EXTRA_CLIPS = {
     "Pistol_Idle": PISTOL_GLB,
     "Pistol_Walk": PISTOL_GLB,
@@ -115,6 +122,11 @@ EXTRA_CLIPS = {
     "Kubold_Rifle_SprintLoop": KUBOLD_GLB,
     "Kubold_CoverLo_AimR": KUBOLD_GLB,
     "Kubold_CoverStanding": KUBOLD_GLB,
+    # CoverShooter Unity clips retargeted onto the shared skeleton (retarget_cover_shooter.js).
+    "Cover_Rifle_WalkForward": COVER_GLB,
+    "Cover_Rifle_RunBackward": COVER_GLB,
+    "Cover_Pistol_WalkForward": COVER_GLB,
+    "Cover_Pistol_RunBackward": COVER_GLB,
 }
 
 LINES = []

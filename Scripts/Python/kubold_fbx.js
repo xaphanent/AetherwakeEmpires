@@ -108,7 +108,7 @@ function parseFbx(file) {
       case 'F': return scalar(4, Buffer.prototype.readFloatLE);
       case 'D': return scalar(8, Buffer.prototype.readDoubleLE);
       case 'L': return scalar(8, Buffer.prototype.readBigInt64LE);
-      case 'f': case 'd': case 'l': case 'i': case 'b': {
+      case 'f': case 'd': case 'l': case 'i': case 'b': case 'c': {
         const len = buf.readUInt32LE(off), enc = buf.readUInt32LE(off + 4), clen = buf.readUInt32LE(off + 8);
         const raw = buf.slice(off + 12, off + 12 + clen);
         const a = { arr: true, type: t, len, enc };
@@ -117,7 +117,7 @@ function parseFbx(file) {
         if (t === 'f') a.values = () => { const d = data(); const r = new Float64Array(len); for (let i = 0; i < len; i++) r[i] = d.readFloatLE(i * 4); return r; };
         if (t === 'l') a.values = () => { const d = data(); const r = new Float64Array(len); for (let i = 0; i < len; i++) r[i] = Number(d.readBigInt64LE(i * 8)); return r; };
         if (t === 'i') a.values = () => { const d = data(); const r = new Float64Array(len); for (let i = 0; i < len; i++) r[i] = d.readInt32LE(i * 4); return r; };
-        if (t === 'b') a.values = () => data();
+        if (t === 'b' || t === 'c') a.values = () => data();
         return [a, off + 12 + clen];
       }
       case 'S': case 'R': { const len = buf.readUInt32LE(off); off += 4; return [t === 'S' ? buf.slice(off, off + len).toString('utf8') : { raw: len }, off + len]; }

@@ -24,8 +24,7 @@ class UPointLightComponent;
  * Each moving step also measures the foot slide from the live foot bone frames: the planted
  * foot's backward travel against the body over its stance gives the clip stride speed, and the
  * walk-clip steps (crouch-walk and aimed walk) must match the ground speed within 25 cm/s on
- * the rifle family, the only family whose Walk rate scaling is calibrated so far (other
- * families log the stride and the slide, and the report shows them). The aimed forward step
+ * every family; the cover-family Backpedal steps use the same limit. The aimed forward step
  * (RMB+W) must play the two-hand walk clip, not the upright run clip.
  *
  * Add -SRMotionWeapon=<Rifle|Shotgun|Sniper|Pistol> to run the steps on another weapon family:
@@ -153,6 +152,7 @@ private:
 	float StepMaxGap = 0.0f;
 	float StepMaxRWpn = 0.0f;
 	float StepMaxLWpn = 0.0f;
+	float StepMinLWpn = 1000.0f;
 	float StepMaxRCurl = 0.0f;
 	float StepMaxLCurl = 0.0f;
 	float StepMaxLBoreCm = 0.0f;
@@ -170,6 +170,20 @@ private:
 	float AllMinLAlongPct = 1000.0f;
 	float AllMaxLAlongPct = -1000.0f;
 	FString AllStates;
+	// Pistol samples split by carry rule: the walk/backpedal steps wrap both hands,
+	// while the upright run keeps the left hand off the pistol.
+	int32 PistolWrapFrames = 0;
+	float PistolWrapMinGap = 1000.0f;
+	float PistolWrapMaxGap = 0.0f;
+	float PistolWrapMaxRWpn = 0.0f;
+	float PistolWrapMaxLWpn = 0.0f;
+	float PistolWrapMaxRCurl = 0.0f;
+	float PistolWrapMaxLCurl = 0.0f;
+	int32 PistolRunFrames = 0;
+	float PistolRunMinLWpn = 1000.0f;
+	float PistolRunMaxRWpn = 0.0f;
+	float PistolRunMaxRCurl = 0.0f;
+	float PistolRunMaxLCurl = 0.0f;
 
 	// Foot slide samples of a moving step: planted foot world speed against the floor.
 	TArray<FFootSlideFrame> SlideFrames;
