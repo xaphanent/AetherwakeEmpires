@@ -3,16 +3,22 @@
 #include "AetherwakeEmpires.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Cover/SRCoverActor.h"
 #include "Cover/SRCoverComponent.h"
 #include "Cover/SRCoverTypes.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
 #include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -25,6 +31,7 @@
 #include "Station/SRStationTypes.h"
 #include "Tests/SRNetTestSwitch.h"
 #include "Tests/SRTestInput.h"
+#include "UnrealClient.h"
 #include "Weapons/SRWeaponAnimComponent.h"
 #include "Weapons/SRWeaponBase.h"
 
@@ -36,6 +43,28 @@ namespace
 	constexpr float StationLowCoverStandToleranceCm = 20.0f;
 	constexpr float StationLowCoverWalkSeconds = 6.0f;
 	constexpr float StationLowCoverFaceWalkSeconds = 2.5f;
+	constexpr int32 StationLowCoverShotCount = 3;
+	const TCHAR* const StationLowCoverShotNames[StationLowCoverShotCount] = {
+		TEXT("StationLowCover_Play.png"), TEXT("StationLowCover_Side.png"), TEXT("StationLowCover_Back.png") };
+
+	FBox StationLowCoverWeaponBounds(const ASRWeaponBase* Weapon)
+	{
+		FBox Bounds(ForceInit);
+		if (!Weapon)
+		{
+			return Bounds;
+		}
+		TArray<UStaticMeshComponent*> Meshes;
+		Weapon->GetComponents(Meshes);
+		for (const UStaticMeshComponent* Mesh : Meshes)
+		{
+			if (Mesh && Mesh->IsVisible() && Mesh->GetStaticMesh())
+			{
+				Bounds += Mesh->Bounds.GetBox();
+			}
+		}
+		return Bounds;
+	}
 }
 
 ASRStationLowCoverTest::ASRStationLowCoverTest()
@@ -230,6 +259,79 @@ bool ASRStationLowCoverTest::PickBridgeLowCover()
 	StandPoint = MakeStand(Candidates[0]);
 	PickNote = FString::Printf(TEXT("no clear straight path; using nearest of %d Bridge low-cover pieces"), Candidates.Num());
 	return true;
+}
+
+FString ASRStationLowCoverTest::ShotPath(const FString& FileName) const
+{
+	return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / FileName);
+}
+
+void ASRStationLowCoverTest::SetupCaptureCamera(APlayerController* PC, int32 ShotIndex)
+{
+	if (!PC || !Marine.IsValid() || !LowCover.IsValid())
+	{
+		return;
+	}
+	if (ShotIndex == 0)
+	{
+		// Normal play camera on the Marine.
+		PC->SetViewTarget(Marine.Get());
+		if (CaptureLight)
+		{
+			CaptureLight->SetVisibility(false);
+		}
+		return;
+	}
+	if (!CaptureCamera)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		CaptureCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), Marine->GetActorTransform(), Params);
+	}
+	if (!CaptureCamera)
+	{
+		return;
+	}
+	FVector Focus = Marine->GetActorLocation() + FVector(0.0f, 0.0f, 22.0f);
+	const FBox WeaponBounds = StationLowCoverWeaponBounds(Marine->GetEquippedWeapon());
+	if (WeaponBounds.IsValid)
+	{
+		Focus = WeaponBounds.GetCenter();
+	}
+	FVector CamPos;
+	if (ShotIndex == 1)
+	{
+		// Side view from the Marine's right: the crouch behind the low-cover piece and the
+		// low-ready rifle in profile.
+		CamPos = Focus + Marine->GetActorRightVector() * 200.0f - Marine->GetActorForwardVector() * 45.0f + FVector(0.0f, 0.0f, 62.0f);
+	}
+	else
+	{
+		// Three-quarter rear view from the room side, up and to the Marine's left: the Marine
+		// crouched behind the low-cover piece with the low-ready rifle. (The low cover can stand
+		// near the room wall, so a camera on the far side of the cover would sit inside the wall.)
+		CamPos = Focus - Marine->GetActorForwardVector() * 235.0f - Marine->GetActorRightVector() * 150.0f + FVector(0.0f, 0.0f, 150.0f);
+	}
+	CaptureCamera->SetActorLocationAndRotation(CamPos, (Focus - CamPos).Rotation());
+	CaptureCamera->GetCameraComponent()->SetFieldOfView(42.0f);
+	if (!CaptureLight)
+	{
+		CaptureLight = NewObject<UPointLightComponent>(this, TEXT("StationLowCoverCaptureLight"));
+		CaptureLight->SetMobility(EComponentMobility::Movable);
+		CaptureLight->SetIntensityUnits(ELightUnits::Candelas);
+		CaptureLight->SetAttenuationRadius(600.0f);
+		CaptureLight->SetSourceRadius(12.0f);
+		CaptureLight->SetCastShadows(false);
+		CaptureLight->RegisterComponent();
+	}
+	if (CaptureLight)
+	{
+		const float Dist = FVector::Dist(Focus, CamPos);
+		CaptureLight->SetWorldLocation(CamPos + FVector(0.0f, 0.0f, 6.0f));
+		CaptureLight->SetIntensity(0.0007f * Dist * Dist);
+		CaptureLight->SetVisibility(true);
+	}
+	PC->SetViewTarget(CaptureCamera);
 }
 
 bool ASRStationLowCoverTest::IsLowReadyCoverBody() const
@@ -553,8 +655,83 @@ void ASRStationLowCoverTest::Tick(float DeltaSeconds)
 		}
 		if (PhaseTime >= PhaseDuration)
 		{
+			if (GEngine && GEngine->GameViewport && GetPC())
+			{
+				// Hold the settled crouch: save pose frames from the play camera, the side and
+				// the front of the low-cover piece before the report.
+				Phase = EPhase::Capture;
+				PhaseTime = 0.0f;
+				CaptureIndex = 0;
+				CapturedFrames = 0;
+				bCaptureSetup = false;
+				bShotRequested = false;
+			}
+			else
+			{
+				CheckLowCover();
+				Finish();
+			}
+		}
+		break;
+	}
+
+	case EPhase::Capture:
+	{
+		APlayerController* CapturePC = GetPC();
+		if (!CapturePC || !Marine.IsValid() || !LowCover.IsValid())
+		{
 			CheckLowCover();
 			Finish();
+			break;
+		}
+		if (CaptureIndex >= StationLowCoverShotCount)
+		{
+			CapturePC->SetViewTarget(Marine.Get());
+			if (CaptureLight)
+			{
+				CaptureLight->SetVisibility(false);
+			}
+			Check(CapturedFrames == StationLowCoverShotCount, TEXT("low cover pose frames were saved"),
+				FString::Printf(TEXT("saved=%d/%d StationLowCover_Play/Side/Back.png"), CapturedFrames, StationLowCoverShotCount));
+			CheckLowCover();
+			Finish();
+			break;
+		}
+		const FString ShotFile = ShotPath(StationLowCoverShotNames[CaptureIndex]);
+		if (!bCaptureSetup)
+		{
+			bCaptureSetup = true;
+			bShotRequested = false;
+			CaptureSetupTime = TotalTime;
+			SetupCaptureCamera(CapturePC, CaptureIndex);
+			break;
+		}
+		if (!bShotRequested && TotalTime - CaptureSetupTime >= 0.35f)
+		{
+			bShotRequested = true;
+			ShotRequestTime = TotalTime;
+			if (!FScreenshotRequest::IsScreenshotRequested())
+			{
+				FScreenshotRequest::RequestScreenshot(ShotFile, false, false);
+				UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationLowCoverTest] frame requested to %s"), *ShotFile);
+			}
+			break;
+		}
+		if (bShotRequested)
+		{
+			// A PNG lands a moment after the request clears, and the file can exist while it is
+			// still empty. Count it only when it is on disk with a size, with a 3 s cap.
+			const float SinceShot = TotalTime - ShotRequestTime;
+			const bool bOnDisk = IFileManager::Get().FileExists(*ShotFile) && IFileManager::Get().FileSize(*ShotFile) > 0;
+			const bool bDone = !FScreenshotRequest::IsScreenshotRequested() && bOnDisk && SinceShot >= 0.6f;
+			if (bDone || SinceShot >= 3.0f)
+			{
+				CapturedFrames += bOnDisk ? 1 : 0;
+				LogStep(TEXT("low cover frame"), FString::Printf(TEXT("file=%s bytes=%lld saved=%d/%d"),
+					StationLowCoverShotNames[CaptureIndex], IFileManager::Get().FileSize(*ShotFile), CapturedFrames, StationLowCoverShotCount));
+				++CaptureIndex;
+				bCaptureSetup = false;
+			}
 		}
 		break;
 	}

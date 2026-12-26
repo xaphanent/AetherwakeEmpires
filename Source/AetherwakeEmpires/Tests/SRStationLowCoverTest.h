@@ -4,9 +4,11 @@
 #include "GameFramework/Actor.h"
 #include "SRStationLowCoverTest.generated.h"
 
+class ACameraActor;
 class ASRCoverActor;
 class ASRMarineCharacter;
 class ASRStationGenerator;
+class UPointLightComponent;
 
 /**
  * Live in-game check that the Marine walks to a Bridge low-cover piece on L_Station with the
@@ -17,7 +19,9 @@ class ASRStationGenerator;
  * floor path, then walks the Marine to its face with the real W key (steering with the control
  * rotation), presses the real cover key (Space) and checks that the Marine is in that low-cover
  * piece, crouched for cover, holds the low-ready crouch body animation and the low-ready weapon
- * pose in the right hand. Writes Saved/StationLowCoverReport.txt.
+ * pose in the right hand. In a windowed run it also saves frames of the crouch behind the low
+ * cover: Saved/StationLowCover_Play.png (play camera), _Side.png (side view) and _Back.png
+ * (three-quarter rear view from the room side). Writes Saved/StationLowCoverReport.txt.
  */
 UCLASS()
 class AETHERWAKEEMPIRES_API ASRStationLowCoverTest : public AActor
@@ -38,6 +42,7 @@ protected:
 		WalkToFace,
 		PressCover,
 		CoverSettle,
+		Capture,
 		Finished
 	};
 
@@ -49,6 +54,8 @@ protected:
 	APlayerController* GetPC() const;
 	bool PickBridgeLowCover();
 	bool IsLowReadyCoverBody() const;
+	void SetupCaptureCamera(APlayerController* PC, int32 ShotIndex);
+	FString ShotPath(const FString& FileName) const;
 	void CheckLowCover();
 	void Check(bool bCondition, const FString& Step, const FString& Detail);
 	void LogStep(const FString& Step, const FString& Detail);
@@ -94,4 +101,16 @@ protected:
 	TArray<FKey> DownKeys;
 	FKey PendingReleaseKey;
 	float PendingReleaseTime = 0.0f;
+
+	// Pose frames saved after the settle: play camera, side view and rear three-quarter view.
+	UPROPERTY()
+	TObjectPtr<ACameraActor> CaptureCamera;
+	UPROPERTY()
+	TObjectPtr<UPointLightComponent> CaptureLight;
+	int32 CaptureIndex = 0;
+	int32 CapturedFrames = 0;
+	bool bCaptureSetup = false;
+	bool bShotRequested = false;
+	float CaptureSetupTime = 0.0f;
+	float ShotRequestTime = 0.0f;
 };
