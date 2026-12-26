@@ -83,9 +83,9 @@ const PISTOL_HAND_L = qnorm([REF_HAND_R[0], -REF_HAND_R[1], -REF_HAND_R[2], REF_
 // Pistol reference hold: one hand on the grip at chest height, left hand free. The pistol
 // clips leave the left arm down at the side (left wrist target from the shoulder midpoint)
 // instead of wrapping the grip. Pistol_Run is also the sprint clip: the sprint body leans
-// forward and the Heavy armor chest bone sits about 1.4 cm higher above the shoulder
-// midpoint than the Light one, so the grip sits 3 cm higher (up -0.13 instead of -0.16)
-// and the pistol stays in the chest band (>= -20 cm below spine_03) on every armor tier.
+// forward and the Heavy armor chest bone sits higher above the shoulder midpoint than the
+// Light one, so the grip sits 7 cm higher (up -0.09 instead of -0.16) and the pistol stays
+// in the chest band (>= -20 cm below spine_03) on every armor tier with margin.
 const PISTOL_FREE_LEFT = [0.20, -0.36, 0.06];
 const PISTOL_CLIPS = [
   { name: 'Pistol_Idle', source: 'Idle', grip: [-0.05, -0.18, 0.10], leftFree: PISTOL_FREE_LEFT },
@@ -93,7 +93,7 @@ const PISTOL_CLIPS = [
   // body state plays Pistol_Backpedal; the upright run and sprint keep the one-handed hold.
   { name: 'Pistol_Walk', source: 'Walk_Fight_Forward_inplace', grip: [-0.05, -0.10, 0.13] },
   { name: 'Pistol_Backpedal', source: 'Walk_Backward_with_Gun_inplace', grip: [-0.04, -0.04, 0.13], d: 0.16 },
-  { name: 'Pistol_Run', source: 'Rifle_Charge_inplace', grip: [-0.05, -0.13, 0.12], leftFree: PISTOL_FREE_LEFT },
+  { name: 'Pistol_Run', source: 'Rifle_Charge_inplace', grip: [-0.05, -0.09, 0.12], leftFree: PISTOL_FREE_LEFT },
   // Pistol low-ready cover: the pistol is too short for the raised standing hold at tall cover,
   // so it keeps this crouch hold. The grip sits 8.5 cm below the shoulder midpoint (4.5 cm lower
   // than before) so the top of the pistol stays at least 12 cm under the 160 cm cover rim on
