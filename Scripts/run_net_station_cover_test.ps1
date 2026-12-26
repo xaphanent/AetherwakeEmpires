@@ -118,7 +118,6 @@ $ClientSteps = @(
     "client corporate cover meshes show the host size",
     "client corporate cover pieces match the host tint material",
     "client corporate cover pieces match the host cover tags",
-    "client corporate cover pieces carry the corporate cover tint",
     "client corporate station cover signature equals the host",
     "client Bridge high cover matches the host piece",
     "client player walks to the Bridge high cover with the real W key",

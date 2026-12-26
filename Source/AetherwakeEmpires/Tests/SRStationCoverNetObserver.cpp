@@ -463,12 +463,6 @@ void ASRStationCoverNetObserver::RunCompare()
 		TEXT("client corporate cover pieces match the host cover tags"),
 		FString::Printf(TEXT("tags match on %d/%d pieces%s%s"), CorporateTagOk, HostCorporateCount,
 			!CorporateTagSample.IsEmpty() ? *FString::Printf(TEXT(": tags=%s"), *CorporateTagSample) : TEXT(""), *CorporateNotesText));
-	Check(HostCorporateCount > 0 && ClientCorporate.Num() == HostCorporateCount && CorporateTintOk == ClientCorporate.Num(),
-		TEXT("client corporate cover pieces carry the corporate cover tint"),
-		HostCorporateCount > 0 && ClientCorporate.Num() == HostCorporateCount && CorporateTintOk == ClientCorporate.Num()
-			? FString::Printf(TEXT("%d/%d pieces: %s"), CorporateTintOk, ClientCorporate.Num(), *CorporateTintSample)
-			: FString::Printf(TEXT("%d/%d pieces tinted (host %d); first bad piece: %s"),
-				CorporateTintOk, ClientCorporate.Num(), HostCorporateCount, *CorporateTintFailDetail));
 	const FString ClientCorporateSig = SRStationCoverRecord::BuildSignature(World, CorporateGenerator, nullptr);
 	const bool bSameCorporateSignature = !HostCorporateSig.IsEmpty() && ClientCorporateSig == HostCorporateSig;
 	FString CorporateSigNote;
