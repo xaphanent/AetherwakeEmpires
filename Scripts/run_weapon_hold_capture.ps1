@@ -2,8 +2,8 @@
 # run once per Marine armor tier, plus a line-up frame and one closeup frame of each
 # of the nine enemy rigs. Saves, per tier:
 #   Saved/WeaponHold_<Tier>_<Family>_Idle.png, _Locomotion.png, _Sprint.png, _HighCover.png,
-#   _CoverCrouching.png, _TallCover.png, plus _IdleFront.png (front view of the idle hold)
-#   for Pistol, Shotgun and Sniper.
+#   _CoverCrouching.png, _TallCover.png, plus _IdleFront.png and _IdleSide.png (front and
+#   right-side views of the idle hold) for Pistol, Shotgun and Sniper.
 # The standing and sprint holds of Pistol (one-handed at chest height), Shotgun
 # (two-handed across the chest) and Sniper (low across the body) are checked against
 # their reference holds; the Rifle keeps the shared two-hand shoulder-line hold.
@@ -31,7 +31,7 @@ $Presets = @(
 )
 $Families = @("Pistol", "Rifle", "Shotgun", "Sniper")
 $Shots = @("Idle", "Locomotion", "Sprint", "HighCover", "CoverCrouching", "TallCover")
-$IdleFrontFamilies = @("Pistol", "Shotgun", "Sniper")
+$IdleViewFamilies = @("Pistol", "Shotgun", "Sniper")
 $EnemyRigs = @("AlienRobot_Trooper", "AlienRobot_Marksman", "AlienRobot_Heavy", "AlienRobot_MiniBoss",
     "AlienRobot_Boss", "Pirate_Raider", "Pirate_Gunner", "Pirate_Brute", "Pirate_Captain")
 $EnemyFrames = @("EnemyHold_AlienRobot_Pirate.png")
@@ -59,8 +59,9 @@ foreach ($Preset in $Presets) {
                 Remove-Item (Join-Path $ProjectRoot "Saved\WeaponHold_${Tier}_${Family}_${Shot}.png") -ErrorAction SilentlyContinue
             }
         }
-        foreach ($Family in $IdleFrontFamilies) {
+        foreach ($Family in $IdleViewFamilies) {
             Remove-Item (Join-Path $ProjectRoot "Saved\WeaponHold_${Tier}_${Family}_IdleFront.png") -ErrorAction SilentlyContinue
+            Remove-Item (Join-Path $ProjectRoot "Saved\WeaponHold_${Tier}_${Family}_IdleSide.png") -ErrorAction SilentlyContinue
         }
         foreach ($Frame in $EnemyFrames) {
             Remove-Item (Join-Path $ProjectRoot "Saved\$Frame") -ErrorAction SilentlyContinue
@@ -96,8 +97,10 @@ foreach ($Preset in $Presets) {
                 if (Test-Path $File) { Write-Host "frame saved: $File" } else { Write-Host "frame missing: $File" }
             }
         }
-        foreach ($Family in $IdleFrontFamilies) {
+        foreach ($Family in $IdleViewFamilies) {
             $File = Join-Path $ProjectRoot "Saved\WeaponHold_${Tier}_${Family}_IdleFront.png"
+            if (Test-Path $File) { Write-Host "frame saved: $File" } else { Write-Host "frame missing: $File" }
+            $File = Join-Path $ProjectRoot "Saved\WeaponHold_${Tier}_${Family}_IdleSide.png"
             if (Test-Path $File) { Write-Host "frame saved: $File" } else { Write-Host "frame missing: $File" }
         }
         if ($Tier -eq $WantedTiers[0]) {

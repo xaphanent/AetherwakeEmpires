@@ -155,6 +155,16 @@ void ASRWeaponHoldCaptureTest::UpdateCamera()
 		SetupCamera(Focus, Forward * FrontDistance + FVector(0.0f, 0.0f, 48.0f), 55.0f);
 		return;
 	}
+	// Right-side view of the idle hold, from the weapon-hand side, so the hands on the
+	// weapon and the gap between the weapon and the torso read clearly.
+	if (Phase == EPhase::IdleSideShotWait)
+	{
+		const FVector Forward = Marine->GetActorForwardVector().GetSafeNormal2D();
+		const FVector Right = Marine->GetActorRightVector().GetSafeNormal2D();
+		const FVector Focus = Marine->GetActorLocation() + FVector(0.0f, 0.0f, -4.0f);
+		SetupCamera(Focus, Right * 430.0f + Forward * 120.0f + FVector(0.0f, 0.0f, 48.0f), 55.0f);
+		return;
+	}
 	// Look at the right side of the Marine, where the weapon mounts. In cover the camera
 	// stays just west of the cover face so the cover does not hide the held weapon.
 	const bool bRimCameraPhase = Phase == EPhase::HighApproach || Phase == EPhase::HighSettle
@@ -1897,6 +1907,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	}
 
 	if (Phase == EPhase::IdleSettle || Phase == EPhase::IdleShotWait || Phase == EPhase::IdleFrontShotWait
+		|| Phase == EPhase::IdleSideShotWait
 		|| Phase == EPhase::LocomotionMove || Phase == EPhase::LocomotionShotWait || Phase == EPhase::SprintMove
 		|| Phase == EPhase::SprintShotWait || UsesCoverCamera())
 	{
@@ -2057,6 +2068,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		break;
 	}
 
+	case EPhase::IdleSideShotWait:
 	case EPhase::IdleFrontShotWait:
 	case EPhase::IdleShotWait:
 	{
@@ -2072,6 +2084,15 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			// Set the front camera before the request: the engine takes the frame this tick.
 			UpdateCamera();
 			RequestShot(FString::Printf(TEXT("WeaponHold_%s_%s_IdleFront.png"), *ArmorTag, *FamilyName));
+			break;
+		}
+		if (Phase == EPhase::IdleFrontShotWait && HasReferenceHold(Case.Family))
+		{
+			// Pistol, Shotgun and Sniper: a third frame from the weapon-hand side shows hand
+			// contact and the gap between the weapon and the torso.
+			BeginPhase(EPhase::IdleSideShotWait, 0.25f, false);
+			UpdateCamera();
+			RequestShot(FString::Printf(TEXT("WeaponHold_%s_%s_IdleSide.png"), *ArmorTag, *FamilyName));
 			break;
 		}
 		const ESRWeaponHeldPose Expected = ESRWeaponHeldPose::Idle;

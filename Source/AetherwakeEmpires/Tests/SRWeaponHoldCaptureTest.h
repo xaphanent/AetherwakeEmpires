@@ -65,8 +65,8 @@ struct FHoldReach
  * stand-back), leans out of the tall wall with real aim and strafe input to check that the shot
  * fires past the edge, and saves six frames per family tagged with the tier:
  * Saved/WeaponHold_<Tier>_<Family>_Idle.png, _Locomotion.png, _Sprint.png, _HighCover.png,
- * _CoverCrouching.png and _TallCover.png, plus _IdleFront.png for the Pistol, Shotgun and
- * Sniper. The standing hold of the Pistol, Shotgun and Sniper
+ * _CoverCrouching.png and _TallCover.png, plus _IdleFront.png and _IdleSide.png for the
+ * Pistol, Shotgun and Sniper. The standing hold of the Pistol, Shotgun and Sniper
  * families is checked against its reference hold (pistol one-handed at chest height, shotgun
  * two-handed across the chest, sniper low across the body); the Rifle keeps the shared
  * two-hand shoulder-line hold. Then saves one line-up frame and two closeup frames
@@ -94,6 +94,7 @@ protected:
 		IdleSettle,
 		IdleShotWait,
 		IdleFrontShotWait,
+		IdleSideShotWait,
 		LocomotionMove,
 		LocomotionShotWait,
 		SprintMove,
