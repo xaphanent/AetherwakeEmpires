@@ -1365,6 +1365,50 @@ stride in the rate rule does not fit them and their planted feet still slide. Th
 upright speed is 224 cm/s (0.65 aim scale times a lower weapon aim move scale), below the
 240 cm/s run threshold, so they play the walk clip there without the aimed walk rule.
 
+#### CoverShooter walk and backward-run clips (12-26)
+
+The Unity CoverShooter FBX files under `CoverShooter/` were checked against the current
+locomotion clips. The useful ones are the dedicated forward walk and backward run cycles:
+the old Shotgun, Sniper and Pistol walk clips had very slow planted-foot strides (net slide
+145, 225 and 118 cm/s at crouch speed), and their backward clips were slow backward walks.
+`Scripts/Python/retarget_cover_shooter.js` reads the shared T-pose bind from
+`CoverShooter/Tpose.fbx.meta`, retargets the clips onto the shared Marine skeleton, turns
+each clip to face +Z, removes the horizontal travel and scales the legs to the Marine
+proportions. `edit_weapon_holds.js --cover` re-solves the long-gun hold or the two-hand
+pistol wrap, and `close_hands_on_weapon.js` closes the fingers, as for the other clips.
+
+| State | Family | Sequence | Rate |
+|---|---|---|---|
+| Walk | Shotgun, Sniper | `AS_Cover_Rifle_WalkForward` | 0.93 |
+| Walk | Pistol | `AS_Cover_Pistol_WalkForward` | 1.15 |
+| Backpedal | Shotgun, Sniper | `AS_Cover_Rifle_RunBackward` | 1.86 |
+| Backpedal | Pistol | `AS_Cover_Pistol_RunBackward` | 1.75 |
+
+The walk rates feed the existing `WalkClipStride = 150` crouch/aim rate rule (the family
+`WalkRate` is set so the new clip's stance stride matches the ground speed). Live cover
+motion check reports (`Saved/CoverMotionReport_<Weapon>.txt`):
+
+| Family / step | Before net slide | After net slide | Result |
+|---|---|---|---|
+| Shotgun CrouchWalk | 145 cm/s | 3 cm/s | PASS 72 / 0 |
+| Shotgun CrouchWalkAim | 68 cm/s | 7 cm/s | PASS 72 / 0 |
+| Shotgun AimRun | 111 cm/s | 39 cm/s | PASS 72 / 0 |
+| Sniper CrouchWalk | 225 cm/s | 2 cm/s | PASS 72 / 0 |
+| Sniper CrouchWalkAim | 107 cm/s | 9 cm/s | PASS 72 / 0 |
+| Sniper AimRun | 199 cm/s | 36 cm/s | PASS 72 / 0 |
+| Pistol CrouchWalk | 118 cm/s | 8 cm/s | PASS 72 / 2 (RunFwd hold) |
+| Pistol CrouchWalkAim | 55 cm/s | 9 cm/s | PASS 72 / 2 (RunFwd hold) |
+| Pistol AimRun | 110 cm/s | 32 cm/s | PASS 72 / 2 (RunFwd hold) |
+
+Backpedal net slide is now 26 cm/s (Shotgun), 31 cm/s (Sniper) and 11 cm/s (Pistol) at
+430 cm/s ground speed, down from the slow backward walk. The two Pistol failures are the
+pre-existing `RunFwd` one-handed hold (`AM_Run_Pistol` -> `Pistol_Run`), which the motion
+check's two-hand pistol rule rejects; the hold capture checks keep that run one-handed, so
+that conflict was not introduced here. The weapon hold capture after the clip change:
+Medium **PASS 117 / 0**, Heavy **PASS 117 / 0**. The shared clip level guard still passes
+(10 clips), the regression test passes, and the animation import reports PASS (34
+sequences, 28 montages).
+
 ### Projectile family (M2, first family)
 
 `ASRProjectileWeapon` uses the same base, feedback and tunables as the rifle. A shot spawns
