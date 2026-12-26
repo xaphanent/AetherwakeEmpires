@@ -36,6 +36,7 @@ $PistolTempGlb = Join-Path $OutRoot "marine_animations_pistol.tmp.glb"
 $GripGlb = Join-Path $OutRoot "marine_animations_grip.glb"
 $SharedGlb = Join-Path $OutRoot "marine_animations_shared.glb"
 $KuboldGlb = Join-Path $OutRoot "kubold_rifle.glb"
+$CoverGlb = Join-Path $OutRoot "cover_shooter.glb"
 
 function Find-JsRuntime {
     foreach ($Name in @("node", "bun")) {
@@ -128,9 +129,27 @@ finally {
     if (Test-Path -LiteralPath $KuboldTempGlb) { Remove-Item -LiteralPath $KuboldTempGlb -Force -ErrorAction SilentlyContinue }
 }
 
+# CoverShooter Unity walk and backward-run clips on the shared skeleton (retarget_cover_shooter.js),
+# followed by the shared long-gun hold, pistol wrap and closed finger grip.
+Invoke-Js "CoverShooter clips" (Join-Path $ScriptRoot "retarget_cover_shooter.js") @($SharedGlb, $CoverGlb)
+Assert-Output $CoverGlb
+$CoverTempGlb = Join-Path $OutRoot "cover_shooter.tmp.glb"
+try {
+    Invoke-Js "CoverShooter holds" (Join-Path $ScriptRoot "edit_weapon_holds.js") @($CoverGlb, $CoverTempGlb, "--cover")
+    Assert-Output $CoverTempGlb
+    Move-Item -LiteralPath $CoverTempGlb -Destination $CoverGlb -Force
+    Invoke-Js "CoverShooter closed finger grip" (Join-Path $ScriptRoot "close_hands_on_weapon.js") @($CoverGlb, $CoverTempGlb)
+    Assert-Output $CoverTempGlb
+    Move-Item -LiteralPath $CoverTempGlb -Destination $CoverGlb -Force
+}
+finally {
+    if (Test-Path -LiteralPath $CoverTempGlb) { Remove-Item -LiteralPath $CoverTempGlb -Force -ErrorAction SilentlyContinue }
+}
+
 # Guard the final shared GLB after every animation build step, so a later step cannot
 # change the arm line unguarded.
 Invoke-Js "shared level-hold guard" (Join-Path $ScriptRoot "edit_weapon_holds.js") @($SharedGlb, "--check")
+Invoke-Js "shared level-hold check regression" (Join-Path $ScriptRoot "test_edit_weapon_holds_check.js") @($SharedGlb)
 
 Write-Host "Marine animation GLBs are ready:"
 Write-Host "  $HoldsGlb"
@@ -138,4 +157,5 @@ Write-Host "  $PistolGlb"
 Write-Host "  $GripGlb"
 Write-Host "  $SharedGlb"
 Write-Host "  $KuboldGlb"
+Write-Host "  $CoverGlb"
 exit 0

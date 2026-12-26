@@ -72,6 +72,16 @@ const KUBOLD_HOLDS = {
   Kubold_Rifle_SprintLoop: { grip: [-0.05, -0.18, 0.02], d: 0.32 },
 };
 
+// CoverShooter clips (retarget_kubold... -> retarget_cover_shooter.js) keep their retargeted
+// body and legs. Re-solve the arms to the shared long-gun hold, or to the two-hand pistol
+// wrap, so the weapon points along the clip forward axis.
+const COVER_HOLDS = {
+  Cover_Rifle_WalkForward: { hold: { grip: [-0.05, -0.10, 0.13], d: 0.16 }, pistol: false },
+  Cover_Rifle_RunBackward: { hold: { grip: [-0.05, -0.10, 0.12], d: 0.16 }, pistol: false },
+  Cover_Pistol_WalkForward: { hold: { grip: [-0.05, -0.10, 0.13] }, pistol: true },
+  Cover_Pistol_RunBackward: { hold: { grip: [-0.04, -0.04, 0.13] }, pistol: true },
+};
+
 // Raised standing hold at tall cover: the Marine stands at the wall and aims over the rim. The
 // trigger wrist sits raised above the shoulder midpoint, so the top of the weapon
 // clears the 160 cm cover rim by the 12 cm rim clearance rule (TallCoverRimClearance). The
@@ -368,6 +378,66 @@ function findArmChannels(channels, anim) {
   return { armChannels, times };
 }
 
+// Unreal plays these clips with the pelvis root locked to the reference pose, which removes
+// the clip's root yaw. Build the same lock for the pose sampler; the retargeted Kubold clips
+// already face forward and keep their own pelvis sway, so they pass lockPelvis=false.
+function makePelvisLock(g, helpers, lockPelvis) {
+  if (lockPelvis === false) return null;
+  const index = helpers.nm('pelvis');
+  if (index === undefined) return null;
+  return { index, rotation: g.j.nodes[index].rotation || [0, 0, 0, 1] };
+}
+
+function samplePose(channels, t, pelvisLock) {
+  const vals = {};
+  for (const c of channels) {
+    (vals[c.node] ||= {})[c.path] = sampleChannel(c, t);
+  }
+  if (pelvisLock) {
+    (vals[pelvisLock.index] ||= {}).rotation = pelvisLock.rotation;
+  }
+  return vals;
+}
+
+function forEachSampledFrame(channels, times, pelvisLock, callback) {
+  for (let f = 0; f < times.length; f++) {
+    callback(samplePose(channels, times[f], pelvisLock), f);
+  }
+}
+
+// Measure the wrist line (right wrist to left wrist) in the posed skeleton. The shared hold
+// is level when the left wrist sits straight ahead of the right wrist: small upward tilt and
+// a forward dot near 1.0. A zero-length wrist line reports the worst tilt and no forward dot.
+function measureLevelHold(helpers, vals) {
+  const sep = sub(helpers.world(vals, 'hand_l').pos, helpers.world(vals, 'hand_r').pos);
+  const sepLength = len(sep);
+  if (sepLength <= 1e-6) return { tiltDeg: 90, leftForwardDot: 0 };
+  const lineDir = mul(sep, 1 / sepLength);
+  return {
+    tiltDeg: Math.abs(Math.asin(Math.max(-1, Math.min(1, lineDir[1])))) * 180 / Math.PI,
+    leftForwardDot: lineDir[2],
+  };
+}
+
+function createLevelHoldMeasure(helpers) {
+  let maxBarrelTiltDeg = 0, minLeftForwardDot = 1;
+  return {
+    add(vals) {
+      const m = measureLevelHold(helpers, vals);
+      maxBarrelTiltDeg = Math.max(maxBarrelTiltDeg, m.tiltDeg);
+      minLeftForwardDot = Math.min(minLeftForwardDot, m.leftForwardDot);
+    },
+    result() {
+      return {
+        maxBarrelTiltDeg,
+        minLeftForwardDot,
+        levelOk: maxBarrelTiltDeg <= LEVEL_HOLD_MAX_TILT_DEG
+          && minLeftForwardDot >= LEVEL_HOLD_MIN_FORWARD_DOT,
+      };
+    },
+  };
+}
+
 function processAnimation(g, helpers, anim, hold, pistol, lockPelvis, requireLevelHold) {
   hold = hold || HOLDS[anim.name] || DEFAULT_HOLD;
   const barrelDir = norm(hold.dir || [0, 0, 1]);
@@ -378,24 +448,11 @@ function processAnimation(g, helpers, anim, hold, pistol, lockPelvis, requireLev
   const arms = findArmChannels(channels, anim);
   if (!arms) return false;
   const { armChannels, times } = arms;
-  const pelvisIndex = helpers.nm('pelvis');
-  const pelvisRestRotation = g.j.nodes[pelvisIndex].rotation || [0, 0, 0, 1];
+  const pelvisLock = makePelvisLock(g, helpers, lockPelvis);
   const supportHand = makeSupportHand(helpers, barrelDir);
+  const levelMeasure = requireLevelHold ? createLevelHoldMeasure(helpers) : null;
   let maxShortfallR = 0, maxShortfallL = 0, maxSepError = 0;
-  let maxBarrelTiltDeg = 0, minLeftForwardDot = 1;
-  for (let f = 0; f < times.length; f++) {
-    const t = times[f];
-    const vals = {};
-    for (const c of channels) {
-      (vals[c.node] ||= {})[c.path] = sampleChannel(c, t);
-    }
-    // Unreal plays these clips with the pelvis root locked to the reference pose, which
-    // removes the clip's root yaw. Solve the arms in that same root-locked pose so the
-    // weapon points along the character's facing at runtime. The retargeted Kubold clips
-    // already face forward and keep their own pelvis sway, so they pass lockPelvis=false.
-    if (lockPelvis !== false) {
-      (vals[pelvisIndex] ||= {}).rotation = pelvisRestRotation;
-    }
+  forEachSampledFrame(channels, times, pelvisLock, (vals, f) => {
     const shoulderMid = mul(add(helpers.world(vals, 'upperarm_l').pos, helpers.world(vals, 'upperarm_r').pos), 0.5);
     const targetR = add(shoulderMid, hold.grip);
     const solvedR = helpers.solveArm(vals, 'r', targetR, [-0.45, -1.0, 0.15], REF_HAND_R);
@@ -407,32 +464,20 @@ function processAnimation(g, helpers, anim, hold, pistol, lockPelvis, requireLev
     const sep = sub(solvedL.wrist, solvedR.wrist);
     maxSepError = Math.max(maxSepError, Math.abs(sep[0] - leftOffset[0]) + Math.abs(sep[1] - leftOffset[1])
       + Math.abs(sep[2] - leftOffset[2]));
-    if (requireLevelHold) {
-      const sepLength = len(sep);
-      if (sepLength > 1e-6) {
-        const lineDir = mul(sep, 1 / sepLength);
-        const tiltDeg = Math.abs(Math.asin(Math.max(-1, Math.min(1, lineDir[1])))) * 180 / Math.PI;
-        maxBarrelTiltDeg = Math.max(maxBarrelTiltDeg, tiltDeg);
-        minLeftForwardDot = Math.min(minLeftForwardDot, lineDir[2]);
-      } else {
-        maxBarrelTiltDeg = 90;
-        minLeftForwardDot = 0;
-      }
-    }
+    if (levelMeasure) levelMeasure.add(vals);
     for (const bone of Object.keys(armChannels)) {
       const local = vals[helpers.nm(bone)].rotation;
       writeAcc(g, armChannels[bone].outputIndex, f, local);
     }
-  }
-  const levelOk = !requireLevelHold
-    || (maxBarrelTiltDeg <= LEVEL_HOLD_MAX_TILT_DEG && minLeftForwardDot >= LEVEL_HOLD_MIN_FORWARD_DOT);
-  const levelNote = requireLevelHold
-    ? ' tilt=' + maxBarrelTiltDeg.toFixed(2) + 'deg fwdDot=' + minLeftForwardDot.toFixed(3) + ' level=' + (levelOk ? 'PASS' : 'FAIL')
+  });
+  const level = levelMeasure ? levelMeasure.result() : { maxBarrelTiltDeg: 0, minLeftForwardDot: 1, levelOk: true };
+  const levelNote = levelMeasure
+    ? ' tilt=' + level.maxBarrelTiltDeg.toFixed(2) + 'deg fwdDot=' + level.minLeftForwardDot.toFixed(3) + ' level=' + (level.levelOk ? 'PASS' : 'FAIL')
     : '';
   console.log('  ' + anim.name.padEnd(40), 'frames=' + times.length,
     'shortR=' + maxShortfallR.toFixed(3), 'shortL=' + maxShortfallL.toFixed(3),
     'sepErr=' + maxSepError.toFixed(3) + levelNote);
-  return levelOk;
+  return level.levelOk;
 }
 
 // Read-only guard on an existing shared GLB: sample the stored arm rotations at every frame
@@ -444,36 +489,14 @@ function checkAnimationLevel(g, helpers, anim) {
   const arms = findArmChannels(channels, anim);
   if (!arms) return false;
   const { times } = arms;
-  const pelvisIndex = helpers.nm('pelvis');
-  const pelvisRestRotation = pelvisIndex !== undefined
-    ? (g.j.nodes[pelvisIndex].rotation || [0, 0, 0, 1]) : null;
-  let maxBarrelTiltDeg = 0, minLeftForwardDot = 1;
-  for (let f = 0; f < times.length; f++) {
-    const t = times[f];
-    const vals = {};
-    for (const c of channels) {
-      (vals[c.node] ||= {})[c.path] = sampleChannel(c, t);
-    }
-    if (pelvisIndex !== undefined) {
-      (vals[pelvisIndex] ||= {}).rotation = pelvisRestRotation;
-    }
-    const sep = sub(helpers.world(vals, 'hand_l').pos, helpers.world(vals, 'hand_r').pos);
-    const sepLength = len(sep);
-    if (sepLength > 1e-6) {
-      const lineDir = norm(sep);
-      const tiltDeg = Math.abs(Math.asin(Math.max(-1, Math.min(1, lineDir[1])))) * 180 / Math.PI;
-      maxBarrelTiltDeg = Math.max(maxBarrelTiltDeg, tiltDeg);
-      minLeftForwardDot = Math.min(minLeftForwardDot, lineDir[2]);
-    } else {
-      maxBarrelTiltDeg = 90;
-      minLeftForwardDot = 0;
-    }
-  }
-  const levelOk = maxBarrelTiltDeg <= LEVEL_HOLD_MAX_TILT_DEG && minLeftForwardDot >= LEVEL_HOLD_MIN_FORWARD_DOT;
+  const pelvisLock = makePelvisLock(g, helpers);
+  const levelMeasure = createLevelHoldMeasure(helpers);
+  forEachSampledFrame(channels, times, pelvisLock, vals => levelMeasure.add(vals));
+  const level = levelMeasure.result();
   console.log('  ' + anim.name.padEnd(40), 'frames=' + times.length,
-    'tilt=' + maxBarrelTiltDeg.toFixed(2) + 'deg fwdDot=' + minLeftForwardDot.toFixed(3) +
-    ' level=' + (levelOk ? 'PASS' : 'FAIL'));
-  return levelOk;
+    'tilt=' + level.maxBarrelTiltDeg.toFixed(2) + 'deg fwdDot=' + level.minLeftForwardDot.toFixed(3) +
+    ' level=' + (level.levelOk ? 'PASS' : 'FAIL'));
+  return level.levelOk;
 }
 
 function saveGlb(g, outPath) {
@@ -531,7 +554,7 @@ function cloneAnimation(g, sourceName) {
 
 const inPath = process.argv[2], outPath = process.argv[3], third = process.argv[4];
 if (!inPath || !outPath) {
-  console.error('usage: bun edit_weapon_holds.js <input.glb> <output.glb> [pistol_output.glb | --kubold] | <shared.glb> --check');
+  console.error('usage: bun edit_weapon_holds.js <input.glb> <output.glb> [pistol_output.glb | --kubold | --cover] | <shared.glb> --check');
   process.exit(1);
 }
 if (outPath === '--check') {
@@ -570,6 +593,23 @@ if (third === '--vault') {
   }
   if (!edited) {
     console.error('no animation clips found in', inPath);
+    process.exit(1);
+  }
+  saveGlb(g, outPath);
+  process.exit(0);
+}
+if (third === '--cover') {
+  // CoverShooter GLB: re-solve the arms of the used clips and keep their retargeted body.
+  const helpers = makeHelpers(g);
+  let edited = 0;
+  for (const anim of g.j.animations || []) {
+    const cfg = COVER_HOLDS[anim.name];
+    if (!cfg) continue;
+    processAnimation(g, helpers, anim, cfg.hold, cfg.pistol, false);
+    edited++;
+  }
+  if (edited !== Object.keys(COVER_HOLDS).length) {
+    console.error('missing CoverShooter hold clips in', inPath, 'edited', edited);
     process.exit(1);
   }
   saveGlb(g, outPath);
