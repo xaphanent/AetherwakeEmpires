@@ -60,14 +60,19 @@ struct FHoldReach
 /**
  * Live held-weapon pose capture for the four weapon families on the Marine armor tier that
  * the command line preset selects (Light, Medium or Heavy). Starts with -SRWeaponHoldCapture
- * on L_CoverTest. Moves the Marine on the open floor (walk, run, sprint), enters high cover
- * (standing pose), low cover (crouching pose) and the tall wall Cover_Wall_D (low-ready crouch
+ * on L_CoverTest. Moves the Marine on the open floor (walk, run, sprint), enters the high wall
+ * Cover_High_B and low cover (low-ready crouch) and the tall wall Cover_Wall_D (low-ready crouch
  * stand-back), leans out of the tall wall with real aim and strafe input to check that the shot
- * fires past the edge, and saves five frames per family tagged with the tier:
- * Saved/WeaponHold_<Tier>_<Family>_Locomotion.png, _Sprint.png, _CoverStanding.png,
- * _CoverCrouching.png and _TallCover.png. Then saves one line-up frame and two closeup frames
+ * fires past the edge, and saves six frames per family tagged with the tier:
+ * Saved/WeaponHold_<Tier>_<Family>_Idle.png, _Locomotion.png, _Sprint.png, _HighCover.png,
+ * _CoverCrouching.png and _TallCover.png. The standing hold of the Pistol, Shotgun and Sniper
+ * families is checked against its reference hold (pistol one-handed at chest height, shotgun
+ * two-handed across the chest, sniper low across the body); the Rifle keeps the shared
+ * two-hand shoulder-line hold. Then saves one line-up frame and two closeup frames
  * (front and right side) per enemy rig: Saved/EnemyHold_AlienRobot_Pirate.png,
- * Saved/EnemyHold_<Rig>.png and Saved/EnemyHold_<Rig>_Side.png.
+ * Saved/EnemyHold_<Rig>.png and Saved/EnemyHold_<Rig>_Side.png. Before the closeups it
+ * saves tight hand closeups of the Boss and Miniboss during AS_Combat_Stance:
+ * Saved/EnemyHands_AlienRobot_Boss_Front.png, _Side.png and the MiniBoss pair.
  * Writes Saved/WeaponHoldCapture_<Tier>Report.txt.
  */
 UCLASS()
@@ -86,6 +91,7 @@ protected:
 	{
 		WaitForPawn,
 		IdleSettle,
+		IdleShotWait,
 		LocomotionMove,
 		LocomotionShotWait,
 		SprintMove,
@@ -108,6 +114,7 @@ protected:
 		FallbackCover,
 		EnemyCheck,
 		EnemyCloseups,
+		EnemyHandCloseups,
 		Finished
 	};
 
@@ -154,6 +161,7 @@ protected:
 	void RequestShot(const FString& FileName);
 	bool ShotFinished() const;
 	FString ShotPath(const FString& FileName) const;
+	bool ShotFileOnDisk(const FString& FileName) const;
 	void Check(bool bCondition, const FString& Step, const FString& Detail);
 	void LogStep(const FString& Step, const FString& Detail);
 	void Finish();
@@ -194,6 +202,8 @@ protected:
 
 	FString FamilyName;
 	FString ShotFile;
+	float ShotRequestTime = 0.0f;
+	bool bShotHasViewport = false;
 	bool bShotRequested = false;
 	FVector LocomotionOffsetA = FVector::ZeroVector;
 	FVector LocomotionOffsetB = FVector::ZeroVector;
@@ -215,6 +225,13 @@ protected:
 	float RunLeftOffMin = 1000.0f;
 	/** Time the locomotion step has held the Run body state (run hold samples wait 0.12 s). */
 	float LocomotionRunStateTime = 0.0f;
+	/** Walk ticks since the Walk body state began: the first two ticks are not sampled. */
+	int32 LocomotionWalkTicks = 0;
+	float WalkLastGap = 0.0f;
+	float WalkLastLeftOff = 1000.0f;
+	float WalkLastCurl = 0.0f;
+	float WalkLastRightCurl = 0.0f;
+	bool bWalkLastSampled = false;
 	bool bWalkHandSampled = false;
 	bool bRunHandSampled = false;
 	float SprintMinAimDot = 1.0f;
@@ -250,7 +267,9 @@ protected:
 	FVector BodyPoseStart = FVector::ZeroVector;
 	bool bEnemiesSpawned = false;
 	bool bEnemyBoneSampled = false;
+	bool bMarinePawnTraceIgnored = false;
 	int32 EnemyCloseupIndex = 0;
+	int32 EnemyHandCloseupIndex = 0;
 	FVector EnemyTowardCamera = FVector::ZeroVector;
 	FVector EnemyLineupFocus = FVector::ZeroVector;
 	TArray<FVector> RiggedEnemyBoneStarts;

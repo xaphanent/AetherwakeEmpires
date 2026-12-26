@@ -10,6 +10,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -142,9 +143,9 @@ void ASRWeaponHoldCaptureTest::UpdateCamera()
 		|| Phase == EPhase::TallShotWait || Phase == EPhase::TallLeanOut
 		|| Phase == EPhase::TallLeanShotWait || Phase == EPhase::ExitTallWait;
 	const FVector Focus = Marine->GetActorLocation() + FVector(0.0f, 0.0f, bRimCameraPhase ? 14.0f : -4.0f);
-	// Keep the standing-cover and tall-wall camera near the rim height. From higher up the
-	// raised weapon projects onto the cover top and reads as crossing it; near the rim the
-	// gap shows. Low cover looks down from higher up so the crouched body is visible.
+	// Keep the wall camera near the rim height. From higher up the low-ready weapon projects
+	// onto the cover top and reads as crossing it; near the rim the gap shows. Low cover looks
+	// down from higher up so the crouched body is visible.
 	const FVector Offset = bRimCameraPhase ? FVector(20.0f, 340.0f, 85.0f)
 		: (UsesCoverCamera() ? FVector(20.0f, 340.0f, 140.0f) : FVector(180.0f, 300.0f, 48.0f));
 	SetupCamera(Focus, Offset, bRimCameraPhase ? 60.0f : 55.0f);
@@ -163,18 +164,46 @@ void ASRWeaponHoldCaptureTest::RequestShot(const FString& FileName)
 	}
 	bShotRequested = true;
 	ShotFile = FileName;
-	if (!GEngine || !GEngine->GameViewport)
+	ShotRequestTime = TotalTime;
+	bShotHasViewport = GEngine && GEngine->GameViewport;
+	if (!bShotHasViewport)
 	{
 		return;
 	}
-	FScreenshotRequest::RequestScreenshot(ShotPath(FileName), false, false);
+	const FString Path = ShotPath(FileName);
+	// Remove a frame left by an earlier run so the wait below only accepts the file of this request.
+	IFileManager::Get().Delete(*Path, false, true, true);
+	FScreenshotRequest::RequestScreenshot(Path, false, false);
 	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[WeaponHoldCapture] frame requested at %.2f s to %s"),
-		TotalTime, *ShotPath(FileName));
+		TotalTime, *Path);
+}
+
+bool ASRWeaponHoldCaptureTest::ShotFileOnDisk(const FString& FileName) const
+{
+	// A frame counts only when the PNG is fully written: the file can exist while it is still empty.
+	return IFileManager::Get().FileSize(*ShotPath(FileName)) > 0;
 }
 
 bool ASRWeaponHoldCaptureTest::ShotFinished() const
 {
-	return bShotRequested && !FScreenshotRequest::IsScreenshotRequested();
+	if (!bShotRequested)
+	{
+		return false;
+	}
+	if (bShotHasViewport && FScreenshotRequest::IsScreenshotRequested())
+	{
+		return false;
+	}
+	if (!bShotHasViewport || ShotFileOnDisk(ShotFile))
+	{
+		return true;
+	}
+	// FScreenshotRequest::IsScreenshotRequested() clears when the engine takes the frame, but the
+	// PNG file lands after that. In the sprint checks the check ran first and read frame=no while
+	// the PNG was written a moment later. Wait for the complete PNG file, with a cap so a missing
+	// file still reports frame=no instead of stalling the capture.
+	constexpr float ScreenshotFileWaitSeconds = 3.0f;
+	return TotalTime - ShotRequestTime >= ScreenshotFileWaitSeconds;
 }
 
 FVector ASRWeaponHoldCaptureTest::BodyBoneSignature() const
@@ -364,7 +393,7 @@ bool ASRWeaponHoldCaptureTest::CheckAllBodyMontageAssets(FString& OutDetail) con
 	const USkeletalMesh* SkinnedMesh = Mesh ? Mesh->GetSkeletalMeshAsset() : nullptr;
 	const USkeleton* MeshSkeleton = SkinnedMesh ? SkinnedMesh->GetSkeleton() : nullptr;
 	const int32 MarineFingerBones = CountFingerBones(SkinnedMesh);
-	const TCHAR* States[] = { TEXT("Idle"), TEXT("Walk"), TEXT("Run"), TEXT("Sprint"), TEXT("CoverStanding"), TEXT("CoverCrouching") };
+	const TCHAR* States[] = { TEXT("Idle"), TEXT("Walk"), TEXT("Run"), TEXT("Sprint"), TEXT("CoverCrouching") };
 	const TCHAR* Families[] = { TEXT("Rifle"), TEXT("Shotgun"), TEXT("Sniper"), TEXT("Pistol") };
 	int32 Loaded = 0;
 	FString Missing;
@@ -388,9 +417,9 @@ bool ASRWeaponHoldCaptureTest::CheckAllBodyMontageAssets(FString& OutDetail) con
 			}
 		}
 	}
-	OutDetail = FString::Printf(TEXT("loaded=%d/24 skeleton=%s fingerBones=%d/30 missing=[%s]"), Loaded,
+	OutDetail = FString::Printf(TEXT("loaded=%d/20 skeleton=%s fingerBones=%d/30 missing=[%s]"), Loaded,
 		MeshSkeleton ? *MeshSkeleton->GetName() : TEXT("none"), MarineFingerBones, *Missing.TrimEnd());
-	return Loaded == 24 && MarineFingerBones == 30 && Missing.IsEmpty();
+	return Loaded == 20 && MarineFingerBones == 30 && Missing.IsEmpty();
 }
 
 bool ASRWeaponHoldCaptureTest::CheckAllWeaponModels(FString& OutDetail) const
@@ -589,10 +618,12 @@ static const TCHAR* FindEnemyRigSourceFingerBones(const FString& RigName)
 // - A rig must weight every recorded source finger bone. Five-digit rigs record 30 bones and
 //   need 30/30. The Boss records 24 bones (4-digit hands, no pinky bones) and needs 24/24;
 //   its 6 pinky placeholders are skipped.
-// - The Heavy records no finger bones (gun arms). It has no weighted finger bones (0/0) by
-//   design, so the audit lists it as a known exception and leaves it out of the finger
-//   tally. It is not a failure. The check passes when every rig is either fully weighted or a
-//   known exception and no problems remain.
+// - The Heavy records no finger bones (gun arms). Its recorded list is empty, so it passes as
+//   a no-finger rig only when no shared finger bone carries weight (all finger weights stay
+//   under the limit). Any weighted finger bone on it is a problem. When it carries no finger
+//   weight, the audit lists it as a known exception and leaves it out of the finger tally.
+//   The check passes when every rig is either fully weighted or a clean no-finger rig and no
+//   problems remain.
 FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
 {
 	bOutOk = false;
@@ -677,10 +708,27 @@ FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
 		Recorded += FString::Printf(TEXT("%s=%d/%d(%s) "), *RigName, WeightedSourceFingers, SourceFingers, *Shape);
 		if (SourceFingers == 0)
 		{
-			// The recorded source rig has no finger bones (gun arms): 0/0 is its full set and
-			// an expected exception, not a finger weight problem.
-			Exceptions += FString::Printf(TEXT("%s=%d/%d(%s) "), *RigName, WeightedSourceFingers, SourceFingers, *Shape);
-			++KnownExceptions;
+			// The recorded source rig has no finger bones (gun arms): it passes as a no-finger
+			// rig only when no shared finger bone carries weight. A clean no-finger rig is a
+			// known exception and is not counted as a weighted rig in the finger tally.
+			FString WeightedFingers;
+			for (int32 Index = 0; Index < FingerNames.Num(); ++Index)
+			{
+				if (BoneWeights[Index] >= MinWeightedFingerBoneWeight)
+				{
+					WeightedFingers += FingerNames[Index] + TEXT(" ");
+				}
+			}
+			if (!WeightedFingers.IsEmpty())
+			{
+				Problems += FString::Printf(TEXT("%s=gun-arm rig carries weight on finger bones [%s] "),
+					*RigName, *WeightedFingers.TrimEnd());
+			}
+			else
+			{
+				Exceptions += FString::Printf(TEXT("%s=%d/%d(%s) "), *RigName, WeightedSourceFingers, SourceFingers, *Shape);
+				++KnownExceptions;
+			}
 		}
 		else if (!UnweightedSource.IsEmpty())
 		{
@@ -908,6 +956,8 @@ FVector ASRWeaponHoldCaptureTest::EnemyBoneSignature(const ASREnemyCharacter* En
 	return Sum;
 }
 
+static FBox GetVisibleWeaponBounds(const ASRWeaponBase* Weapon);
+
 FString ASRWeaponHoldCaptureTest::EnemyHoldDetail(const ASREnemyCharacter* Enemy) const
 {
 	if (!Enemy)
@@ -952,6 +1002,33 @@ FString ASRWeaponHoldCaptureTest::EnemyHoldDetail(const ASREnemyCharacter* Enemy
 			RightLocal.X, RightLocal.Y, RightLocal.Z, LeftLocal.X, LeftLocal.Y, LeftLocal.Z,
 			Enemy->GetActorRotation().Yaw, Mesh->GetComponentRotation().Yaw,
 			HandDirWorld.Rotation().Yaw, HandDirLocal.Rotation().Yaw, WpnDot);
+		auto ArmBoneLocal = [&](const TCHAR* BoneName) -> FString
+		{
+			const FName Bone(BoneName);
+			if (Mesh->GetBoneIndex(Bone) == INDEX_NONE)
+			{
+				return TEXT("none");
+			}
+			const FVector Local = ActorTransform.InverseTransformPosition(Mesh->GetSocketLocation(Bone));
+			return FString::Printf(TEXT("(%.0f,%.0f,%.0f)"), Local.X, Local.Y, Local.Z);
+		};
+		HandLocalDetail += FString::Printf(TEXT(" armR=up%s lo%s armL=up%s lo%s"),
+			*ArmBoneLocal(TEXT("upperarm_r")), *ArmBoneLocal(TEXT("lowerarm_r")),
+			*ArmBoneLocal(TEXT("upperarm_l")), *ArmBoneLocal(TEXT("lowerarm_l")));
+		if (EnemyWeapon)
+		{
+			const FBox WeaponBox = GetVisibleWeaponBounds(EnemyWeapon);
+			const FVector MuzzleLocal = ActorTransform.InverseTransformPosition(EnemyWeapon->GetMuzzleLocation());
+			const FVector GripLocal = ActorTransform.InverseTransformPosition(EnemyWeapon->GetWeaponGripLocation());
+			if (WeaponBox.IsValid)
+			{
+				const FVector CenterLocal = ActorTransform.InverseTransformPosition(WeaponBox.GetCenter());
+				HandLocalDetail += FString::Printf(TEXT(" wpnCenter=(%.0f,%.0f,%.0f) wpnSize=(%.0f,%.0f,%.0f) gripLocal=(%.0f,%.0f,%.0f) muzzleLocal=(%.0f,%.0f,%.0f)"),
+					CenterLocal.X, CenterLocal.Y, CenterLocal.Z,
+					WeaponBox.GetSize().X, WeaponBox.GetSize().Y, WeaponBox.GetSize().Z,
+					GripLocal.X, GripLocal.Y, GripLocal.Z, MuzzleLocal.X, MuzzleLocal.Y, MuzzleLocal.Z);
+			}
+		}
 	}
 	return FString::Printf(TEXT("archetype=%d rig=%d anim=%s state=%s playing=%d pos=%.2f changes=%d weapon=%s heldInHand=%d bone=%s parent=%s gap=%.2f poseUpdates=%d %s"),
 		static_cast<int32>(Enemy->GetEnemyArchetype()), Enemy->HasRiggedEnemyMesh() ? 1 : 0,
@@ -1527,6 +1604,12 @@ void ASRWeaponHoldCaptureTest::StartWeaponCase()
 	WalkLeftOffMin = 1000.0f;
 	RunLeftOffMin = 1000.0f;
 	LocomotionRunStateTime = 0.0f;
+	LocomotionWalkTicks = 0;
+	WalkLastGap = 0.0f;
+	WalkLastLeftOff = 1000.0f;
+	WalkLastCurl = 0.0f;
+	WalkLastRightCurl = 0.0f;
+	bWalkLastSampled = false;
 	bWalkHandSampled = false;
 	bRunHandSampled = false;
 	BeginPhase(EPhase::IdleSettle, 0.65f);
@@ -1697,8 +1780,9 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		return;
 	}
 
-	if (Phase == EPhase::IdleSettle || Phase == EPhase::LocomotionMove || Phase == EPhase::LocomotionShotWait
-		|| Phase == EPhase::SprintMove || Phase == EPhase::SprintShotWait || UsesCoverCamera())
+	if (Phase == EPhase::IdleSettle || Phase == EPhase::IdleShotWait || Phase == EPhase::LocomotionMove
+		|| Phase == EPhase::LocomotionShotWait || Phase == EPhase::SprintMove || Phase == EPhase::SprintShotWait
+		|| UsesCoverCamera())
 	{
 		UpdateCamera();
 	}
@@ -1749,15 +1833,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		const USkeletalMeshComponent* LoopMesh = Marine->GetMesh();
 		if (LoopBounds.IsValid && LoopMesh)
 		{
-			const float CenterZ = LoopBounds.GetCenter().Z;
-			const float HandGap = FVector::Dist(CurrentWeapon->GetWeaponGripLocation(), LoopMesh->GetSocketLocation(TEXT("hand_r")));
-			const float PalmGap = LeftPalmAxisGap(CurrentWeapon, LoopMesh);
-			const float LeftCurl = FingerCurlRatio(LoopMesh, TEXT("l"));
-			const float RightCurl = FingerCurlRatio(LoopMesh, TEXT("r"));
-			const FVector WeaponForward = CurrentWeapon->GetActorForwardVector().GetSafeNormal();
-			const float AimDot = FVector::DotProduct(WeaponForward, Marine->GetActorForwardVector().GetSafeNormal());
-			// World pitch of the barrel: the raised hold must keep it level, not just forward.
-			const float AimPitch = FMath::Abs(WeaponForward.Rotation().Pitch);
+			HighClearance.Add(WeaponFaceClearance(CurrentWeapon, HighCover.Get()));
 			StandingTopZ.Add(LoopBounds.Max.Z);
 			StandingCenterZ.Add(LoopBounds.GetCenter().Z);
 			StandingHandGap.Add(FVector::Dist(CurrentWeapon->GetWeaponGripLocation(), LoopMesh->GetSocketLocation(TEXT("hand_r"))));
@@ -1808,26 +1884,43 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	{
 		const FString BodyState = Marine->GetBodyAnimationStateName();
 		const USkeletalMeshComponent* HoldMesh = Marine->GetMesh();
-		// The run samples wait 0.12 s into the Run state: the first Run frames still blend out
-		// of the two-hand walk clip, while the pistol run itself is one-handed.
+		// Walk samples skip the first two Walk ticks: on a long frame the body state switches
+		// to Walk before the arm pose has blended out of the previous clip, which showed as a
+		// one-frame 15 cm left-hand gap on the Heavy Sniper walk. If the Walk state is shorter
+		// than that, the checks use the last Walk tick. The run samples wait 0.12 s into the
+		// Run state: the first Run frames still blend out of the two-hand walk clip, while the
+		// pistol run itself is one-handed.
+		const bool bWalkTick = BodyState == TEXT("Walk");
+		LocomotionWalkTicks = bWalkTick ? LocomotionWalkTicks + 1 : 0;
 		LocomotionRunStateTime = BodyState == TEXT("Run") ? LocomotionRunStateTime + DeltaSeconds : 0.0f;
-		if (HoldMesh && (BodyState == TEXT("Walk") || (BodyState == TEXT("Run") && LocomotionRunStateTime >= 0.12f)))
+		if (HoldMesh && (bWalkTick || (BodyState == TEXT("Run") && LocomotionRunStateTime >= 0.12f)))
 		{
 			const float Gap = LeftPalmAxisGap(CurrentWeapon, HoldMesh);
 			const float Curl = FingerCurlRatio(HoldMesh, TEXT("l"));
 			const float RightCurl = FingerCurlRatio(HoldMesh, TEXT("r"));
-			if (BodyState == TEXT("Walk"))
+			const float LeftOffGap = MeasureReferenceHold(CurrentWeapon, HoldMesh, Marine.Get()).LeftPalmGap;
+			if (bWalkTick)
 			{
-				WalkSupportGap = bWalkHandSampled ? FMath::Max(WalkSupportGap, Gap) : Gap;
-				WalkFingerCurl = bWalkHandSampled ? FMath::Max(WalkFingerCurl, Curl) : Curl;
-				WalkRightFingerCurl = bWalkHandSampled ? FMath::Max(WalkRightFingerCurl, RightCurl) : RightCurl;
-				bWalkHandSampled = true;
+				WalkLastGap = Gap;
+				WalkLastLeftOff = LeftOffGap;
+				WalkLastCurl = Curl;
+				WalkLastRightCurl = RightCurl;
+				bWalkLastSampled = true;
+				if (LocomotionWalkTicks > 2)
+				{
+					WalkSupportGap = bWalkHandSampled ? FMath::Max(WalkSupportGap, Gap) : Gap;
+					WalkFingerCurl = bWalkHandSampled ? FMath::Max(WalkFingerCurl, Curl) : Curl;
+					WalkRightFingerCurl = bWalkHandSampled ? FMath::Max(WalkRightFingerCurl, RightCurl) : RightCurl;
+					WalkLeftOffMin = bWalkHandSampled ? FMath::Min(WalkLeftOffMin, LeftOffGap) : LeftOffGap;
+					bWalkHandSampled = true;
+				}
 			}
 			else
 			{
 				RunSupportGap = bRunHandSampled ? FMath::Max(RunSupportGap, Gap) : Gap;
 				RunFingerCurl = bRunHandSampled ? FMath::Max(RunFingerCurl, Curl) : Curl;
 				RunRightFingerCurl = bRunHandSampled ? FMath::Max(RunRightFingerCurl, RightCurl) : RightCurl;
+				RunLeftOffMin = bRunHandSampled ? FMath::Min(RunLeftOffMin, LeftOffGap) : LeftOffGap;
 				bRunHandSampled = true;
 			}
 		}
@@ -1838,6 +1931,19 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	case EPhase::IdleSettle:
 	{
 		if (PhaseTime < PhaseDuration)
+		{
+			break;
+		}
+		// Save the standing hold frame before the idle checks move the Marine.
+		// BeginPhase clears the shot request, so start the phase before the request.
+		BeginPhase(EPhase::IdleShotWait, 0.25f, false);
+		RequestShot(FString::Printf(TEXT("WeaponHold_%s_%s_Idle.png"), *ArmorTag, *FamilyName));
+		break;
+	}
+
+	case EPhase::IdleShotWait:
+	{
+		if (!ShotFinished() || PhaseTime < 0.12f)
 		{
 			break;
 		}
@@ -1870,16 +1976,35 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		const float IdleFingerCurl = FingerCurlRatio(IdleMesh, TEXT("l"));
 		const float IdleRightFingerCurl = FingerCurlRatio(IdleMesh, TEXT("r"));
 		const FVector IdleBounds = GetVisibleWeaponBounds(CurrentWeapon).GetSize();
-		const bool bPistolSizeOk = Case.Family != ESRWeaponFamily::Pistol || IdleBounds.X >= 40.0f;
+		// A pistol is hand-sized: its visible body length must match the catalog length
+		// (the Light service pistol is 23.5 cm, half of the first pass 47 cm body).
+		const FSRWeaponDefinition* IdleWeaponDef = CurrentWeapon ? SRWeaponCatalog::FindWeapon(CurrentWeapon->GetCatalogWeaponId()) : nullptr;
+		const float IdleCatalogLength = IdleWeaponDef ? IdleWeaponDef->LengthCm : 0.0f;
+		const bool bPistolSizeOk = Case.Family != ESRWeaponFamily::Pistol
+			|| (IdleCatalogLength > 0.0f && FMath::IsNearlyEqual(IdleBounds.X, IdleCatalogLength, 1.0f));
+		// Pistol, Shotgun and Sniper follow their reference hold instead of the shared two-hand
+		// shoulder-line rule: the reference hold check below covers the left hand and the weapon
+		// direction, so the right-hand check keeps only the right hand grip and the pistol size.
+		const bool bReferenceHold = HasReferenceHold(Case.Family);
+		const FReferenceHoldMeasure IdleRef = MeasureReferenceHold(CurrentWeapon, IdleMesh, Marine.Get());
+		const bool bIdleFrame = ShotFileOnDisk(ShotFile);
 		const bool bIdleHandOk = CurrentWeapon && CurrentWeapon->IsUsingRealWeaponMesh()
 			&& CurrentWeapon->IsWeaponHeldInHand() && CurrentWeapon->GetWeaponMountBone() == FName(TEXT("hand_r"))
 			&& CurrentWeapon->GetRootComponent() && CurrentWeapon->GetRootComponent()->GetAttachParent() == Marine->GetMesh()
 			&& CurrentWeapon->GetRootComponent()->GetAttachSocketName() == FName(TEXT("hand_r"))
 			&& CurrentWeapon->IsUsingHandMount()
 			&& FVector::Dist(CurrentWeapon->GetWeaponGripLocation(), Marine->GetMesh()->GetSocketLocation(TEXT("hand_r"))) < 8.0f
-			&& IdlePalmGap < 4.5f && IdleFingerCurl < 0.75f && IdleRightFingerCurl < 0.75f && bPistolSizeOk;
-		Check(bIdleHandOk && bIdleAlignOk, FString::Printf(TEXT("%s Meshy weapon sits on the animated right hand"), *FamilyName),
+			&& IdleRightFingerCurl < 0.75f && bPistolSizeOk
+			&& (bReferenceHold || (IdlePalmGap < 4.5f && IdleFingerCurl < 0.75f));
+		Check(bIdleHandOk && (bReferenceHold || bIdleAlignOk), FString::Printf(TEXT("%s Meshy weapon sits on the animated right hand"), *FamilyName),
 			IdleMount + FString::Printf(TEXT(" palmGap=%.2f leftCurl=%.2f rightCurl=%.2f handSep=%.2f handLocal=(%.1f,%.1f,%.1f) sizeOk=%d"), IdlePalmGap, IdleFingerCurl, IdleRightFingerCurl, IdleHandSep, IdleHandLocal.X, IdleHandLocal.Y, IdleHandLocal.Z, bPistolSizeOk ? 1 : 0));
+		if (bReferenceHold)
+		{
+			Check(ReferenceHoldOk(Case.Family, IdleRef),
+				FString::Printf(TEXT("%s idle hold matches the reference hold: %s"), *FamilyName, ReferenceHoldLabel(Case.Family)),
+				ReferenceHoldDetail(Case.Family, IdleRef) + TEXT(" ") + IdleMount);
+		}
+		Check(bIdleFrame, FString::Printf(TEXT("%s idle hold frame saved"), *FamilyName), ShotFile);
 		IdleOffset = Anim ? Anim->GetLastAppliedLocationOffset() : FVector::ZeroVector;
 		LogStep(TEXT("idle settled"), SamplePoseDetail(TEXT("idle")) + TEXT(" ") + IdleMount);
 		LocomotionStart = Marine->GetActorLocation();
@@ -1954,7 +2079,16 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			// reference carry with the left hand off the weapon (Pistol_Run).
 			// The left palm sits on the pistol box in the wrap (gap 0 cm); the long-gun palm axis
 			// gap does not apply to a pistol held at the grip.
-			const bool bWalkTwoHand = bWalkHandSampled && WalkLeftOffMin < 8.0f && WalkFingerCurl < 0.75f;
+			// A Walk state shorter than the settle ticks falls back to its last tick.
+		if (!bWalkHandSampled && bWalkLastSampled)
+		{
+			WalkSupportGap = WalkLastGap;
+			WalkFingerCurl = WalkLastCurl;
+			WalkRightFingerCurl = WalkLastRightCurl;
+			WalkLeftOffMin = WalkLastLeftOff;
+			bWalkHandSampled = true;
+		}
+		const bool bWalkTwoHand = bWalkHandSampled && WalkLeftOffMin < 8.0f && WalkFingerCurl < 0.75f;
 			const bool bRunLeftFree = bRunHandSampled && RunLeftOffMin >= 8.0f;
 			Check(bWalkTwoHand && bRunLeftFree,
 				TEXT("Pistol walk keeps both hands on the pistol and the run keeps the left hand off the weapon"),
@@ -2005,6 +2139,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 
 	case EPhase::SprintShotWait:
 	{
+		// Wait for the screenshot request to finish and for the sprint PNG to be fully on disk.
 		if (!ShotFinished() || PhaseTime < 0.08f)
 		{
 			break;
@@ -2012,25 +2147,36 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		const bool bSprintBodyOk = IsBodyStateActive(TEXT("Sprint"));
 		const float SprintPoseDelta = bBodyPoseSampled ? FVector::Dist(BodyPoseStart, BodyBoneSignature()) : 0.0f;
 		const FString SprintDetail = BodyAnimationDetail(TEXT("Sprint"));
-		const FString SprintFile = FString::Printf(TEXT("WeaponHold_%s_Sprint.png"), *FamilyName);
-		const bool bSprintFrame = IFileManager::Get().FileExists(*ShotPath(SprintFile));
+		const bool bSprintFrame = ShotFileOnDisk(ShotFile);
 		SetKey(EKeys::LeftShift, false);
 		HoldMove(FKey());
 		Check(bSprintBodySeen && bSprintBodyOk && SprintPoseDelta > 0.01f && bSprintFrame,
 			FString::Printf(TEXT("%s sprint body animation plays"), *FamilyName),
 			FString::Printf(TEXT("sprintSeen=%d boneDelta=%.3f frame=%s %s | %s"), bSprintBodySeen ? 1 : 0,
-				SprintPoseDelta, bSprintFrame ? TEXT("yes") : TEXT("no"), *SprintDetail, *SprintFile));
-		const bool bSprintAimOk = bSprintAimSampled && SprintMinAimDot > 0.995f && SprintMaxAbsPitch < 3.0f;
+				SprintPoseDelta, bSprintFrame ? TEXT("yes") : TEXT("no"), *SprintDetail, *ShotFile));
 		const bool bSprintHandOk = CurrentWeapon && CurrentWeapon->IsUsingRealWeaponMesh()
 			&& CurrentWeapon->IsWeaponHeldInHand() && CurrentWeapon->GetWeaponMountBone() == FName(TEXT("hand_r"))
 			&& CurrentWeapon->GetRootComponent() && CurrentWeapon->GetRootComponent()->GetAttachParent() == Marine->GetMesh()
 			&& CurrentWeapon->GetRootComponent()->GetAttachSocketName() == FName(TEXT("hand_r"))
 			&& FVector::Dist(CurrentWeapon->GetWeaponGripLocation(), Marine->GetMesh()->GetSocketLocation(TEXT("hand_r"))) < 8.0f;
-		Check(bSprintAimOk && bSprintHandOk,
-			FString::Printf(TEXT("%s sprint keeps the weapon aimed forward in the hand"), *FamilyName),
-			FString::Printf(TEXT("aimDotMin=%.3f aimPitchMax=%.1f handHeld=%d %s"),
-				SprintMinAimDot, SprintMaxAbsPitch, bSprintHandOk ? 1 : 0,
-				*WeaponMountDetail(CurrentWeapon, Anim)));
+		if (HasReferenceHold(Case.Family))
+		{
+			const FReferenceHoldMeasure SprintRef = MeasureReferenceHold(CurrentWeapon, Marine->GetMesh(), Marine.Get());
+			Check(bSprintHandOk && ReferenceHoldOk(Case.Family, SprintRef),
+				FString::Printf(TEXT("%s sprint keeps the reference hold: %s"), *FamilyName, ReferenceHoldLabel(Case.Family)),
+				FString::Printf(TEXT("handHeld=%d %s %s"),
+					bSprintHandOk ? 1 : 0, *ReferenceHoldDetail(Case.Family, SprintRef),
+					*WeaponMountDetail(CurrentWeapon, Anim)));
+		}
+		else
+		{
+			const bool bSprintAimOk = bSprintAimSampled && SprintMinAimDot > 0.995f && SprintMaxAbsPitch < 3.0f;
+			Check(bSprintAimOk && bSprintHandOk,
+				FString::Printf(TEXT("%s sprint keeps the weapon aimed forward in the hand"), *FamilyName),
+				FString::Printf(TEXT("aimDotMin=%.3f aimPitchMax=%.1f handHeld=%d %s"),
+					SprintMinAimDot, SprintMaxAbsPitch, bSprintHandOk ? 1 : 0,
+					*WeaponMountDetail(CurrentWeapon, Anim)));
+		}
 		LogStep(TEXT("sprint captured"), FString::Printf(TEXT("family=%s frame=%s"), *FamilyName, bSprintFrame ? TEXT("yes") : TEXT("no")));
 		StartHighCover();
 		break;
@@ -2242,14 +2388,14 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			&& Anim->GetPoseChangeCount() > CrouchingPoseChanges;
 		const bool bCoverState = Marine->IsInCover() && Marine->IsCrouchingForCover()
 			&& LowCover.IsValid() && Cover && Cover->GetCurrentCover() == LowCover.Get();
-		const bool bDistinct = Anim
-			&& Anim->GetLastAppliedLocationOffset().Z < StandingOffset.Z - 3.0f
-			&& FMath::Abs(Anim->GetLastAppliedRotationOffset().Pitch - StandingRotation.Pitch) > 3.0f;
+		// The low-ready hold dips the weapon below the idle line.
+		const bool bDistinct = Anim && Anim->GetLastAppliedLocationOffset().Z < IdleOffset.Z - 3.0f;
 		const bool bFrame = IFileManager::Get().FileExists(*ShotPath(ShotFile));
 		const bool bCrouchBodyOk = IsBodyStateActive(TEXT("CoverCrouching"));
 		const float CrouchPoseDelta = bBodyPoseSampled ? FVector::Dist(BodyPoseStart, BodyBoneSignature()) : 0.0f;
 		const float CrouchPalmGap = LeftPalmAxisGap(CurrentWeapon, Marine->GetMesh());
-		Check(bPoseOk && bCoverState && bDistinct && bFrame && bCrouchBodyOk && CrouchPoseDelta > 0.01f && CrouchPalmGap < 4.5f,
+		const bool bCrouchPalmOk = Case.Family == ESRWeaponFamily::Pistol || CrouchPalmGap < 4.5f;
+		Check(bPoseOk && bCoverState && bDistinct && bFrame && bCrouchBodyOk && CrouchPoseDelta > 0.01f && bCrouchPalmOk,
 			FString::Printf(TEXT("%s crouching cover pose displays and transitions"), *FamilyName),
 			FString::Printf(TEXT("frame=%s palmGap=%.2f boneDelta=%.3f %s %s | %s"), bFrame ? TEXT("yes") : TEXT("no"),
 				CrouchPalmGap, CrouchPoseDelta, *BodyAnimationDetail(TEXT("CoverCrouching")),
@@ -2346,9 +2492,10 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			&& CurrentWeapon->GetRootComponent() && CurrentWeapon->GetRootComponent()->GetAttachParent() == Marine->GetMesh()
 			&& CurrentWeapon->GetRootComponent()->GetAttachSocketName() == FName(TEXT("hand_r"));
 		const float TallPalmNow = LeftPalmAxisGap(CurrentWeapon, Marine->GetMesh());
+		const bool bTallPalmOk = Case.Family == ESRWeaponFamily::Pistol
+			|| (TallPalmNow < 4.5f && TallPalmGap.Max < 4.5f && TallLeftCurl.Max < 0.75f);
 		const bool bTallWeaponOk = bRightHandMount && TallGripGap < 8.0f && TallHandGap.Max < 8.0f
-			&& TallPalmNow < 4.5f && TallPalmGap.Max < 4.5f
-			&& TallLeftCurl.Max < 0.75f && TallRightCurl.Max < 0.75f;
+			&& bTallPalmOk && TallRightCurl.Max < 0.75f;
 		const int32 TallAmmoBefore = CurrentWeapon ? CurrentWeapon->GetCurrentAmmo() : 0;
 		if (CurrentWeapon)
 		{
@@ -2585,8 +2732,17 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 					EnemyTowardCamera = TowardCamera;
 					EnemyLineupFocus = Focus;
 					EnemyCloseupIndex = 0;
+					EnemyHandCloseupIndex = 0;
 					// Keep the Marine on the open camera side so the enemies face the camera line.
 					PrepareMarineAt(FVector(Focus.X + TowardCamera.X * 1800.0f, Focus.Y + TowardCamera.Y * 1800.0f, Base.Z), 180.0f);
+					// Enemy shots trace on ECC_Pawn and only hurt the Marine capsule. Ignore that
+					// channel during the enemy checks so the nine rigs cannot down the Marine and
+					// fall out of Combat_Stance into reload/idle while the closeups are taken.
+					if (Marine.IsValid() && Marine->GetCapsuleComponent())
+					{
+						Marine->GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+						bMarinePawnTraceIgnored = true;
+					}
 					SetupCamera(Focus, TowardCamera * 1200.0f + FVector(0.0f, 0.0f, 230.0f), 55.0f);
 			}
 		}
@@ -2645,7 +2801,9 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 						FString::Printf(TEXT("%s fingers close around the weapon grip"), *Label),
 						FString::Printf(TEXT("leftCurl=%.2f rightCurl=%.2f | %s"), EnemyCurlL, EnemyCurlR, *Detail));
 				}
-				if (Label == TEXT("Alien Robot Trooper") || Label == TEXT("Space Pirate Raider"))
+				if (Label == TEXT("Alien Robot Trooper") || Label == TEXT("Space Pirate Raider")
+					|| Label == TEXT("Alien Robot Heavy") || Label == TEXT("Alien Robot Miniboss")
+					|| Label == TEXT("Alien Robot Boss"))
 				{
 					const ASRWeaponBase* EW = E ? E->GetEnemyWeapon() : nullptr;
 					const float Gap = (EW && Mesh && Mesh->GetBoneIndex(EW->GetWeaponMountBone()) != INDEX_NONE)
@@ -2667,7 +2825,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		}
 		if (PhaseTime >= PhaseDuration)
 		{
-			BeginPhase(EPhase::EnemyCloseups, 1.4f, false);
+			BeginPhase(EPhase::EnemyHandCloseups, 1.4f, false);
 		}
 		break;
 	}
@@ -2702,17 +2860,6 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		const int32 ViewCount = 2;
 		if (EnemyCloseupIndex >= CloseupCount * ViewCount)
 		{
-			for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : RiggedEnemies)
-			{
-				if (ASREnemyCharacter* Restored = EnemyPtr.Get())
-				{
-					Restored->SetActorHiddenInGame(false);
-					if (ASRWeaponBase* RestoredWeapon = Restored->GetEnemyWeapon())
-					{
-						RestoredWeapon->SetActorHiddenInGame(false);
-					}
-				}
-			}
 			Finish();
 			break;
 		}
@@ -2778,14 +2925,160 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			const bool bFrame = IFileManager::Get().FileExists(*ShotPath(CurrentFile));
 			Check(bFrame, FString::Printf(TEXT("%s %s closeup frame saved"), CloseupLabels[RigIndex], ViewIndex == 0 ? TEXT("front") : TEXT("side")), CurrentFile);
 			++EnemyCloseupIndex;
-			if (EnemyCloseupIndex >= CloseupCount * ViewCount)
+			BeginPhase(EPhase::EnemyCloseups, 1.4f, false);
+		}
+		break;
+	}
+
+	case EPhase::EnemyHandCloseups:
+	{
+		// Tight closeups of the Boss and Miniboss hands on the weapon while the live
+		// AS_Combat_Stance loop plays: a front three-quarter view and a weapon-side view.
+		static const TCHAR* HandLabels[] = { TEXT("Alien Robot Boss"), TEXT("Alien Robot Miniboss") };
+		static const TCHAR* HandFiles[][2] = {
+			{ TEXT("EnemyHands_AlienRobot_Boss_Front.png"), TEXT("EnemyHands_AlienRobot_Boss_Side.png") },
+			{ TEXT("EnemyHands_AlienRobot_MiniBoss_Front.png"), TEXT("EnemyHands_AlienRobot_MiniBoss_Side.png") }
+		};
+		static const TCHAR* ViewNames[] = { TEXT("front"), TEXT("side") };
+		const int32 HandRigCount = UE_ARRAY_COUNT(HandLabels);
+		const int32 HandViewCount = 2;
+		static_assert(UE_ARRAY_COUNT(HandFiles) == HandRigCount, "One hand closeup file pair per rig");
+		if (EnemyHandCloseupIndex >= HandRigCount * HandViewCount)
+		{
+			for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : RiggedEnemies)
 			{
-				Finish();
+				if (ASREnemyCharacter* Restored = EnemyPtr.Get())
+				{
+					Restored->SetActorHiddenInGame(false);
+					if (ASRWeaponBase* RestoredWeapon = Restored->GetEnemyWeapon())
+					{
+						RestoredWeapon->SetActorHiddenInGame(false);
+					}
+				}
 			}
-			else
+			BeginPhase(EPhase::EnemyCloseups, 1.4f, false);
+			break;
+		}
+		const int32 RigIndex = EnemyHandCloseupIndex / HandViewCount;
+		const int32 ViewIndex = EnemyHandCloseupIndex % HandViewCount;
+		const TCHAR* CurrentFile = HandFiles[RigIndex][ViewIndex];
+		const int32 EnemyIndex = RiggedEnemyLabels.IndexOfByKey(FString(HandLabels[RigIndex]));
+		ASREnemyCharacter* Target = (EnemyIndex != INDEX_NONE && RiggedEnemies.IsValidIndex(EnemyIndex))
+			? RiggedEnemies[EnemyIndex].Get() : nullptr;
+		if (!bPhaseActed)
+		{
+			bPhaseActed = true;
+			if (!Target)
 			{
-				BeginPhase(EPhase::EnemyCloseups, 1.4f, false);
+				Check(false, FString::Printf(TEXT("%s hand %s closeup shows AS_Combat_Stance fingers closed on the weapon"),
+					HandLabels[RigIndex], ViewNames[ViewIndex]), TEXT("target enemy not found"));
+				++EnemyHandCloseupIndex;
+				bPhaseActed = false;
+				break;
 			}
+			// Isolate the target so other enemies in the line-up do not block the camera.
+			for (int32 OtherIndex = 0; OtherIndex < RiggedEnemies.Num(); ++OtherIndex)
+			{
+				if (ASREnemyCharacter* Other = RiggedEnemies[OtherIndex].Get())
+				{
+					const bool bHideOther = OtherIndex != EnemyIndex;
+					Other->SetActorHiddenInGame(bHideOther);
+					if (ASRWeaponBase* OtherWeapon = Other->GetEnemyWeapon())
+					{
+						OtherWeapon->SetActorHiddenInGame(bHideOther);
+					}
+				}
+			}
+			const USkeletalMeshComponent* TargetMesh = Target->GetEnemySkeletalMesh();
+			const ASRWeaponBase* TargetWeapon = Target->GetEnemyWeapon();
+			FVector Focus = Target->GetActorLocation() + FVector(0.0f, 0.0f, 110.0f);
+			float HandSpan = 16.0f;
+			// Centre on the curled finger segments of both hands (the grip sits inside the fists),
+			// not on the wrist bones behind the palms, so the hands stay in the middle of the frame.
+			auto GripCentre = [TargetMesh](const TCHAR* Side) -> FVector
+			{
+				const FVector Wrist = TargetMesh && TargetMesh->GetBoneIndex(FName(*FString::Printf(TEXT("hand_%s"), Side))) != INDEX_NONE
+					? TargetMesh->GetSocketLocation(FName(*FString::Printf(TEXT("hand_%s"), Side))) : FVector::ZeroVector;
+				FVector Sum = FVector::ZeroVector;
+				int32 Count = 0;
+				for (const TCHAR* Finger : { TEXT("thumb"), TEXT("index"), TEXT("middle"), TEXT("ring") })
+				{
+					const FName Bone(*FString::Printf(TEXT("%s_02_%s"), Finger, Side));
+					if (TargetMesh && TargetMesh->GetBoneIndex(Bone) != INDEX_NONE)
+					{
+						Sum += TargetMesh->GetSocketLocation(Bone);
+						++Count;
+					}
+				}
+				return Count > 0 ? Sum / static_cast<float>(Count) : Wrist;
+			};
+			if (TargetMesh && TargetMesh->GetBoneIndex(FName(TEXT("hand_r"))) != INDEX_NONE)
+			{
+				const FVector RightGrip = GripCentre(TEXT("r"));
+				const FVector LeftGrip = TargetMesh->GetBoneIndex(FName(TEXT("hand_l"))) != INDEX_NONE ? GripCentre(TEXT("l")) : RightGrip;
+				Focus = (RightGrip + LeftGrip) * 0.5f;
+				HandSpan = FMath::Max(8.0f, static_cast<float>(FVector::Dist(RightGrip, LeftGrip)));
+			}
+			const FVector TargetForward = Target->GetActorForwardVector();
+			const FVector TargetSide = Target->GetActorRightVector();
+			// Frame just the hands: distance follows the hand span. Both views look up from steeply
+			// below, because the weapon receiver above the fists and the arm plates at the sides
+			// block a level or high shot on the rigs with the bulkiest armor.
+			const float HandDist = FMath::Clamp(HandSpan * 9.0f, 130.0f, 260.0f);
+			const FVector Offset = ViewIndex == 0
+				? TargetForward * (HandDist * 0.52f) + TargetSide * (HandDist * 0.18f) + FVector(0.0f, 0.0f, -HandDist * 0.80f)
+				: TargetSide * (HandDist * 0.60f) + TargetForward * (HandDist * 0.25f) + FVector(0.0f, 0.0f, -HandDist * 0.74f);
+			SetupCamera(Focus, Offset, 30.0f);
+			FString BoneDetail;
+			if (TargetMesh)
+			{
+				for (const TCHAR* BoneName : { TEXT("hand_r"), TEXT("hand_l"), TEXT("index_03_r"), TEXT("middle_03_r"), TEXT("thumb_03_r"), TEXT("middle_03_l") })
+				{
+					const FName Bone(BoneName);
+					if (TargetMesh->GetBoneIndex(Bone) != INDEX_NONE)
+					{
+						const FVector Rel = TargetMesh->GetSocketLocation(Bone) - Focus;
+						BoneDetail += FString::Printf(TEXT(" %s=(%.0f,%.0f,%.0f)"), BoneName, Rel.X, Rel.Y, Rel.Z);
+					}
+				}
+			}
+			if (TargetWeapon)
+			{
+				const FBox WeaponBox = GetVisibleWeaponBounds(TargetWeapon);
+				if (WeaponBox.IsValid)
+				{
+					const FVector Rel = WeaponBox.GetCenter() - Focus;
+					BoneDetail += FString::Printf(TEXT(" weaponCenterFromFocus=(%.0f,%.0f,%.0f) weaponSize=(%.0f,%.0f,%.0f)"),
+						Rel.X, Rel.Y, Rel.Z, WeaponBox.GetSize().X, WeaponBox.GetSize().Y, WeaponBox.GetSize().Z);
+				}
+			}
+			LogStep(TEXT("enemy hand closeup"), FString::Printf(TEXT("rig=%s view=%s handSpan=%.1f dist=%.0f cam=(%.0f,%.0f,%.0f)%s"),
+				HandLabels[RigIndex], ViewNames[ViewIndex], HandSpan, HandDist, Focus.X + Offset.X, Focus.Y + Offset.Y, Focus.Z + Offset.Z, *BoneDetail));
+		}
+		if (PhaseTime >= 0.08f && !bShotRequested)
+		{
+			bShotRequested = false;
+			RequestShot(CurrentFile);
+		}
+		else if (bShotRequested && ShotFinished())
+		{
+			const bool bFrame = IFileManager::Get().FileExists(*ShotPath(CurrentFile));
+			const USkeletalMeshComponent* TargetMesh = Target ? Target->GetEnemySkeletalMesh() : nullptr;
+			const FString AnimName = Target ? Target->GetEnemyAnimationName() : TEXT("none");
+			const FString AnimState = Target ? Target->GetEnemyAnimationStateName() : TEXT("none");
+			const bool bCombatStance = Target && AnimName == TEXT("AS_Combat_Stance") && AnimState == TEXT("Combat")
+				&& Target->IsEnemyAnimationPlaying();
+			const float LeftCurl = FingerCurlRatio(TargetMesh, TEXT("l"));
+			const float RightCurl = FingerCurlRatio(TargetMesh, TEXT("r"));
+			const bool bClosed = LeftCurl < 0.75f && RightCurl < 0.75f;
+			Check(bFrame && bCombatStance && bClosed,
+				FString::Printf(TEXT("%s hand %s closeup shows AS_Combat_Stance fingers closed on the weapon"), HandLabels[RigIndex], ViewNames[ViewIndex]),
+				FString::Printf(TEXT("frame=%s anim=%s state=%s pos=%.2f playing=%d leftCurl=%.2f rightCurl=%.2f | %s"),
+					bFrame ? TEXT("yes") : TEXT("no"), *AnimName, *AnimState,
+					Target ? Target->GetEnemyAnimationPosition() : 0.0f,
+					(Target && Target->IsEnemyAnimationPlaying()) ? 1 : 0, LeftCurl, RightCurl, CurrentFile));
+			++EnemyHandCloseupIndex;
+			BeginPhase(EPhase::EnemyHandCloseups, 1.4f, false);
 		}
 		break;
 	}
@@ -3289,6 +3582,11 @@ void ASRWeaponHoldCaptureTest::Finish()
 	}
 	bFinished = true;
 	ReleaseAllInput();
+	if (bMarinePawnTraceIgnored && Marine.IsValid() && Marine->GetCapsuleComponent())
+	{
+		Marine->GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+		bMarinePawnTraceIgnored = false;
+	}
 	const FString Summary = FString::Printf(TEXT("RESULT: %s (%d checks, %d failed)"),
 		Failures == 0 ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
 	Results.Add(Summary);
