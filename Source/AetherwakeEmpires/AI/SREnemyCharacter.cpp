@@ -1,0 +1,1913 @@
+#include "AI/SREnemyCharacter.h"
+
+#include "AI/SRUtilityBrainComponent.h"
+#include "AI/SRUtilityProfile.h"
+#include "AetherwakeEmpires.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/AnimSingleNodeInstance.h"
+#include "Animation/Skeleton.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/PrimitiveComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Cover/SRCoverActor.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Info.h"
+#include "Kismet/GameplayStatics.h"
+#include "Player/SRMarineCharacter.h"
+#include "UObject/ConstructorHelpers.h"
+#include "Weapons/SRWeaponBase.h"
+
+void USREnemySkeletalMeshComponent::SetHoldOverride(const FSRWeaponHoldOverride& InHold)
+{
+	HoldOverride = InHold;
+}
+
+void USREnemySkeletalMeshComponent::FinalizeBoneTransform()
+{
+	// The editable component-space buffer holds the freshly evaluated animation pose here and
+	// becomes the pose used for rendering, sockets and attachments when the super call flips it.
+	ApplyHoldOverrideToPose();
+	Super::FinalizeBoneTransform();
+}
+
+void USREnemySkeletalMeshComponent::ApplyHoldOverrideToPose()
+{
+	if (!HoldOverride.bValid || !GetOwner() || !GetSkeletalMeshAsset())
+	{
+		return;
+	}
+	static const FName UpperR(TEXT("upperarm_r"));
+	static const FName LowerR(TEXT("lowerarm_r"));
+	static const FName HandR(TEXT("hand_r"));
+	static const FName UpperL(TEXT("upperarm_l"));
+	static const FName LowerL(TEXT("lowerarm_l"));
+	static const FName HandL(TEXT("hand_l"));
+	const int32 UpperRIndex = GetBoneIndex(UpperR);
+	const int32 LowerRIndex = GetBoneIndex(LowerR);
+	const int32 HandRIndex = GetBoneIndex(HandR);
+	const int32 UpperLIndex = GetBoneIndex(UpperL);
+	const int32 LowerLIndex = GetBoneIndex(LowerL);
+	const int32 HandLIndex = GetBoneIndex(HandL);
+	if (UpperRIndex == INDEX_NONE || LowerRIndex == INDEX_NONE || HandRIndex == INDEX_NONE
+		|| UpperLIndex == INDEX_NONE || LowerLIndex == INDEX_NONE || HandLIndex == INDEX_NONE)
+	{
+		return;
+	}
+	TArray<FTransform>& BoneTransforms = GetEditableComponentSpaceTransforms();
+	const int32 NumBones = BoneTransforms.Num();
+	const int32 HighestIndex = FMath::Max(
+		FMath::Max(FMath::Max(UpperRIndex, LowerRIndex), FMath::Max(HandRIndex, UpperLIndex)),
+		FMath::Max(LowerLIndex, HandLIndex));
+	if (NumBones <= HighestIndex)
+	{
+		return;
+	}
+
+	const FTransform MeshToWorld = GetComponentTransform();
+	const FTransform MeshFromWorld = MeshToWorld.Inverse();
+	const FTransform ActorToWorld = GetOwner()->GetActorTransform();
+	const FVector Forward = ActorToWorld.GetUnitAxis(EAxis::X);
+	const FVector Right = ActorToWorld.GetUnitAxis(EAxis::Y);
+	const FVector Up = ActorToWorld.GetUnitAxis(EAxis::Z);
+	const FVector ShoulderR = MeshToWorld.TransformPosition(BoneTransforms[UpperRIndex].GetLocation());
+	const FVector ShoulderL = MeshToWorld.TransformPosition(BoneTransforms[UpperLIndex].GetLocation());
+	const FVector Mid = (ShoulderR + ShoulderL) * 0.5f;
+
+	auto InSubtree = [this](FName Bone, FName Root) -> bool
+	{
+		FName Cursor = Bone;
+		while (!Cursor.IsNone())
+		{
+			if (Cursor == Root)
+			{
+				return true;
+			}
+			Cursor = GetParentBone(Cursor);
+		}
+		return false;
+	};
+
+	auto PoseArm = [&](int32 UpperIndex, int32 LowerIndex, int32 HandIndex, FName UpperName, FName LowerName,
+		FName HandName, const FVector& TargetWorld, const FVector& PoleWorld)
+	{
+		const FVector Shoulder = BoneTransforms[UpperIndex].GetLocation();
+		const FVector ElbowStart = BoneTransforms[LowerIndex].GetLocation();
+		const FVector WristStart = BoneTransforms[HandIndex].GetLocation();
+		const FVector Target = MeshFromWorld.TransformPosition(TargetWorld);
+		const FVector UpperVec = ElbowStart - Shoulder;
+		const FVector LowerVec = WristStart - ElbowStart;
+		const float UpperLen = UpperVec.Size();
+		const float LowerLen = LowerVec.Size();
+		const FVector ToTarget = Target - Shoulder;
+		const float Reach = ToTarget.Size();
+		if (UpperLen < 1.0f || LowerLen < 1.0f || Reach < KINDA_SMALL_NUMBER)
+		{
+			return;
+		}
+		const FVector Direction = ToTarget / Reach;
+		const FVector Wrist = Shoulder + Direction * Reach;
+		const float Along = (UpperLen * UpperLen - LowerLen * LowerLen + Reach * Reach) / (2.0f * Reach);
+		const float Out = FMath::Sqrt(FMath::Max(0.0f, UpperLen * UpperLen - Along * Along));
+		const FVector Pole = MeshFromWorld.TransformVectorNoScale(PoleWorld).GetSafeNormal();
+		FVector Bend = Pole - Direction * FVector::DotProduct(Pole, Direction);
+		if (!Bend.Normalize())
+		{
+			Bend = FVector::CrossProduct(Direction, MeshFromWorld.TransformVectorNoScale(Right)).GetSafeNormal();
+			if (Bend.IsNearlyZero())
+			{
+				Bend = FVector(0.0f, 0.0f, -1.0f);
+			}
+		}
+		const FVector Elbow = Shoulder + Direction * Along + Bend * Out;
+		const FQuat UpperTurn = FQuat::FindBetweenNormals(UpperVec.GetSafeNormal(), (Elbow - Shoulder).GetSafeNormal());
+		// The forearm is turned relative to the already turned upper arm.
+		const FQuat LowerTurn = FQuat::FindBetweenNormals(
+			UpperTurn.RotateVector(LowerVec).GetSafeNormal(), (Wrist - Elbow).GetSafeNormal());
+		// The hand subtree keeps the animated grip orientation, so the closed fingers still
+		// wrap the weapon along the holder's forward axis.
+		const FQuat HandTurn = (LowerTurn * UpperTurn).Inverse();
+		auto TurnAbout = [](FTransform& Transform, const FVector& Pivot, const FQuat& Turn)
+		{
+			Transform.SetLocation(Pivot + Turn.RotateVector(Transform.GetLocation() - Pivot));
+			Transform.SetRotation(Turn * Transform.GetRotation());
+		};
+		for (int32 Index = 0; Index < NumBones; ++Index)
+		{
+			const FName BoneName = GetBoneName(Index);
+			if (InSubtree(BoneName, UpperName))
+			{
+				TurnAbout(BoneTransforms[Index], Shoulder, UpperTurn);
+			}
+			if (InSubtree(BoneName, LowerName))
+			{
+				TurnAbout(BoneTransforms[Index], Elbow, LowerTurn);
+			}
+			if (InSubtree(BoneName, HandName))
+			{
+				TurnAbout(BoneTransforms[Index], Wrist, HandTurn);
+			}
+		}
+	};
+
+	const FVector PoleRight = Forward * HoldOverride.ElbowPole.X + Right * HoldOverride.ElbowPole.Y + Up * HoldOverride.ElbowPole.Z;
+	const FVector PoleLeft = Forward * HoldOverride.ElbowPole.X - Right * HoldOverride.ElbowPole.Y + Up * HoldOverride.ElbowPole.Z;
+	const FVector RightTargetWorld = Mid + Forward * HoldOverride.RightHandOffset.X
+		+ Right * HoldOverride.RightHandOffset.Y + Up * HoldOverride.RightHandOffset.Z;
+	const FVector LeftTargetRaw = Mid + Forward * HoldOverride.LeftHandOffset.X
+		+ Right * HoldOverride.LeftHandOffset.Y + Up * HoldOverride.LeftHandOffset.Z;
+	const FVector LeftShoulderWorld = MeshToWorld.TransformPosition(BoneTransforms[UpperLIndex].GetLocation());
+	const FVector LeftElbowWorld = MeshToWorld.TransformPosition(BoneTransforms[LowerLIndex].GetLocation());
+	const FVector LeftWristWorld = MeshToWorld.TransformPosition(BoneTransforms[HandLIndex].GetLocation());
+	const FVector LeftTargetWorld = SRWeaponMountHelper::ClampHoldTargetToArmReach(
+		LeftShoulderWorld, LeftTargetRaw,
+		FVector::Dist(LeftShoulderWorld, LeftElbowWorld), FVector::Dist(LeftElbowWorld, LeftWristWorld));
+	PoseArm(UpperRIndex, LowerRIndex, HandRIndex, UpperR, LowerR, HandR, RightTargetWorld, PoleRight);
+	PoseArm(UpperLIndex, LowerLIndex, HandLIndex, UpperL, LowerL, HandL, LeftTargetWorld, PoleLeft);
+}
+
+namespace
+{
+	constexpr float CoverNavCellSize = 20.0f;
+	constexpr float CoverNavStepHeight = 35.0f;
+	constexpr float CoverNavBodyHeight = 170.0f;
+	constexpr float CoverNavSafetyClearance = 45.0f;
+
+	struct FEnemyVisualInfo
+	{
+		const TCHAR* SkeletalPath = nullptr;
+		const TCHAR* StaticPath = nullptr;
+		const TCHAR* WeaponId = nullptr;
+		float HeightCm = 200.0f;
+	};
+
+	FEnemyVisualInfo GetEnemyVisualInfo(ESREnemyArchetype Archetype)
+	{
+		switch (Archetype)
+		{
+		case ESREnemyArchetype::PirateRaider:
+			return { TEXT("/Game/Characters/EnemyRigs/SK_Chr_Pirate_Raider.SK_Chr_Pirate_Raider"),
+				TEXT("/Game/Characters/PirateEnemies/SM_Chr_Pirate_Raider.SM_Chr_Pirate_Raider"), TEXT("scout_carbine"), 188.0f };
+		case ESREnemyArchetype::AlienMarksman:
+			return { TEXT("/Game/Characters/EnemyRigs/SK_Chr_AlienRobot_Marksman.SK_Chr_AlienRobot_Marksman"),
+				TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_Marksman.SM_Chr_AlienRobot_Marksman"), TEXT("bolt_action_sniper"), 210.0f };
+		case ESREnemyArchetype::PirateGunner:
+			return { TEXT("/Game/Characters/EnemyRigs/SK_Chr_Pirate_Gunner.SK_Chr_Pirate_Gunner"),
+				TEXT("/Game/Characters/PirateEnemies/SM_Chr_Pirate_Gunner.SM_Chr_Pirate_Gunner"), TEXT("heavy_assault_cannon"), 202.0f };
+		case ESREnemyArchetype::AlienDrone:
+			return { TEXT("/Game/Characters/EnemyRigs/SK_Chr_AlienRobot_Drone.SK_Chr_AlienRobot_Drone"),
+				TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_Drone.SM_Chr_AlienRobot_Drone"), TEXT("viper_compact"), 105.0f };
+		case ESREnemyArchetype::PirateBrute:
+			return { TEXT("/Game/Characters/EnemyRigs/SK_Chr_Pirate_Brute.SK_Chr_Pirate_Brute"),
+				TEXT("/Game/Characters/PirateEnemies/SM_Chr_Pirate_Brute.SM_Chr_Pirate_Brute"), TEXT("breach_shotgun"), 215.0f };
+		case ESREnemyArchetype::AlienHeavy:
+			return { TEXT("/Game/Characters/EnemyRigs/SK_Chr_AlienRobot_Heavy.SK_Chr_AlienRobot_Heavy"),
+				TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_Heavy.SM_Chr_AlienRobot_Heavy"), TEXT("heavy_assault_cannon"), 280.0f };
+		case ESREnemyArchetype::PirateCaptain:
+			return { TEXT("/Game/Characters/EnemyRigs/SK_Chr_Pirate_Captain.SK_Chr_Pirate_Captain"),
+				TEXT("/Game/Characters/PirateEnemies/SM_Chr_Pirate_Captain.SM_Chr_Pirate_Captain"), TEXT("crusher_magnum"), 200.0f };
+		case ESREnemyArchetype::AlienMiniBoss:
+			return { TEXT("/Game/Characters/EnemyRigs/SK_Chr_AlienRobot_Miniboss.SK_Chr_AlienRobot_Miniboss"),
+				TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_MiniBoss.SM_Chr_AlienRobot_MiniBoss"), TEXT("heavy_assault_cannon"), 290.0f };
+		case ESREnemyArchetype::AlienBoss:
+			return { TEXT("/Game/Characters/EnemyRigs/SK_Chr_AlienRobot_Boss.SK_Chr_AlienRobot_Boss"),
+				TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_Boss.SM_Chr_AlienRobot_Boss"), TEXT("anti_materiel_rifle"), 370.0f };
+		case ESREnemyArchetype::AlienTrooper:
+		default:
+			return { TEXT("/Game/Characters/EnemyRigs/SK_Chr_AlienRobot_Trooper.SK_Chr_AlienRobot_Trooper"),
+				TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_Trooper.SM_Chr_AlienRobot_Trooper"), TEXT("standard_assault_rifle"), 200.0f };
+		}
+	}
+
+	struct FCoverObstacle2D
+	{
+		float MinX = 0.0f;
+		float MaxX = 0.0f;
+		float MinY = 0.0f;
+		float MaxY = 0.0f;
+	};
+
+	bool IsCoverPointFree(const FVector2D& Point, const TArray<FCoverObstacle2D>& Obstacles)
+	{
+		for (const FCoverObstacle2D& Obstacle : Obstacles)
+		{
+			if (Point.X > Obstacle.MinX && Point.X < Obstacle.MaxX
+				&& Point.Y > Obstacle.MinY && Point.Y < Obstacle.MaxY)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool IsCoverSegmentFree(const FVector2D& From, const FVector2D& To, const TArray<FCoverObstacle2D>& Obstacles)
+	{
+		const FVector2D Delta = To - From;
+		for (const FCoverObstacle2D& Obstacle : Obstacles)
+		{
+			float TMin = 0.0f;
+			float TMax = 1.0f;
+			const auto ClipAxis = [&TMin, &TMax](float Start, float DeltaValue, float MinValue, float MaxValue) -> bool
+			{
+				if (FMath::IsNearlyZero(DeltaValue))
+				{
+					return Start >= MinValue && Start <= MaxValue;
+				}
+				float T1 = (MinValue - Start) / DeltaValue;
+				float T2 = (MaxValue - Start) / DeltaValue;
+				if (T1 > T2)
+				{
+					Swap(T1, T2);
+				}
+				TMin = FMath::Max(TMin, T1);
+				TMax = FMath::Min(TMax, T2);
+				return TMin <= TMax;
+			};
+			// A single touch at an endpoint or corner is allowed; crossing the interior blocks.
+			if (ClipAxis(From.X, Delta.X, Obstacle.MinX, Obstacle.MaxX)
+				&& ClipAxis(From.Y, Delta.Y, Obstacle.MinY, Obstacle.MaxY)
+				&& TMin <= 1.0f && TMax >= 0.0f && (TMax - TMin) > 1e-4f)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Collects the blocking geometry that the enemy capsule cannot pass through. */
+	void GatherCoverObstacles(UWorld* World, const AActor* Self, const FVector& FromLocation, float CapsuleRadius,
+		TArray<FCoverObstacle2D>& OutObstacles)
+	{
+		OutObstacles.Reset();
+		if (!World)
+		{
+			return;
+		}
+		const float FeetZ = FromLocation.Z - 96.0f;
+		const float BlockingBottomZ = FeetZ + CoverNavStepHeight;
+		const float BlockingTopZ = FeetZ + CoverNavBodyHeight;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			AActor* Actor = *It;
+			if (!IsValid(Actor) || Actor == Self || Actor->IsA<APawn>() || Actor->IsA<AInfo>())
+			{
+				continue;
+			}
+			TArray<UPrimitiveComponent*> Primitives;
+			Actor->GetComponents(Primitives);
+			FBox Bounds(ForceInit);
+			bool bHasBlocker = false;
+			for (UPrimitiveComponent* Primitive : Primitives)
+			{
+				if (!Primitive || Primitive->GetCollisionEnabled() == ECollisionEnabled::NoCollision
+					|| Primitive->GetCollisionResponseToChannel(ECC_Pawn) != ECR_Block)
+				{
+					continue;
+				}
+				const FBox PrimitiveBox = Primitive->Bounds.GetBox();
+				// Debug visualizers use enormous proxy bounds; they are not level collision.
+				if (!PrimitiveBox.IsValid || PrimitiveBox.GetSize().GetMax() > 100000.0f)
+				{
+					continue;
+				}
+				Bounds += PrimitiveBox;
+				bHasBlocker = true;
+			}
+			if (!bHasBlocker || !Bounds.IsValid || Bounds.Max.Z <= BlockingBottomZ || Bounds.Min.Z >= BlockingTopZ)
+			{
+				continue;
+			}
+			FCoverObstacle2D Obstacle;
+			Obstacle.MinX = Bounds.Min.X - CapsuleRadius;
+			Obstacle.MaxX = Bounds.Max.X + CapsuleRadius;
+			Obstacle.MinY = Bounds.Min.Y - CapsuleRadius;
+			Obstacle.MaxY = Bounds.Max.Y + CapsuleRadius;
+			OutObstacles.Add(Obstacle);
+		}
+	}
+
+	// Plans on a grid centered on Start. A* uses obstacles inflated by the capsule radius plus
+	// extra safety clearance, while the actual Start and Goal may sit inside that extra ring
+	// (for example a cover slot is 10 cm outside the capsule-inflated cover). The endpoints
+	// connect to their nearest safe cells through a segment checked against the base obstacles.
+	bool PlanCoverPathWithMargin(const FVector2D& Start, const FVector2D& Goal, const TArray<FCoverObstacle2D>& BaseObstacles,
+		const TArray<FCoverObstacle2D>& SafeObstacles, float Margin, TArray<FVector2D>& OutPoints)
+	{
+		const float Cell = CoverNavCellSize;
+		const float MinX = FMath::Min(Start.X, Goal.X) - Margin;
+		const float MaxX = FMath::Max(Start.X, Goal.X) + Margin;
+		const float MinY = FMath::Min(Start.Y, Goal.Y) - Margin;
+		const float MaxY = FMath::Max(Start.Y, Goal.Y) + Margin;
+		const int32 KMin = FMath::FloorToInt((MinX - Start.X) / Cell) - 1;
+		const int32 KMax = FMath::CeilToInt((MaxX - Start.X) / Cell) + 1;
+		const int32 LMin = FMath::FloorToInt((MinY - Start.Y) / Cell) - 1;
+		const int32 LMax = FMath::CeilToInt((MaxY - Start.Y) / Cell) + 1;
+		const int32 Width = KMax - KMin + 1;
+		const int32 Height = LMax - LMin + 1;
+		const int32 CellCount = Width * Height;
+		if (Width <= 0 || Height <= 0 || CellCount > 90000)
+		{
+			return false;
+		}
+
+		const auto CellCenter = [&Start, Cell](int32 SX, int32 SY) -> FVector2D
+		{
+			return Start + FVector2D(static_cast<float>(SX) * Cell, static_cast<float>(SY) * Cell);
+		};
+
+		TArray<uint8> Blocked;
+		Blocked.SetNumZeroed(CellCount);
+		for (int32 SY = LMin; SY <= LMax; ++SY)
+		{
+			for (int32 SX = KMin; SX <= KMax; ++SX)
+			{
+				const int32 GX = SX - KMin;
+				const int32 GY = SY - LMin;
+				Blocked[GY * Width + GX] = IsCoverPointFree(CellCenter(SX, SY), SafeObstacles) ? 0 : 1;
+			}
+		}
+
+		const auto FindFreeCell = [&](const FVector2D& Point, int32& OutSX, int32& OutSY) -> bool
+		{
+			const int32 NearSX = FMath::Clamp(FMath::RoundToInt((Point.X - Start.X) / Cell), KMin, KMax);
+			const int32 NearSY = FMath::Clamp(FMath::RoundToInt((Point.Y - Start.Y) / Cell), LMin, LMax);
+			const TArray<FCoverObstacle2D>& EndpointObstacles = IsCoverPointFree(Point, SafeObstacles) ? SafeObstacles : BaseObstacles;
+			float BestDistSq = TNumericLimits<float>::Max();
+			bool bFound = false;
+			for (int32 DY = -12; DY <= 12; ++DY)
+			{
+				for (int32 DX = -12; DX <= 12; ++DX)
+				{
+					const int32 SX = NearSX + DX;
+					const int32 SY = NearSY + DY;
+					if (SX < KMin || SX > KMax || SY < LMin || SY > LMax)
+					{
+						continue;
+					}
+					const int32 GX = SX - KMin;
+					const int32 GY = SY - LMin;
+					if (Blocked[GY * Width + GX])
+					{
+						continue;
+					}
+					const FVector2D Center = CellCenter(SX, SY);
+					if (!IsCoverSegmentFree(Center, Point, EndpointObstacles))
+					{
+						continue;
+					}
+					const float DistSq = FVector2D::DistSquared(Center, Point);
+					if (DistSq < BestDistSq)
+					{
+						BestDistSq = DistSq;
+						OutSX = SX;
+						OutSY = SY;
+						bFound = true;
+					}
+				}
+			}
+			return bFound;
+		};
+
+		int32 StartSX = 0;
+		int32 StartSY = 0;
+		int32 GoalSX = 0;
+		int32 GoalSY = 0;
+		if (!FindFreeCell(Start, StartSX, StartSY) || !FindFreeCell(Goal, GoalSX, GoalSY))
+		{
+			return false;
+		}
+		const int32 StartX = StartSX - KMin;
+		const int32 StartY = StartSY - LMin;
+		const int32 GoalX = GoalSX - KMin;
+		const int32 GoalY = GoalSY - LMin;
+		const int32 StartIndex = StartY * Width + StartX;
+		const int32 GoalIndex = GoalY * Width + GoalX;
+
+		struct FOpenNode
+		{
+			int32 Index = 0;
+			float Score = 0.0f;
+		};
+		TArray<FOpenNode> Open;
+		const auto PushOpen = [&Open](int32 Index, float Score)
+		{
+			int32 At = Open.Add({ Index, Score });
+			while (At > 0)
+			{
+				const int32 Parent = (At - 1) / 2;
+				if (Open[Parent].Score <= Open[At].Score)
+				{
+					break;
+				}
+				Swap(Open[Parent], Open[At]);
+				At = Parent;
+			}
+		};
+		const auto PopOpen = [&Open]() -> FOpenNode
+		{
+			const FOpenNode Top = Open[0];
+			const FOpenNode Last = Open.Pop(EAllowShrinking::No);
+			if (Open.Num() > 0)
+			{
+				Open[0] = Last;
+				int32 At = 0;
+				while (true)
+				{
+					const int32 Left = At * 2 + 1;
+					if (Left >= Open.Num())
+					{
+						break;
+					}
+					const int32 Right = Left + 1;
+					int32 Child = Left;
+					if (Right < Open.Num() && Open[Right].Score < Open[Left].Score)
+					{
+						Child = Right;
+					}
+					if (Open[At].Score <= Open[Child].Score)
+					{
+						break;
+					}
+					Swap(Open[At], Open[Child]);
+					At = Child;
+				}
+			}
+			return Top;
+		};
+
+		TArray<float> GScore;
+		GScore.Init(TNumericLimits<float>::Max(), CellCount);
+		TArray<int32> Parents;
+		Parents.Init(-1, CellCount);
+		TArray<uint8> Closed;
+		Closed.SetNumZeroed(CellCount);
+
+		const auto Heuristic = [GoalX, GoalY, Cell](int32 X, int32 Y) -> float
+		{
+			const float DX = static_cast<float>(FMath::Abs(X - GoalX));
+			const float DY = static_cast<float>(FMath::Abs(Y - GoalY));
+			return (FMath::Max(DX, DY) + 0.41421356f * FMath::Min(DX, DY)) * Cell;
+		};
+
+		GScore[StartIndex] = 0.0f;
+		PushOpen(StartIndex, Heuristic(StartX, StartY));
+		bool bReached = (StartIndex == GoalIndex);
+		while (Open.Num() > 0 && !bReached)
+		{
+			const FOpenNode CurrentNode = PopOpen();
+			const int32 Current = CurrentNode.Index;
+			if (Closed[Current])
+			{
+				continue;
+			}
+			Closed[Current] = 1;
+			if (Current == GoalIndex)
+			{
+				bReached = true;
+				break;
+			}
+			const int32 CX = Current % Width;
+			const int32 CY = Current / Width;
+			for (int32 DY = -1; DY <= 1; ++DY)
+			{
+				for (int32 DX = -1; DX <= 1; ++DX)
+				{
+					if (DX == 0 && DY == 0)
+					{
+						continue;
+					}
+					const int32 NX = CX + DX;
+					const int32 NY = CY + DY;
+					if (NX < 0 || NX >= Width || NY < 0 || NY >= Height)
+					{
+						continue;
+					}
+					const int32 Next = NY * Width + NX;
+					if (Blocked[Next] || Closed[Next])
+					{
+						continue;
+					}
+					if (DX != 0 && DY != 0)
+					{
+						// Do not cut through the corner between two blocked side cells.
+						if (Blocked[CY * Width + NX] || Blocked[NY * Width + CX])
+						{
+							continue;
+						}
+					}
+					const float Step = (DX != 0 && DY != 0) ? 1.41421356f * Cell : Cell;
+					const float NewG = GScore[Current] + Step;
+					if (NewG < GScore[Next])
+					{
+						GScore[Next] = NewG;
+						Parents[Next] = Current;
+						PushOpen(Next, NewG + Heuristic(NX, NY));
+					}
+				}
+			}
+		}
+		if (!bReached)
+		{
+			return false;
+		}
+
+		TArray<int32> Cells;
+		for (int32 At = GoalIndex; At != -1; At = Parents[At])
+		{
+			Cells.Add(At);
+		}
+		TArray<FVector2D> Raw;
+		Raw.Reserve(Cells.Num() + 1);
+		for (int32 I = Cells.Num() - 1; I >= 0; --I)
+		{
+			const int32 CellIndex = Cells[I];
+			Raw.Add(CellCenter((CellIndex % Width) + KMin, (CellIndex / Width) + LMin));
+		}
+		Raw.Add(Goal);
+
+		OutPoints.Reset();
+		const int32 LastIndex = Raw.Num() - 1;
+		const bool bStartInsideSafe = !IsCoverPointFree(Start, SafeObstacles);
+		const bool bGoalInsideSafe = !IsCoverPointFree(Goal, SafeObstacles);
+		FVector2D Anchor = Start;
+		int32 Index = 0;
+		int32 AnchorRawIndex = -1;
+		if (bStartInsideSafe)
+		{
+			// Leave the safety ring through the nearest safe cell, checked against base obstacles.
+			if (!IsCoverSegmentFree(Start, Raw[0], BaseObstacles))
+			{
+				return false;
+			}
+			OutPoints.Add(Raw[0]);
+			Anchor = Raw[0];
+			AnchorRawIndex = 0;
+			Index = 1;
+		}
+		while (Index < Raw.Num())
+		{
+			int32 Furthest = Index;
+			for (int32 J = LastIndex; J > Index; --J)
+			{
+				// Only enter the goal's safety ring from its nearest safe cell, not from far away.
+				if (J == LastIndex && bGoalInsideSafe && AnchorRawIndex != LastIndex - 1)
+				{
+					continue;
+				}
+				const TArray<FCoverObstacle2D>& CheckObstacles = (J == LastIndex && bGoalInsideSafe) ? BaseObstacles : SafeObstacles;
+				if (IsCoverSegmentFree(Anchor, Raw[J], CheckObstacles))
+				{
+					Furthest = J;
+					break;
+				}
+			}
+			const bool bFinalInside = (Furthest == LastIndex && bGoalInsideSafe);
+			const TArray<FCoverObstacle2D>& CheckObstacles = bFinalInside ? BaseObstacles : SafeObstacles;
+			if (!IsCoverSegmentFree(Anchor, Raw[Furthest], CheckObstacles))
+			{
+				return false;
+			}
+			OutPoints.Add(Raw[Furthest]);
+			Anchor = Raw[Furthest];
+			AnchorRawIndex = Furthest;
+			Index = Furthest + 1;
+		}
+		return OutPoints.Num() > 0;
+	}
+
+	bool IsCoverPointFree(const FVector2D& Point, const TArray<FCoverObstacle2D>& Obstacles);
+
+	FVector2D ClampGoalToFreeSpace(const FVector2D& Goal, const TArray<FCoverObstacle2D>& BaseObstacles)
+	{
+		if (IsCoverPointFree(Goal, BaseObstacles))
+		{
+			return Goal;
+		}
+		// A goal can sit on or inside blocking geometry (a non-pawn target or a noise point at cover).
+		// Move the route endpoint to the nearest base-free point; the action still measures
+		// arrival against the real goal.
+		for (float Radius = 10.0f; Radius <= 800.0f; Radius += 10.0f)
+		{
+			for (int32 Step = 0; Step < 24; ++Step)
+			{
+				const float Angle = (static_cast<float>(Step) / 24.0f) * 2.0f * PI;
+				const FVector2D Candidate = Goal + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius;
+				if (IsCoverPointFree(Candidate, BaseObstacles))
+				{
+					return Candidate;
+				}
+			}
+		}
+		return Goal;
+	}
+
+	bool PlanCoverPath(const FVector2D& Start, const FVector2D& Goal, const TArray<FCoverObstacle2D>& BaseObstacles,
+		TArray<FVector2D>& OutPoints)
+	{
+		OutPoints.Reset();
+		if (!IsCoverPointFree(Start, BaseObstacles))
+		{
+			return false;
+		}
+		const FVector2D PlanGoal = ClampGoalToFreeSpace(Goal, BaseObstacles);
+		if (!IsCoverPointFree(PlanGoal, BaseObstacles))
+		{
+			return false;
+		}
+		// Keep a wider clearance while moving, then relax the extra clearance only if the
+		// map is too tight. The base obstacles always keep the full capsule radius.
+		static const float Extras[] = { CoverNavSafetyClearance, 20.0f, 5.0f };
+		static const float Margins[] = { 300.0f, 600.0f, 1000.0f };
+		for (const float Extra : Extras)
+		{
+			TArray<FCoverObstacle2D> SafeObstacles = BaseObstacles;
+			if (Extra > 0.0f)
+			{
+				for (FCoverObstacle2D& Obstacle : SafeObstacles)
+				{
+					Obstacle.MinX -= Extra;
+					Obstacle.MaxX += Extra;
+					Obstacle.MinY -= Extra;
+					Obstacle.MaxY += Extra;
+				}
+			}
+			if (IsCoverPointFree(Start, SafeObstacles) && IsCoverPointFree(PlanGoal, SafeObstacles)
+				&& IsCoverSegmentFree(Start, PlanGoal, SafeObstacles))
+			{
+				OutPoints.Add(PlanGoal);
+				return true;
+			}
+			for (const float Margin : Margins)
+			{
+				if (PlanCoverPathWithMargin(Start, PlanGoal, BaseObstacles, SafeObstacles, Margin, OutPoints))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+}
+
+ASREnemyCharacter::ASREnemyCharacter()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	bReplicates = false;
+
+	GetCapsuleComponent()->InitCapsuleSize(42.0f, 96.0f);
+
+	EnemyMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("EnemyMesh"));
+	EnemyMesh->SetupAttachment(GetCapsuleComponent());
+	EnemyMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	EnemyMesh->SetGenerateOverlapEvents(false);
+	EnemyMesh->SetRelativeLocation(FVector(0.0f, 0.0f, -2.0f));
+	EnemyMesh->SetRelativeScale3D(FVector(0.9f, 0.9f, 1.9f));
+
+	EnemySkeletalMesh = CreateDefaultSubobject<USREnemySkeletalMeshComponent>(TEXT("EnemySkeletalMesh"));
+	EnemySkeletalMesh->SetupAttachment(GetCapsuleComponent());
+	EnemySkeletalMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	EnemySkeletalMesh->SetGenerateOverlapEvents(false);
+	EnemySkeletalMesh->SetRelativeRotation(FRotator(0.0f, -90.0f, 0.0f));
+	EnemySkeletalMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+	EnemySkeletalMesh->SetVisibility(false);
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> FallbackCylinder(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	if (FallbackCylinder.Succeeded())
+	{
+		EnemyMesh->SetStaticMesh(FallbackCylinder.Object);
+	}
+
+	UtilityBrain = CreateDefaultSubobject<USRUtilityBrainComponent>(TEXT("UtilityBrain"));
+	UtilityBrain->bAutoEvaluate = true;
+	UtilityBrain->bAutoFindPlayerMarines = true;
+	UtilityBrain->EvaluationInterval = BaseDecisionInterval;
+	UtilityBrain->Context.MaxRange = BaseAwarenessRange;
+	HearingRange = BaseHearingRange;
+	CurrentAmmo = MagazineSize;
+
+	if (UCharacterMovementComponent* Move = GetCharacterMovement())
+	{
+		Move->bRunPhysicsWithNoController = true;
+		Move->bOrientRotationToMovement = true;
+		Move->RotationRate = FRotator(0.0f, 480.0f, 0.0f);
+	}
+}
+
+void ASREnemyCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+
+	ResolveEnemyMesh();
+
+	if (UtilityBrain)
+	{
+		if (UtilityProfile)
+		{
+			UtilityBrain->Profile = UtilityProfile;
+		}
+		UtilityBrain->OnDecisionChosen.AddDynamic(this, &ASREnemyCharacter::HandleUtilityDecisionChosen);
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (USRDifficultySubsystem* Difficulty = World->GetSubsystem<USRDifficultySubsystem>())
+		{
+			ApplyDifficultyMode(Difficulty->GetDifficultyMode());
+		}
+		else
+		{
+			ApplyDifficultyProfile(USRDifficultySettings::Get().GetProfile(ESRDifficultyMode::Medium));
+		}
+	}
+}
+
+void ASREnemyCharacter::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	UpdateNoiseInvestigation(DeltaSeconds);
+	UpdateCombatState(DeltaSeconds);
+	UpdateUtilityContext();
+	UpdateEnemyAnimation(DeltaSeconds);
+}
+
+void ASREnemyCharacter::SetEnemyArchetype(ESREnemyArchetype NewArchetype)
+{
+	EnemyArchetype = NewArchetype;
+	if (!GetWorld() || !GetWorld()->HasBegunPlay())
+	{
+		return;
+	}
+	ResolveEnemyMesh();
+}
+
+bool ASREnemyCharacter::HasRiggedEnemyMesh() const
+{
+	return bUsingSkeletalEnemyMesh && EnemySkeletalMesh && EnemySkeletalMesh->GetSkeletalMeshAsset() != nullptr;
+}
+
+bool ASREnemyCharacter::IsEnemyAnimationPlaying() const
+{
+	return ActiveEnemyAnimation != nullptr && EnemySkeletalMesh && EnemySkeletalMesh->IsPlaying();
+}
+
+float ASREnemyCharacter::GetEnemyAnimationPosition() const
+{
+	if (const USkeletalMeshComponent* SkelComp = EnemySkeletalMesh)
+	{
+		if (const UAnimSingleNodeInstance* SingleNode = Cast<UAnimSingleNodeInstance>(SkelComp->GetAnimInstance()))
+		{
+			return SingleNode->GetCurrentTime();
+		}
+	}
+	return 0.0f;
+}
+
+void ASREnemyCharacter::ResolveEnemyMesh()
+{
+	const FEnemyVisualInfo Info = GetEnemyVisualInfo(EnemyArchetype);
+	EnemySkeletalMesh->SetHoldOverride(SRWeaponMountHelper::GetEnemyHoldOverride(EnemyArchetype));
+	USkeletalMesh* SkinnedMesh = nullptr;
+	if (!EnemyMeshAsset && EnemySkeletalMesh)
+	{
+		SkinnedMesh = LoadObject<USkeletalMesh>(nullptr, Info.SkeletalPath);
+	}
+	if (SkinnedMesh && EnemySkeletalMesh)
+	{
+		EnemySkeletalMesh->SetSkeletalMesh(SkinnedMesh);
+		EnemySkeletalMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+		EnemySkeletalMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		EnemySkeletalMesh->SetGenerateOverlapEvents(false);
+		const FBoxSphereBounds Bounds = SkinnedMesh->GetBounds();
+		const float MeshHeight = FMath::Max(1.0f, Bounds.BoxExtent.Z * 2.0f);
+		const float HeightScale = FMath::Clamp(Info.HeightCm / MeshHeight, 0.4f, 2.5f);
+		const float CapsuleHalfHeight = GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 96.0f;
+		EnemySkeletalMesh->SetRelativeRotation(FRotator(0.0f, -90.0f, 0.0f));
+		EnemySkeletalMesh->SetRelativeScale3D(FVector(HeightScale));
+		EnemySkeletalMesh->SetRelativeLocation(FVector(0.0f, 0.0f,
+			-CapsuleHalfHeight - (Bounds.Origin.Z - Bounds.BoxExtent.Z) * HeightScale));
+		EnemySkeletalMesh->SetVisibility(true);
+		if (EnemyMesh)
+		{
+			EnemyMesh->SetVisibility(false);
+		}
+		bUsingSkeletalEnemyMesh = true;
+		ActiveEnemyAnimation = nullptr;
+		ActiveEnemyAnimationName.Reset();
+		EnemyAnimationStateName.Reset();
+		ResolveEnemyWeapon();
+		UpdateEnemyAnimation(0.0f);
+		UE_LOG(LogAetherwakeEmpires, Log,
+			TEXT("[EnemyMesh] %s uses rigged %s (skeleton %s, scale %.2f, height %.0f cm)."),
+			*GetName(), *SkinnedMesh->GetName(),
+			SkinnedMesh->GetSkeleton() ? *SkinnedMesh->GetSkeleton()->GetName() : TEXT("None"),
+			HeightScale, Info.HeightCm);
+		return;
+	}
+
+	if (EnemySkeletalMesh)
+	{
+		EnemySkeletalMesh->SetVisibility(false);
+		EnemySkeletalMesh->SetSkeletalMesh(nullptr);
+	}
+	bUsingSkeletalEnemyMesh = false;
+	ActiveEnemyAnimation = nullptr;
+	ActiveEnemyAnimationName.Reset();
+	EnemyAnimationStateName.Reset();
+
+	if (!EnemyMesh)
+	{
+		return;
+	}
+
+	UStaticMesh* EnemyMeshObject = EnemyMeshAsset;
+	if (!EnemyMeshObject)
+	{
+		EnemyMeshObject = LoadObject<UStaticMesh>(nullptr, Info.StaticPath);
+	}
+	if (!EnemyMeshObject)
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning,
+			TEXT("[EnemyMesh] %s has no enemy mesh asset; keeping the fallback cylinder."), *GetName());
+		ResolveEnemyWeapon();
+		return;
+	}
+
+	EnemyMesh->SetStaticMesh(EnemyMeshObject);
+	const FBoxSphereBounds Bounds = EnemyMeshObject->GetBounds();
+	const float CapsuleHalfHeight = GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 96.0f;
+	EnemyMesh->SetRelativeLocation(FVector(0.0f, 0.0f, -CapsuleHalfHeight - (Bounds.Origin.Z - Bounds.BoxExtent.Z)));
+	// The static enemy meshes already face actor forward (+X).
+	EnemyMesh->SetRelativeRotation(FRotator::ZeroRotator);
+	EnemyMesh->SetRelativeScale3D(FVector(1.0f, 1.0f, 1.0f));
+	EnemyMesh->SetVisibility(true);
+	ResolveEnemyWeapon();
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[EnemyMesh] %s uses static %s (bounds %.1f x %.1f x %.1f cm)."),
+		*GetName(), *EnemyMeshObject->GetName(), Bounds.BoxExtent.X * 2.0f, Bounds.BoxExtent.Y * 2.0f, Bounds.BoxExtent.Z * 2.0f);
+}
+
+void ASREnemyCharacter::ResolveEnemyWeapon()
+{
+	if (EnemyMeshAsset)
+	{
+		return;
+	}
+	const FEnemyVisualInfo Info = GetEnemyVisualInfo(EnemyArchetype);
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	if (!EnemyWeapon)
+	{
+		FActorSpawnParameters Params;
+		Params.Owner = this;
+		Params.Instigator = this;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		EnemyWeapon = World->SpawnActor<ASRWeaponBase>(ASRWeaponBase::StaticClass(), GetActorTransform(), Params);
+		if (EnemyWeapon)
+		{
+			EnemyWeapon->SetReplicates(false);
+			EnemyWeapon->ConfigureFromCatalog(FName(Info.WeaponId));
+		}
+	}
+	else if (EnemyWeapon->GetCatalogWeaponId() != FName(Info.WeaponId))
+	{
+		EnemyWeapon->ConfigureFromCatalog(FName(Info.WeaponId));
+	}
+	if (EnemyWeapon)
+	{
+		EnemyWeapon->SetEquippedByEnemy(this);
+	}
+}
+
+UAnimSequence* ASREnemyCharacter::ResolveEnemyAnimation(const FName& ClipKey)
+{
+	if (const TObjectPtr<UAnimSequence>* Cached = EnemyAnimationCache.Find(ClipKey))
+	{
+		return Cached->Get();
+	}
+	if (MissingEnemyAnimations.Contains(ClipKey))
+	{
+		return nullptr;
+	}
+	const FString Path = FString::Printf(TEXT("/Game/Animations/Enemies/AS_%s.AS_%s"), *ClipKey.ToString(), *ClipKey.ToString());
+	UAnimSequence* Sequence = LoadObject<UAnimSequence>(nullptr, *Path);
+	if (!Sequence || !Sequence->GetSkeleton())
+	{
+		MissingEnemyAnimations.Add(ClipKey);
+		UE_LOG(LogAetherwakeEmpires, Warning,
+			TEXT("[EnemyAnim] Clip %s is missing or has no skeleton; keeping the current pose."), *Path);
+		return nullptr;
+	}
+	EnemyAnimationCache.Add(ClipKey, Sequence);
+	return Sequence;
+}
+
+void ASREnemyCharacter::UpdateEnemyAnimation(float DeltaSeconds)
+{
+	if (!HasRiggedEnemyMesh() || !EnemySkeletalMesh)
+	{
+		return;
+	}
+	USkeletalMesh* SkinnedMesh = EnemySkeletalMesh->GetSkeletalMeshAsset();
+	USkeleton* MeshSkeleton = SkinnedMesh ? SkinnedMesh->GetSkeleton() : nullptr;
+	if (!MeshSkeleton)
+	{
+		return;
+	}
+
+	const float Speed2D = GetVelocity().Size2D();
+	const bool bCombatAction = CurrentTargetActor.IsValid() || CurrentActionId == TEXT("attack")
+		|| CurrentActionId == TEXT("suppress") || CurrentActionId == TEXT("advance");
+	FString State;
+	FString ClipKey;
+	if (bReloading)
+	{
+		State = TEXT("Reload");
+		ClipKey = TEXT("Cautious_Crouch_Walk_Backward_inplace");
+	}
+	else if (bInCover)
+	{
+		State = TEXT("Cover");
+		ClipKey = TEXT("Crouch_and_Step_Back");
+	}
+	else if (Speed2D > 240.0f)
+	{
+		State = TEXT("Run");
+		ClipKey = TEXT("Rifle_Charge_inplace");
+	}
+	else if (Speed2D > 18.0f)
+	{
+		State = TEXT("Walk");
+		ClipKey = bCombatAction ? TEXT("Walk_Forward_While_Shooting_inplace") : TEXT("Walk_Fight_Forward_inplace");
+	}
+	else if (bCombatAction)
+	{
+		State = TEXT("Combat");
+		ClipKey = TEXT("Combat_Stance");
+	}
+	else
+	{
+		State = TEXT("Idle");
+		ClipKey = TEXT("Idle");
+	}
+
+	const FString AssetName = FString::Printf(TEXT("AS_%s"), *ClipKey);
+	if (ActiveEnemyAnimation && ActiveEnemyAnimationName == AssetName
+		&& EnemySkeletalMesh->GetAnimationMode() == EAnimationMode::AnimationSingleNode
+		&& EnemySkeletalMesh->IsPlaying())
+	{
+		EnemyAnimationStateName = State;
+		return;
+	}
+	UAnimSequence* Sequence = ResolveEnemyAnimation(FName(*ClipKey));
+	if (!Sequence || Sequence->GetSkeleton() != MeshSkeleton)
+	{
+		return;
+	}
+	EnemySkeletalMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+	EnemySkeletalMesh->PlayAnimation(Sequence, true);
+	if (UAnimInstance* AnimInstance = EnemySkeletalMesh->GetAnimInstance())
+	{
+		AnimInstance->SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
+	}
+	EnemySkeletalMesh->SetPlayRate(1.0f);
+	ActiveEnemyAnimation = Sequence;
+	ActiveEnemyAnimationName = AssetName;
+	EnemyAnimationStateName = State;
+	LastEnemyAnimationChangeTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	++EnemyAnimationChangeCount;
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[EnemyAnim] %s plays %s state=%s length=%.3f change=%d."),
+		*GetName(), *AssetName, *State, Sequence->GetPlayLength(), EnemyAnimationChangeCount);
+}
+
+float ASREnemyCharacter::GetArmorDamageResistance() const
+{
+	const float SafeConstant = FMath::Max(1.0f, ArmorConstant);
+	return FMath::Clamp(Armor / (Armor + SafeConstant), 0.0f, 0.85f);
+}
+
+float ASREnemyCharacter::GetEffectiveHealth() const
+{
+	return MaxHealth / FMath::Max(0.01f, 1.0f - GetArmorDamageResistance());
+}
+
+void ASREnemyCharacter::SetUtilityProfile(USRUtilityProfile* NewProfile)
+{
+	UtilityProfile = NewProfile;
+	if (UtilityBrain)
+	{
+		UtilityBrain->Profile = NewProfile;
+	}
+}
+
+void ASREnemyCharacter::ApplyDifficultyMode(ESRDifficultyMode NewMode)
+{
+	ApplyDifficultyProfile(USRDifficultySettings::Get().GetProfile(NewMode));
+}
+
+void ASREnemyCharacter::ApplyDifficultyProfile(const FSRDifficultyProfile& Profile)
+{
+	const float OldMaxHealth = MaxHealth;
+	const float HealthFraction = OldMaxHealth > 0.0f ? FMath::Clamp(Health / OldMaxHealth, 0.0f, 1.0f) : 1.0f;
+
+	MaxHealth = FMath::Max(1.0f, FMath::RoundToFloat(BaseHealth * FMath::Max(0.1f, Profile.EnemyHealthMultiplier)));
+	Health = bDifficultyApplied ? FMath::Clamp(HealthFraction * MaxHealth, 1.0f, MaxHealth) : MaxHealth;
+	Armor = FMath::Max(0.0f, BaseArmor * Profile.EnemyArmorMultiplier);
+	AttackDamage = FMath::Max(0.0f, BaseDamage * Profile.EnemyDamageMultiplier);
+	AimErrorDegrees = FMath::Max(0.0f, BaseAimErrorDegrees / FMath::Max(0.1f, Profile.EnemyAccuracyMultiplier));
+
+	if (UCharacterMovementComponent* Move = GetCharacterMovement())
+	{
+		Move->MaxWalkSpeed = FMath::Max(1.0f, BaseMoveSpeed * Profile.EnemyMoveSpeedMultiplier);
+	}
+	if (UtilityBrain)
+	{
+		UtilityBrain->SetEvaluationInterval(BaseDecisionInterval * Profile.DecisionIntervalScale);
+		UtilityBrain->SetTargetRange(BaseAwarenessRange * Profile.AwarenessRangeMultiplier);
+	}
+	HearingRange = FMath::Max(1.0f, BaseHearingRange * Profile.AwarenessRangeMultiplier);
+
+	AppliedDifficulty = Profile.Mode;
+	bDifficultyApplied = true;
+	UpdateUtilityContext();
+}
+
+float ASREnemyCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+{
+	if (DamageAmount <= 0.0f || !IsAlive())
+	{
+		return 0.0f;
+	}
+
+	// Armor-piercing parts ignore a fraction of this enemy's armor resistance. The damage
+	// causer is the live weapon for both hitscan shots and spawned projectiles.
+	float ArmorPenetration = 0.0f;
+	if (const ASRWeaponBase* WeaponCauser = Cast<ASRWeaponBase>(DamageCauser))
+	{
+		ArmorPenetration = FMath::Clamp(WeaponCauser->GetArmorPenetrationPercent(), 0.0f, 1.0f);
+	}
+	const float EffectiveResistance = FMath::Clamp(GetArmorDamageResistance() * (1.0f - ArmorPenetration), 0.0f, 1.0f);
+	const float Mitigated = DamageAmount * (1.0f - EffectiveResistance);
+	Health = FMath::Clamp(Health - Mitigated, 0.0f, MaxHealth);
+	LastDamagedTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	if (!IsAlive())
+	{
+		bInvestigatingNoise = false;
+		HeardNoiseLocation = FVector::ZeroVector;
+		if (UtilityBrain)
+		{
+			UtilityBrain->SetComponentTickEnabled(false);
+		}
+		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[UtilityIntelligence] %s defeated"), *GetName());
+	}
+	return Mitigated;
+}
+
+FSRUtilitySelection ASREnemyCharacter::EvaluateDecisionNow()
+{
+	if (UtilityBrain)
+	{
+		UtilityBrain->EvaluateNow();
+	}
+	return LastDecision;
+}
+
+void ASREnemyCharacter::ExecuteUtilityDecision_Implementation(const FSRUtilitySelection& Selection)
+{
+	if (!Selection.bValid)
+	{
+		return;
+	}
+	LastDecision = Selection;
+	CurrentActionId = Selection.ActionId;
+	CurrentTargetId = Selection.TargetId;
+	CurrentTargetActor = ResolveTargetActor(Selection.TargetId);
+	++DecisionExecutionCount;
+
+	if (Selection.ActionId != TEXT("investigate") && bInvestigatingNoise)
+	{
+		bInvestigatingNoise = false;
+		HeardNoiseLocation = FVector::ZeroVector;
+		if (UtilityBrain)
+		{
+			UtilityBrain->Context.HeardNoise = 0.0f;
+		}
+	}
+
+	if (Selection.ActionId == TEXT("reload"))
+	{
+		StartReload();
+	}
+	else if (Selection.ActionId == TEXT("take_cover"))
+	{
+		if (!bInCover)
+		{
+			FVector StandLocation = FVector::ZeroVector;
+			int32 SlotIndex = INDEX_NONE;
+			float Quality = 0.0f;
+			TArray<FVector> PlannedPath;
+			ASRCoverActor* Cover = FindBestCover(GetActorLocation(), StandLocation, SlotIndex, Quality, &PlannedPath);
+			LastReachableCoverQuality = Quality;
+			LastCoverSearchLocation = GetActorLocation();
+			LastCoverSearchTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+			if (Cover)
+			{
+				const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+				const bool bSameTarget = ReservedCoverActor.Get() == Cover && ReservedCoverSlot == SlotIndex
+					&& FVector::DistSquared2D(CoverTargetLocation, StandLocation) < 1.0f;
+				if (!bSameTarget)
+				{
+					ReleaseCover();
+					if (Cover->ReserveSlot(this, SlotIndex))
+					{
+						ReservedCoverActor = Cover;
+						ReservedCoverSlot = SlotIndex;
+						CoverTargetLocation = StandLocation;
+						ResetMovePath();
+						MovePath = MoveTemp(PlannedPath);
+						MovePathIndex = 0;
+						MovePathGoal = StandLocation;
+						MovePathActionId = TEXT("take_cover");
+						MovePathStuckLocation = GetActorLocation();
+						MovePathLastPlanTime = Now;
+						float RouteLength = 0.0f;
+						FVector Previous = GetActorLocation();
+						for (const FVector& Point : MovePath)
+						{
+							RouteLength += FVector::Dist2D(Previous, Point);
+							Previous = Point;
+						}
+						UE_LOG(LogAetherwakeEmpires, Log,
+							TEXT("[EnemyCover] %s selected %s slot %d at %s (quality %.2f, %d path points, direct %.0f cm, route %.0f cm)"),
+							*GetName(), *Cover->GetActorNameOrLabel(), SlotIndex, *StandLocation.ToCompactString(),
+							Quality, MovePath.Num(), FVector::Dist2D(GetActorLocation(), StandLocation), RouteLength);
+					}
+					else
+					{
+						CoverTargetLocation = FVector::ZeroVector;
+						ResetMovePath();
+					}
+				}
+				else if (MovePath.Num() == 0 || MovePathIndex >= MovePath.Num())
+				{
+					CoverTargetLocation = StandLocation;
+					ResetMovePath();
+					MovePath = MoveTemp(PlannedPath);
+					MovePathIndex = 0;
+					MovePathGoal = StandLocation;
+					MovePathActionId = TEXT("take_cover");
+					MovePathStuckLocation = GetActorLocation();
+					MovePathLastPlanTime = Now;
+				}
+			}
+			else
+			{
+				const bool bHadCover = ReservedCoverActor.IsValid();
+				ReleaseCover();
+				CoverTargetLocation = FVector::ZeroVector;
+				if (bHadCover)
+				{
+					UE_LOG(LogAetherwakeEmpires, Log, TEXT("[EnemyCover] %s found no reachable cover"), *GetName());
+				}
+			}
+		}
+	}
+	else if (Selection.ActionId == TEXT("advance") || Selection.ActionId == TEXT("flank")
+		|| Selection.ActionId == TEXT("retreat") || Selection.ActionId == TEXT("investigate"))
+	{
+		ReleaseCover();
+	}
+
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[UtilityIntelligence] %s executes %s on %s (score %.3f)"),
+		*GetName(), *Selection.ActionId.ToString(), *Selection.TargetId.ToString(), Selection.Score);
+}
+
+void ASREnemyCharacter::HandleUtilityDecisionChosen(const FSRUtilitySelection& Selection)
+{
+	ExecuteUtilityDecision(Selection);
+}
+
+void ASREnemyCharacter::ReportNoise(UWorld* World, const FVector& Location, float Radius, AActor* NoiseInstigator)
+{
+	if (!World || Radius <= 0.0f)
+	{
+		return;
+	}
+	for (TActorIterator<ASREnemyCharacter> It(World); It; ++It)
+	{
+		ASREnemyCharacter* Enemy = *It;
+		if (!IsValid(Enemy) || !Enemy->IsAlive() || Enemy == NoiseInstigator)
+		{
+			continue;
+		}
+		const float Distance = FVector::Dist(Enemy->GetActorLocation(), Location);
+		if (Distance <= FMath::Min(Radius, Enemy->GetHearingRange()))
+		{
+			Enemy->HearNoise(Location, NoiseInstigator);
+		}
+	}
+}
+
+bool ASREnemyCharacter::HearNoise(const FVector& Location, AActor* NoiseInstigator)
+{
+	if (!IsAlive() || NoiseInstigator == this)
+	{
+		return false;
+	}
+	const bool bWasInvestigating = bInvestigatingNoise;
+	const bool bLocationChanged = FVector::DistSquared(HeardNoiseLocation, Location) > 1.0f;
+	HeardNoiseLocation = Location;
+	bInvestigatingNoise = true;
+	if (bLocationChanged && (CurrentActionId == TEXT("investigate") || MovePathActionId == TEXT("investigate")))
+	{
+		ResetMovePath();
+	}
+	if (!bWasInvestigating)
+	{
+		NoiseInvestigationStartTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	}
+	if (UtilityBrain)
+	{
+		UtilityBrain->Context.HeardNoise = 1.0f;
+	}
+	UE_LOG(LogAetherwakeEmpires, Log,
+		TEXT("[UtilityIntelligence] %s heard noise at %s from %s (distance %.0f cm, hearing range %.0f cm)"),
+		*GetName(), *Location.ToCompactString(), NoiseInstigator ? *NoiseInstigator->GetName() : TEXT("world"),
+		FVector::Dist(GetActorLocation(), Location), HearingRange);
+	return true;
+}
+
+void ASREnemyCharacter::UpdateNoiseInvestigation(float DeltaSeconds)
+{
+	if (!bInvestigatingNoise || !IsAlive())
+	{
+		return;
+	}
+	if (CurrentActionId != TEXT("investigate"))
+	{
+		return;
+	}
+
+	const FVector Location = GetActorLocation();
+	const float Distance2D = FVector::Dist2D(Location, HeardNoiseLocation);
+	if (Distance2D <= NoiseArrivalDistance)
+	{
+		bInvestigatingNoise = false;
+		if (UtilityBrain)
+		{
+			UtilityBrain->Context.HeardNoise = 0.0f;
+		}
+		if (MovePathActionId == TEXT("investigate"))
+		{
+			ResetMovePath();
+		}
+		UE_LOG(LogAetherwakeEmpires, Log,
+			TEXT("[UtilityIntelligence] %s reached noise location %s (distance %.0f cm) and stopped investigating"),
+			*GetName(), *HeardNoiseLocation.ToCompactString(), Distance2D);
+		return;
+	}
+
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	if (Now - NoiseInvestigationStartTime > NoiseInvestigationTimeout)
+	{
+		bInvestigatingNoise = false;
+		if (UtilityBrain)
+		{
+			UtilityBrain->Context.HeardNoise = 0.0f;
+		}
+		if (MovePathActionId == TEXT("investigate"))
+		{
+			ResetMovePath();
+		}
+		UE_LOG(LogAetherwakeEmpires, Log,
+			TEXT("[UtilityIntelligence] %s gave up investigating noise at %s after %.1f s"),
+			*GetName(), *HeardNoiseLocation.ToCompactString(), Now - NoiseInvestigationStartTime);
+		return;
+	}
+
+	if (FollowMovePath(HeardNoiseLocation, NoiseArrivalDistance, TEXT("investigate"), DeltaSeconds, 20.0f, 0.0f))
+	{
+		const float FinalDistance = FVector::Dist2D(GetActorLocation(), HeardNoiseLocation);
+		bInvestigatingNoise = false;
+		if (UtilityBrain)
+		{
+			UtilityBrain->Context.HeardNoise = 0.0f;
+		}
+		ResetMovePath();
+		UE_LOG(LogAetherwakeEmpires, Log,
+			TEXT("[UtilityIntelligence] %s reached noise location %s (distance %.0f cm) and stopped investigating"),
+			*GetName(), *HeardNoiseLocation.ToCompactString(), FinalDistance);
+	}
+}
+
+AActor* ASREnemyCharacter::ResolveTargetActor(const FName& TargetId) const
+{
+	if (!UtilityBrain)
+	{
+		return nullptr;
+	}
+	for (AActor* Actor : UtilityBrain->TargetActors)
+	{
+		if (IsValid(Actor) && Actor->GetFName() == TargetId)
+		{
+			return Actor;
+		}
+	}
+	for (const FSRUtilityTarget& Sample : UtilityBrain->TargetSamples)
+	{
+		if (Sample.TargetId == TargetId && IsValid(Sample.SourceActor))
+		{
+			return Sample.SourceActor;
+		}
+	}
+	if (UtilityBrain->bAutoFindPlayerMarines)
+	{
+		for (TActorIterator<ASRMarineCharacter> It(GetWorld()); It; ++It)
+		{
+			if (IsValid(*It) && It->GetFName() == TargetId)
+			{
+				return *It;
+			}
+		}
+	}
+	return nullptr;
+}
+
+ASRCoverActor* ASREnemyCharacter::FindBestCover(const FVector& FromLocation, FVector& OutStandLocation, int32& OutSlotIndex,
+	float& OutQuality, TArray<FVector>* OutPath) const
+{
+	UWorld* World = GetWorld();
+	OutSlotIndex = INDEX_NONE;
+	OutQuality = 0.0f;
+	OutStandLocation = FVector::ZeroVector;
+	if (OutPath)
+	{
+		OutPath->Reset();
+	}
+	if (!World)
+	{
+		return nullptr;
+	}
+	const float Range = FMath::Max(1.0f, CoverSearchRange);
+	const float CapsuleRadius = GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleRadius() : 42.0f;
+	struct FCoverCandidate
+	{
+		ASRCoverActor* Cover = nullptr;
+		int32 SlotIndex = INDEX_NONE;
+		FVector Stand = FVector::ZeroVector;
+		float Quality = 0.0f;
+	};
+	TArray<FCoverCandidate> Candidates;
+	for (TActorIterator<ASRCoverActor> It(World); It; ++It)
+	{
+		ASRCoverActor* Cover = *It;
+		if (!IsValid(Cover))
+		{
+			continue;
+		}
+		const TArray<FSRCoverSlot> Slots = Cover->GetSlots();
+		for (const FSRCoverSlot& Slot : Slots)
+		{
+			const bool bOwnReservation = ReservedCoverActor.Get() == Cover && ReservedCoverSlot == Slot.Index;
+			if (Cover->IsSlotOccupied(Slot.Index) && !bOwnReservation)
+			{
+				continue;
+			}
+			const FVector Stand = FSRCoverMath::SnapLocation(Slot.WorldLocation, Slot.WorldNormal,
+				Cover->CoverDepth * 0.5f, CapsuleRadius, 10.0f);
+			const float Distance = FVector::Dist2D(FromLocation, Stand);
+			if (Distance > Range)
+			{
+				continue;
+			}
+			const float HeightFactor = Slot.CoverHeight >= 150.0f ? 1.0f : 0.8f;
+			FCoverCandidate Candidate;
+			Candidate.Cover = Cover;
+			Candidate.SlotIndex = Slot.Index;
+			Candidate.Stand = Stand;
+			Candidate.Quality = FMath::Clamp(1.0f - Distance / Range, 0.0f, 1.0f) * HeightFactor;
+			Candidates.Add(Candidate);
+		}
+	}
+	if (Candidates.Num() == 0)
+	{
+		return nullptr;
+	}
+	Candidates.Sort([](const FCoverCandidate& A, const FCoverCandidate& B)
+	{
+		return A.Quality > B.Quality;
+	});
+
+	TArray<FCoverObstacle2D> Obstacles;
+	GatherCoverObstacles(World, this, FromLocation, CapsuleRadius, Obstacles);
+	const FVector2D Start(FromLocation.X, FromLocation.Y);
+	for (const FCoverCandidate& Candidate : Candidates)
+	{
+		const FVector2D Goal(Candidate.Stand.X, Candidate.Stand.Y);
+		TArray<FVector2D> Points;
+		if (!PlanCoverPath(Start, Goal, Obstacles, Points))
+		{
+			continue;
+		}
+		OutStandLocation = Candidate.Stand;
+		OutSlotIndex = Candidate.SlotIndex;
+		OutQuality = Candidate.Quality;
+		if (OutPath)
+		{
+			OutPath->Reserve(Points.Num());
+			for (const FVector2D& Point : Points)
+			{
+				OutPath->Add(FVector(Point.X, Point.Y, Candidate.Stand.Z));
+			}
+		}
+		return Candidate.Cover;
+	}
+	return nullptr;
+}
+
+void ASREnemyCharacter::ReleaseCover()
+{
+	if (ASRCoverActor* Cover = ReservedCoverActor.Get())
+	{
+		Cover->ReleaseSlot(this);
+	}
+	ReservedCoverActor = nullptr;
+	ReservedCoverSlot = INDEX_NONE;
+	bInCover = false;
+	if (MovePathActionId == TEXT("take_cover"))
+	{
+		ResetMovePath();
+	}
+}
+
+void ASREnemyCharacter::MoveToward(const FVector& TargetLocation, float StopDistance)
+{
+	FVector ToTarget = TargetLocation - GetActorLocation();
+	ToTarget.Z = 0.0f;
+	const float Distance = ToTarget.Size();
+	if (Distance <= FMath::Max(0.0f, StopDistance) || Distance <= KINDA_SMALL_NUMBER)
+	{
+		return;
+	}
+	AddMovementInput(ToTarget / Distance, 1.0f);
+}
+
+void ASREnemyCharacter::ResetMovePath()
+{
+	MovePath.Reset();
+	MovePathIndex = 0;
+	MovePathGoal = FVector::ZeroVector;
+	MovePathActionId = NAME_None;
+	MovePathStuckLocation = FVector::ZeroVector;
+	MovePathStuckTime = 0.0f;
+	MovePathStuckRetries = 0;
+	MovePathLastPlanTime = -1000.0f;
+}
+
+bool ASREnemyCharacter::RebuildMovePath(const FVector& Goal, FName ActionId)
+{
+	const FVector Location = GetActorLocation();
+	const float CapsuleRadius = GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleRadius() : 42.0f;
+	TArray<FCoverObstacle2D> Obstacles;
+	GatherCoverObstacles(GetWorld(), this, Location, CapsuleRadius, Obstacles);
+	TArray<FVector2D> Points;
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	MovePathActionId = ActionId;
+	MovePathGoal = Goal;
+	MovePathLastPlanTime = Now;
+	if (!PlanCoverPath(FVector2D(Location.X, Location.Y), FVector2D(Goal.X, Goal.Y), Obstacles, Points))
+	{
+		MovePath.Reset();
+		MovePathIndex = 0;
+		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[EnemyMove] %s action %s could not plan a route from %s to %s"),
+			*GetName(), *ActionId.ToString(), *Location.ToCompactString(), *Goal.ToCompactString());
+		return false;
+	}
+
+	MovePath.Reset();
+	MovePath.Reserve(Points.Num());
+	float RouteLength = 0.0f;
+	FVector Previous = Location;
+	for (const FVector2D& Point : Points)
+	{
+		const FVector Waypoint(Point.X, Point.Y, Location.Z);
+		RouteLength += FVector::Dist2D(Previous, Waypoint);
+		Previous = Waypoint;
+		MovePath.Add(Waypoint);
+	}
+	MovePathIndex = 0;
+	MovePathStuckLocation = Location;
+	MovePathStuckTime = 0.0f;
+	UE_LOG(LogAetherwakeEmpires, Log,
+		TEXT("[EnemyMove] %s action %s planned route to %s: %d waypoints, direct %.0f cm, route %.0f cm"),
+		*GetName(), *ActionId.ToString(), *Goal.ToCompactString(), MovePath.Num(),
+		FVector::Dist2D(Location, Goal), RouteLength);
+	return MovePath.Num() > 0;
+}
+
+bool ASREnemyCharacter::FollowMovePath(const FVector& Goal, float StopDistance, FName ActionId, float DeltaSeconds,
+	float GoalRefreshDistance, float ReplanInterval, float WaypointRadius)
+{
+	const FVector Location = GetActorLocation();
+	if (FVector::Dist2D(Location, Goal) <= FMath::Max(0.0f, StopDistance))
+	{
+		return true;
+	}
+
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	const bool bActionOrGoalChanged = MovePathActionId != ActionId
+		|| FVector::DistSquared2D(MovePathGoal, Goal) > FMath::Square(FMath::Max(1.0f, GoalRefreshDistance));
+	const bool bMissingPath = MovePath.Num() == 0 || !MovePath.IsValidIndex(MovePathIndex);
+	const bool bRepathDueToTime = ReplanInterval > 0.0f && (Now - MovePathLastPlanTime) >= ReplanInterval;
+	if (bActionOrGoalChanged || bMissingPath || bRepathDueToTime)
+	{
+		// Do not hammer the planner every tick when a route is impossible or just failed.
+		if (bMissingPath && !bActionOrGoalChanged && (Now - MovePathLastPlanTime) < 0.25f)
+		{
+			return false;
+		}
+		if (bActionOrGoalChanged)
+		{
+			MovePathStuckRetries = 0;
+			MovePathStuckTime = 0.0f;
+			MovePathStuckLocation = Location;
+		}
+		if (!RebuildMovePath(Goal, ActionId))
+		{
+			return false;
+		}
+	}
+
+	if (FVector::DistSquared2D(Location, MovePathStuckLocation) > FMath::Square(3.0f))
+	{
+		MovePathStuckLocation = Location;
+		MovePathStuckTime = 0.0f;
+	}
+	else
+	{
+		MovePathStuckTime += DeltaSeconds;
+		if (MovePathStuckTime >= 0.5f)
+		{
+			++MovePathStuckRetries;
+			MovePathStuckTime = 0.0f;
+			MovePathStuckLocation = Location;
+			UE_LOG(LogAetherwakeEmpires, Log,
+				TEXT("[EnemyMove] %s action %s stuck at %s; replanning route to %s (retry %d)"),
+				*GetName(), *ActionId.ToString(), *Location.ToCompactString(), *Goal.ToCompactString(), MovePathStuckRetries);
+			if (!RebuildMovePath(Goal, ActionId))
+			{
+				return false;
+			}
+		}
+	}
+
+	while (MovePathIndex < MovePath.Num() - 1
+		&& FVector::DistSquared2D(Location, MovePath[MovePathIndex]) <= FMath::Square(WaypointRadius))
+	{
+		++MovePathIndex;
+	}
+	if (MovePath.IsValidIndex(MovePathIndex))
+	{
+		MoveToward(MovePath[MovePathIndex], 0.0f);
+	}
+	return false;
+}
+
+void ASREnemyCharacter::StartReload()
+{
+	if (!IsAlive() || bReloading || CurrentAmmo >= MagazineSize)
+	{
+		return;
+	}
+	bReloading = true;
+	ReloadEndTime = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f) + FMath::Max(0.1f, ReloadTime);
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[UtilityIntelligence] %s starts reload with %d / %d ammo"),
+		*GetName(), CurrentAmmo, MagazineSize);
+}
+
+void ASREnemyCharacter::UpdateShooting(float Now)
+{
+	AActor* Target = CurrentTargetActor.Get();
+	UWorld* World = GetWorld();
+	if (!IsValid(Target) || !World || bReloading)
+	{
+		return;
+	}
+	if (CurrentAmmo <= 0)
+	{
+		StartReload();
+		return;
+	}
+	const float MaxRange = UtilityBrain ? FMath::Max(500.0f, UtilityBrain->Context.MaxRange) : BaseAwarenessRange;
+	if (FVector::Dist(GetActorLocation(), Target->GetActorLocation()) > MaxRange)
+	{
+		return;
+	}
+	if (Now < NextShotTime)
+	{
+		return;
+	}
+
+	const FVector Eye = GetActorLocation() + FVector(0.0f, 0.0f, 50.0f);
+	// Aim at the character capsule centre. Full-component bounds can include large
+	// attached visual helpers and pull the aim point away from the body.
+	FVector TargetPoint = Target->GetComponentsBoundingBox(true).GetCenter();
+	if (const ACharacter* TargetCharacter = Cast<ACharacter>(Target))
+	{
+		if (const UCapsuleComponent* TargetCapsule = TargetCharacter->GetCapsuleComponent())
+		{
+			TargetPoint = TargetCapsule->GetComponentLocation();
+		}
+	}
+	FVector ShotDirection = (TargetPoint - Eye).GetSafeNormal();
+	if (AimErrorDegrees > 0.0f && !ShotDirection.IsNearlyZero())
+	{
+		ShotDirection = FMath::VRandCone(ShotDirection, FMath::DegreesToRadians(AimErrorDegrees));
+	}
+	if (!ShotDirection.IsNearlyZero())
+	{
+		SetActorRotation(FRotator(0.0f, ShotDirection.Rotation().Yaw, 0.0f));
+	}
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(SREnemyShotTrace), false, this);
+	FHitResult Hit;
+	// Pawn capsules ignore the Visibility channel, so shots trace on Pawn to hit characters
+	// and still stop on walls and cover.
+	const bool bHit = World->LineTraceSingleByChannel(Hit, Eye, Eye + ShotDirection * 6000.0f, ECC_Pawn, Params);
+	AActor* HitActor = bHit ? Hit.GetActor() : nullptr;
+	if (HitActor && HitActor == Target)
+	{
+		UGameplayStatics::ApplyPointDamage(HitActor, AttackDamage, ShotDirection, Hit, GetController(), this, UDamageType::StaticClass());
+	}
+
+	--CurrentAmmo;
+	++ShotsFired;
+	NextShotTime = Now + FMath::Max(0.05f, FireInterval);
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[UtilityIntelligence] %s fires at %s (%s), ammo %d / %d"),
+		*GetName(), *Target->GetName(), HitActor == Target ? TEXT("hit") : TEXT("miss"), CurrentAmmo, MagazineSize);
+	if (CurrentAmmo <= 0)
+	{
+		StartReload();
+	}
+}
+
+void ASREnemyCharacter::UpdateActionMovement(float DeltaSeconds)
+{
+	if (!IsAlive() || bReloading)
+	{
+		return;
+	}
+	AActor* Target = CurrentTargetActor.Get();
+	if (!IsValid(Target))
+	{
+		Target = nullptr;
+	}
+
+	if (CurrentActionId == TEXT("attack") || CurrentActionId == TEXT("suppress"))
+	{
+		if (Target)
+		{
+			const float Distance = FVector::Dist2D(GetActorLocation(), Target->GetActorLocation());
+			if (Distance > AttackMoveRange)
+			{
+				ReleaseCover();
+				const bool bHadPath = MovePath.Num() > 0 && MovePathActionId == TEXT("approach");
+				const bool bArrived = FollowMovePath(Target->GetActorLocation(), AttackMoveRange, TEXT("approach"),
+					DeltaSeconds, 60.0f, 0.0f);
+				if (bArrived)
+				{
+					ResetMovePath();
+					if (bHadPath)
+					{
+						UE_LOG(LogAetherwakeEmpires, Log,
+							TEXT("[EnemyMove] %s reached attack range %.0f cm from %s"),
+							*GetName(), Distance, *Target->GetName());
+					}
+				}
+			}
+			else if (MovePathActionId == TEXT("approach"))
+			{
+				ResetMovePath();
+			}
+		}
+		return;
+	}
+
+	if (CurrentActionId == TEXT("advance"))
+	{
+		if (Target)
+		{
+			ReleaseCover();
+			const bool bHadPath = MovePath.Num() > 0 && MovePathActionId == TEXT("advance");
+			const bool bArrived = FollowMovePath(Target->GetActorLocation(), AdvanceStopRange, TEXT("advance"),
+				DeltaSeconds, 60.0f, 0.0f);
+			if (bArrived)
+			{
+				ResetMovePath();
+				if (bHadPath)
+				{
+					UE_LOG(LogAetherwakeEmpires, Log,
+						TEXT("[EnemyMove] %s advance reached %.0f cm from %s"),
+						*GetName(), FVector::Dist2D(GetActorLocation(), Target->GetActorLocation()), *Target->GetName());
+				}
+			}
+		}
+		return;
+	}
+
+	if (CurrentActionId == TEXT("flank"))
+	{
+		if (Target)
+		{
+			ReleaseCover();
+			FVector ToTarget = Target->GetActorLocation() - GetActorLocation();
+			ToTarget.Z = 0.0f;
+			const FVector Side = FVector(-ToTarget.Y, ToTarget.X, 0.0f).GetSafeNormal();
+			FollowMovePath(Target->GetActorLocation() + Side * 350.0f, 80.0f, TEXT("flank"),
+				DeltaSeconds, 60.0f, 0.0f);
+		}
+		return;
+	}
+
+	if (CurrentActionId == TEXT("retreat"))
+	{
+		if (Target)
+		{
+			ReleaseCover();
+			FVector Away = GetActorLocation() - Target->GetActorLocation();
+			Away.Z = 0.0f;
+			FollowMovePath(GetActorLocation() + Away.GetSafeNormal() * 300.0f, 10.0f, TEXT("retreat"),
+				DeltaSeconds, 80.0f, 0.0f);
+		}
+		return;
+	}
+
+	if (CurrentActionId == TEXT("take_cover"))
+	{
+		if (bInCover || !ReservedCoverActor.IsValid())
+		{
+			return;
+		}
+		const bool bArrived = FollowMovePath(CoverTargetLocation, CoverArrivalDistance, TEXT("take_cover"),
+			DeltaSeconds, 5.0f, 0.0f);
+		if (bArrived)
+		{
+			const float Distance = FVector::Dist2D(GetActorLocation(), CoverTargetLocation);
+			bInCover = true;
+			ResetMovePath();
+			UE_LOG(LogAetherwakeEmpires, Log, TEXT("[UtilityIntelligence] %s takes cover at %s (distance %.1f cm)"),
+				*GetName(), *CoverTargetLocation.ToCompactString(), Distance);
+			return;
+		}
+		if (MovePath.Num() == 0)
+		{
+			UE_LOG(LogAetherwakeEmpires, Log, TEXT("[EnemyCover] %s could not plan a path to %s"),
+				*GetName(), *CoverTargetLocation.ToCompactString());
+			ReleaseCover();
+			CoverTargetLocation = FVector::ZeroVector;
+		}
+		return;
+	}
+}
+
+void ASREnemyCharacter::UpdateCombatState(float DeltaSeconds)
+{
+	if (!IsAlive())
+	{
+		return;
+	}
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	if (bReloading && Now >= ReloadEndTime)
+	{
+		bReloading = false;
+		CurrentAmmo = MagazineSize;
+		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[UtilityIntelligence] %s reloaded to %d / %d ammo"),
+			*GetName(), CurrentAmmo, MagazineSize);
+	}
+	const bool bAdvanceShooting = CurrentActionId == TEXT("advance") && CurrentTargetActor.IsValid()
+		&& FVector::Dist2D(GetActorLocation(), CurrentTargetActor->GetActorLocation()) <= AdvanceStopRange;
+	if (CurrentActionId == TEXT("attack") || CurrentActionId == TEXT("suppress") || bAdvanceShooting)
+	{
+		UpdateShooting(Now);
+	}
+	UpdateActionMovement(DeltaSeconds);
+}
+
+void ASREnemyCharacter::UpdateUtilityContext()
+{
+	if (!UtilityBrain)
+	{
+		return;
+	}
+
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	FSRUtilityContext& Context = UtilityBrain->Context;
+	Context.SelfHealth = MaxHealth > 0.0f ? FMath::Clamp(Health / MaxHealth, 0.0f, 1.0f) : 0.0f;
+	Context.SelfArmor = GetArmorDamageResistance();
+	Context.SelfAmmo = MagazineSize > 0 ? FMath::Clamp(static_cast<float>(CurrentAmmo) / static_cast<float>(MagazineSize), 0.0f, 1.0f) : 0.0f;
+	Context.SelfUnderFire = LastDamagedTime >= 0.0f
+		? FMath::Clamp(1.0f - (Now - LastDamagedTime) / 2.0f, 0.0f, 1.0f)
+		: 0.0f;
+
+	const bool bCoverCacheStale = Now - LastCoverSearchTime >= 0.25f
+		|| FVector::DistSquared2D(GetActorLocation(), LastCoverSearchLocation) > FMath::Square(80.0f);
+	if (!bInCover && bCoverCacheStale)
+	{
+		FVector StandLocation = FVector::ZeroVector;
+		int32 SlotIndex = INDEX_NONE;
+		float CoverQuality = 0.0f;
+		FindBestCover(GetActorLocation(), StandLocation, SlotIndex, CoverQuality);
+		LastReachableCoverQuality = CoverQuality;
+		LastCoverSearchLocation = GetActorLocation();
+		LastCoverSearchTime = Now;
+	}
+	Context.bSelfInCover = bInCover;
+	Context.CoverQuality = bInCover ? FMath::Max(LastReachableCoverQuality, 0.8f) : LastReachableCoverQuality;
+	Context.ReloadSafety = bInCover ? 1.0f : FMath::Clamp(LastReachableCoverQuality * 0.6f, 0.0f, 0.6f);
+
+	if (UWorld* World = GetWorld())
+	{
+		int32 NearbyEnemies = 0;
+		bool bVisibleThreat = false;
+		const bool bAutoTargetMarines = UtilityBrain && UtilityBrain->bAutoFindPlayerMarines;
+		for (TActorIterator<ASRMarineCharacter> It(World); It; ++It)
+		{
+			ASRMarineCharacter* Marine = *It;
+			if (!IsValid(Marine) || !Marine->IsAlive())
+			{
+				continue;
+			}
+			if (FVector::Dist(GetActorLocation(), Marine->GetActorLocation()) > Context.MaxRange)
+			{
+				continue;
+			}
+			++NearbyEnemies;
+			if (bAutoTargetMarines && !bVisibleThreat)
+			{
+				FHitResult SightHit;
+				FCollisionQueryParams SightParams(SCENE_QUERY_STAT(SREnemySightCheck), false, this);
+				SightParams.AddIgnoredActor(Marine);
+				const FVector Eye = GetActorLocation() + FVector(0.0f, 0.0f, 50.0f);
+				const FVector TargetPoint = Marine->GetActorLocation() + FVector(0.0f, 0.0f, 50.0f);
+				if (!World->LineTraceSingleByChannel(SightHit, Eye, TargetPoint, ECC_Visibility, SightParams))
+				{
+					bVisibleThreat = true;
+				}
+			}
+		}
+		Context.NearbyEnemies = FMath::Clamp(NearbyEnemies / 3.0f, 0.0f, 1.0f);
+		// A visible Marine outranks a heard noise. Only investigate a noise when no
+		// Marine is visible in range.
+		Context.HeardNoise = (bInvestigatingNoise && !bVisibleThreat) ? 1.0f : 0.0f;
+	}
+	else
+	{
+		Context.HeardNoise = bInvestigatingNoise ? 1.0f : 0.0f;
+	}
+}
