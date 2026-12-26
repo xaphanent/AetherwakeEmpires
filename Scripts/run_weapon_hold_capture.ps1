@@ -45,6 +45,7 @@ foreach ($HandRig in @("AlienRobot_Boss", "AlienRobot_MiniBoss")) {
 }
 $WantedTiers = @($Tiers.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
 $RenderArgs = if ($Headless) { @("-nullrhi") } else { @("-windowed", "-ResX=1280", "-ResY=720") }
+$AllOk = $true
 
 foreach ($Preset in $Presets) {
     $Tier = $Preset.Tier
@@ -76,8 +77,16 @@ foreach ($Preset in $Presets) {
         $CaptureArgs += "-SRWeaponHoldHeadless"
     }
     & $Cmd @CaptureArgs
-    Write-Host "run exit: $LASTEXITCODE"
-    if (Test-Path $Report) { Get-Content $Report } else { Write-Host "no report written for $Tier" }
+    $RunExit = $LASTEXITCODE
+    Write-Host "run exit: $RunExit"
+    if ($RunExit -ne 0) { $AllOk = $false }
+    if (Test-Path $Report) {
+        Get-Content $Report
+        if (-not ((Get-Content $Report -Raw) -match "RESULT: PASS")) { $AllOk = $false }
+    } else {
+        Write-Host "no report written for $Tier"
+        $AllOk = $false
+    }
     if ($Headless) {
         Write-Host "headless mode: screenshots skipped"
     } else {
@@ -91,7 +100,7 @@ foreach ($Preset in $Presets) {
             $File = Join-Path $ProjectRoot "Saved\WeaponHold_${Tier}_${Family}_IdleFront.png"
             if (Test-Path $File) { Write-Host "frame saved: $File" } else { Write-Host "frame missing: $File" }
         }
-        if ($Tier -eq $Presets[0].Tier -or $WantedTiers[0] -eq $Tier) {
+        if ($Tier -eq $WantedTiers[0]) {
             foreach ($Frame in $EnemyFrames) {
                 $File = Join-Path $ProjectRoot "Saved\$Frame"
                 if (Test-Path $File) { Write-Host "frame saved: $File" } else { Write-Host "frame missing: $File" }
@@ -100,3 +109,5 @@ foreach ($Preset in $Presets) {
     }
     Write-Host ""
 }
+if (-not $AllOk) { exit 1 }
+exit 0

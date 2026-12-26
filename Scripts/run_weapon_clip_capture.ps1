@@ -20,9 +20,18 @@ $Report = Join-Path $ProjectRoot "Saved\WeaponClipCaptureReport.txt"
 Remove-Item $Report -ErrorAction SilentlyContinue
 Get-ChildItem (Join-Path $ProjectRoot "Saved") -Filter "WeaponClip_*.png" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
 $RenderArgs = if ($Headless) { @("-nullrhi") } else { @("-windowed", "-ResX=1280", "-ResY=720") }
-$Args = @("`"$Project`"", "`"/Game/Maps/L_CoverTest`"", "-game") + $RenderArgs + @(
+$RunArgs = @("`"$Project`"", "`"/Game/Maps/L_CoverTest`"", "-game") + $RenderArgs + @(
     "-SRWeaponClipCapture", "-SRLoadoutPreset=$PresetId", "-log", "-abslog=`"$Log`""
 )
-& $Cmd @Args
-Write-Host "run exit: $LASTEXITCODE"
-if (Test-Path $Report) { Get-Content $Report } else { Write-Host "no report written" }
+& $Cmd @RunArgs
+$RunExit = $LASTEXITCODE
+Write-Host "run exit: $RunExit"
+$ReportText = ""
+if (Test-Path $Report) {
+    Get-Content $Report
+    $ReportText = Get-Content $Report -Raw
+} else {
+    Write-Host "no report written"
+}
+if ($RunExit -ne 0 -or $ReportText -notmatch "RESULT: PASS") { exit 1 }
+exit 0
