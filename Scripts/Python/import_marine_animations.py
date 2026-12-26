@@ -79,7 +79,7 @@ PLAN = {
     ("Sprint", "Pistol"): ("Pistol_Run", 1.28),
     ("CoverCrouching", "Rifle"): ("Kubold_CoverLo_AimR", 1.0),
     ("CoverCrouching", "Shotgun"): ("Crouch_and_Step_Back", 0.65),
-    ("CoverCrouching", "Sniper"): ("Cautious_Crouch_Walk_Backward_inplace", 0.65),
+    ("CoverCrouching", "Sniper"): ("Sniper_CoverCrouching", 0.65),
     ("CoverCrouching", "Pistol"): ("Pistol_CoverCrouching", 0.8),
     # Raised standing hold at tall cover: the Marine stands at the wall and aims over the rim.
     ("CoverStanding", "Rifle"): ("Kubold_CoverStanding", 1.0),
@@ -106,6 +106,7 @@ EXTRA_CLIPS = {
     "Sniper_Sprint": PISTOL_GLB,
     "Shotgun_CoverStanding": PISTOL_GLB,
     "Sniper_CoverStanding": PISTOL_GLB,
+    "Sniper_CoverCrouching": PISTOL_GLB,
     # Kubold rifle set, retargeted onto the shared skeleton (Scripts/Python/retarget_kubold_rifle.js).
     "Kubold_Rifle_Idle": KUBOLD_GLB,
     "Kubold_Rifle_WalkFwdLoop": KUBOLD_GLB,

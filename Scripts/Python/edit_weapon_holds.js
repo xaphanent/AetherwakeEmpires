@@ -27,9 +27,11 @@ const HOLDS = {
   Idle: { grip: [-0.05, -0.18, 0.10], d: 0.16 },
   Combat_Stance: { grip: [-0.04, 0.00, 0.14], d: 0.16 },
   Crouch_and_Step_Back: { grip: [-0.05, -0.14, 0.12], d: 0.16 },
-  // Sniper cover low-ready: the trigger grip sits far back on the long sniper body, so the
-  // weapon is held closer and the muzzle drops toward the deck to stay behind the cover face.
-  Cautious_Crouch_Walk_Backward_inplace: { grip: [-0.05, -0.24, 0.07], d: 0.16, drop: 0.12 },
+  // Shared crouch-walk backward clip: the enemy reload clip and a Marine showcase clip. It
+  // keeps the level two-hand hold (no drop), so the barrel follows the facing for the
+  // hand-line rigs and the left palm sits on the weapon line. The Sniper cover low-ready
+  // hold (muzzle toward the deck) is its own clip, Sniper_CoverCrouching, below.
+  Cautious_Crouch_Walk_Backward_inplace: { grip: [-0.05, -0.24, 0.07], d: 0.16 },
   Cautious_Crouch_Walk_Forward_inplace: { grip: [-0.05, -0.18, 0.12], d: 0.16 },
   Crouch_Walk_Left_with_Gun_inplace: { grip: [-0.04, -0.04, 0.13], d: 0.16 },
   Rifle_Charge_inplace: { grip: [-0.05, -0.20, 0.12], d: 0.16 },
@@ -116,6 +118,11 @@ const FAMILY_HOLD_CLIPS = [
   { name: 'Shotgun_Sprint', cloneFrom: 'Rifle_Charge_inplace', grip: [-0.11, -0.05, 0.13], dir: [0.90, 0.28, 0.34], d: 0.20 },
   { name: 'Sniper_Idle', cloneFrom: 'Combat_Stance', grip: [-0.12, -0.32, 0.09], dir: [0.82, -0.28, 0.50], d: 0.20 },
   { name: 'Sniper_Sprint', cloneFrom: 'Rifle_Charge_inplace', grip: [-0.12, -0.32, 0.09], dir: [0.82, -0.28, 0.50], d: 0.20 },
+  // Sniper cover low-ready: the trigger grip sits far back on the long sniper body, so the
+  // weapon is held closer and the muzzle drops toward the deck (drop 0.12) to stay behind
+  // the cover face. Cloned from the shared crouch-walk backward body clip so that shared
+  // clip keeps the level hold.
+  { name: 'Sniper_CoverCrouching', cloneFrom: 'Cautious_Crouch_Walk_Backward_inplace', grip: [-0.05, -0.24, 0.07], d: 0.16, drop: 0.12 },
   // Raised standing hold at tall cover: standing Combat_Stance body, both hands on a level weapon.
   { name: 'Shotgun_CoverStanding', cloneFrom: 'Combat_Stance', grip: COVER_STANDING_GRIP, d: 0.16 },
   // The sniper is 120 cm long: the raised hold keeps it level, 2 cm higher and pulled 27 cm

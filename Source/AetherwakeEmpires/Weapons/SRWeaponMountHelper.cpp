@@ -77,9 +77,14 @@ namespace SRWeaponMountHelper
       // Boss arm reach from the shoulder is about 62 cm and its chest front sits near the
       // actor centre axis at weapon height, so the hands reach out to about 65/75 cm.
       Hold.bValid = true;
-      // The left hand sits straight ahead of the right hand on the weapon line.
-      Hold.RightHandOffset = FVector(42.0f, 5.5f, 2.0f);
-      Hold.LeftHandOffset = FVector(52.0f, 2.5f, 1.0f);
+      // The left hand sits 6 cm ahead of, 3 cm left of and 1 cm below the right hand, so the
+      // hand line is 6.8 cm long and points along the facing (forward dot about 0.89); the
+      // hold capture needs the hand line over 6 cm and aligned with the weapon. The old
+      // 10 cm forward gap (X 52, right hand at X 42) put the left target out of reach in
+      // Crouch_and_Step_Back (3.66 cm short) because the crouched shoulders carry the left
+      // shoulder back, so both hands sit 3 cm closer to the body.
+      Hold.RightHandOffset = FVector(39.0f, 5.5f, 2.0f);
+      Hold.LeftHandOffset = FVector(45.0f, 2.5f, 1.0f);
       Hold.GripBehindCenterFraction = 0.33f;
       break;
     }
@@ -87,8 +92,12 @@ namespace SRWeaponMountHelper
     {
       // Miniboss arm reach is about 66 cm; the belly armour reaches to about 30 cm.
       Hold.bValid = true;
-      Hold.RightHandOffset = FVector(46.0f, 6.5f, 6.0f);
-      Hold.LeftHandOffset = FVector(56.0f, 2.5f, 5.0f);
+      // Same layout as the Boss: the left hand sits 6 cm ahead of, 3 cm left of and 1 cm
+      // below the right hand, a 6.8 cm hand line along the facing (forward dot about 0.89).
+      // The old 10 cm forward gap (X 56, right hand at X 46) put the left target out of
+      // reach in Crouch_and_Step_Back (5.14 cm short), so both hands sit 4 cm closer.
+      Hold.RightHandOffset = FVector(42.0f, 6.5f, 6.0f);
+      Hold.LeftHandOffset = FVector(48.0f, 3.5f, 5.0f);
       Hold.GripBehindCenterFraction = 0.25f;
       break;
     }

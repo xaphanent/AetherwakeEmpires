@@ -1004,10 +1004,27 @@ all three tiers) passed every tier, each with **PASS (112 checks, 0 failed)**:
 | Medium | `line_marine` | `Saved/WeaponHoldCapture_MediumReport.txt` | PASS (112 checks, 0 failed) |
 | Heavy | `siege_breaker` | `Saved/WeaponHoldCapture_HeavyReport.txt` | PASS (112 checks, 0 failed) |
 
-The nine reference-hold checks pass on every tier. Pistol sprint chest height: -15.0 cm
-Light, -17.4 cm Medium, -17.9 cm Heavy (limit -20 cm or higher). Rifle support-hand gap:
-walk 2.83 to 2.84 cm on every tier; run 2.26 cm Light, 2.42 cm Medium, 2.44 cm Heavy (limit
+The nine reference-hold checks pass on every tier. Pistol sprint chest height: -15.2 cm
+Light, -17.3 cm Medium, -18.0 cm Heavy (limit -20 cm or higher). Rifle support-hand gap:
+walk 2.84 cm on every tier; run 2.38 cm Light, 2.45 cm Medium, 2.43 cm Heavy (limit
 4.5 cm).
+
+Crouch backward clip split and Boss/MiniBoss hold targets (12-26). The clip capture failed
+three checks on `Cautious_Crouch_Walk_Backward_inplace`: the Marine pistol left palm gap
+(12.39 cm, limit 4.50) and the Trooper and Raider hand-line aim (weapon dot 0.80 and 0.90,
+limit above 0.90). The cause was the clip data, not the limits: in `edit_weapon_holds.js` the
+shared clip had `drop: 0.12`, which lowered the left wrist 12 cm so the barrel pointed at
+the deck, because the clip also fed `AM_CoverCrouching_Sniper` (Sniper low-ready cover). Every
+other shared clip keeps a level hold. The Sniper low-ready hold now has its own clip,
+`Sniper_CoverCrouching` (cloned from the same body clip, same grip and drop), and
+`AM_CoverCrouching_Sniper` plays it (`import_marine_animations.py`). The shared clip is level
+again in the Marine and enemy animation sets. The Boss and MiniBoss hold targets now put the
+left hand 6 cm ahead, 3 cm left and 1 cm below the right hand (hand line 6.8 cm, forward dot
+about 0.89), and both hands sit 3 cm (Boss) and 4 cm (MiniBoss) closer to the body so the left
+arm reaches in `Crouch_and_Step_Back` (miss 0.00 both, bendL 39 and 34); the earlier 10 cm
+gap fell 3.66 and 5.14 cm short. Result: build Succeeded; clip capture PASS (88 checks, 0
+failed), pistol palm gap 1.38 cm, Trooper aim 1.00, Raider aim 0.98; weapon hold capture
+Medium PASS (112 checks, 0 failed), Sniper crouching cover checks unchanged.
 
 Medium new numbers (latest Medium rerun, saved in
 `Saved/WeaponHoldCapture_MediumReport.txt`):
@@ -1016,10 +1033,10 @@ Medium new numbers (latest Medium rerun, saved in
   forward dot 1.00, left curl 0.05, right curl 0.09.
 - Pistol walk and run: walk left palm gap 0.00 cm (both hands on the pistol), run left palm
   gap 25.08 cm (left hand off the weapon), left curl 0.05, right curl 0.09.
-- Pistol sprint: left palm gap 25.2 cm, centre 17.4 cm below the chest bone, 25.3 cm ahead,
+- Pistol sprint: left palm gap 25.2 cm, centre 17.3 cm below the chest bone, 25.2 cm ahead,
   forward dot 1.00.
-- Rifle: grip gap 0.00, palm gap 2.51 cm, hand separation 16.00 cm; walk support gap 2.84 cm,
-  run support gap 2.42 cm, left curl 0.05.
+- Rifle: grip gap 0.01, palm gap 2.51 cm, hand separation 16.00 cm; walk support gap 2.84 cm,
+  run support gap 2.45 cm, left curl 0.05.
 - Shotgun idle: left palm gap 0.0 cm, centre 6.8 cm below the chest bone, 18.3 cm ahead,
   forward dot 0.37, muzzle down 0.24; sprint: 6.2 cm below, 23.7 cm ahead, forward dot 0.31,
   muzzle down 0.25.
@@ -1863,6 +1880,23 @@ mottled brown rusty dirt under the green, red, amber and violet lamps, with no p
 metal; the corporate Bridge and corridor are still clean white. The pale door frame posts in
 the corridor views and the pale wall at the back of the Cargo view are room wall and door-frame
 panels (role 2, `GrimeWall`), which are not changed.
+
+12-25 room walls and door frames: the room wall and door-frame panels (role 2) now read dirty
+too. In `GetGrimeKitMaterial` role 2 moves into the matte rusty group: warm dirty steel base
+(0.13, 0.115, 0.095; was 0.21, 0.22, 0.24), atlas mix 0 (was 0.12), rust strength 0.62 (was
+0.24), wear strength 0.62 (was 0.40), metallic 0.22 (was 0.72), roughness 0.78 (was 0.50). The
+first capture after this change showed the pale room wall in the Cargo view and the pale frame
+at the corridor end still light. Those visible faces are the room wall collision boxes
+(`GetDerelictSurfaceTint` wall row): a wall box is 20 cm thick and a wall panel is 18 cm thick
+on the same wall plane, so the box face stands 1 cm in front of the panel. The wall row in
+`GetDerelictSurfaceTint` now matches role 2: base 0.13, 0.115, 0.095 (was 0.42, 0.44, 0.47),
+rust strength 0.62 (was 0.24), wear strength 0.62 (was 0.40), metallic 0.22 (was 0.72),
+roughness 0.78 (was 0.50). The floor, ceiling and cover rows are unchanged; the cover row keeps
+its checked 0.38 rust value. Corporate stations do not use the grime or rusty surface material,
+so their walls keep the clean surface. Result: build Succeeded; lighting capture exit 0, 15
+frames, 0 audit failures. The new frames show the Cargo back wall, the corridor door frame and
+the other room walls as mottled brown rust under the lamps, and the corporate Bridge and
+corridor stay clean white.
 
 Rust and grime decal meshes lie on derelict walls and floors: they have no collision, a dynamic
 grime material and the `GrimeDecal` tag. Blood splats from the invasion sit on walls and floors in
