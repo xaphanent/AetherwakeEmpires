@@ -3,6 +3,7 @@
 // glTF axes for these clips: +X = character left, +Y = up, +Z = character forward.
 // Run with Bun:
 //   bun edit_weapon_holds.js <input.glb> <output.glb>
+//   bun edit_weapon_holds.js <shared.glb> --check   (read-only level-hold guard)
 // With --vault the vault clip gets the two-hand rifle hold across the chest; the body,
 // legs and head keep the clip's own vault motion.
 const fs = require('fs');
@@ -336,37 +337,47 @@ function sampleChannel(c, t) {
 // pelvis is not locked because the clip carries the vault turn.
 const VAULT_HOLD = { grip: [-0.11, -0.06, 0.14], dir: [0.90, -0.22, 0.25], d: 0.20 };
 
-function processAnimation(g, helpers, anim, hold, pistol, lockPelvis, requireLevelHold) {
-  hold = hold || HOLDS[anim.name] || DEFAULT_HOLD;
-  const barrelDir = norm(hold.dir || [0, 0, 1]);
-  const pistolWrap = pistol && !hold.leftFree;
-  const leftOffset = pistolWrap ? PISTOL_LEFT_OFFSET
-    : add(mul(barrelDir, hold.d === undefined ? 0.16 : hold.d), [0, -(hold.drop || 0), 0]);
-  const channels = anim.channels.map(ch => {
+function collectChannels(g, anim) {
+  return anim.channels.map(ch => {
     const sampler = anim.samplers[ch.sampler];
     return {
       node: ch.target.node,
       nodeName: g.j.nodes[ch.target.node].name,
       path: ch.target.path,
-      samplerIndex: ch.sampler,
       outputIndex: sampler.output,
       input: readAcc(g, sampler.input),
       output: readAcc(g, sampler.output),
     };
   });
+}
+
+function findArmChannels(channels, anim) {
   const armChannels = {};
   for (const bone of ['upperarm_l', 'lowerarm_l', 'hand_l', 'upperarm_r', 'lowerarm_r', 'hand_r']) {
     const c = channels.find(ch => ch.nodeName === bone && ch.path === 'rotation');
-    if (!c) { console.log('  missing rotation channel for', bone, 'in', anim.name); return false; }
+    if (!c) { console.log('  missing rotation channel for', bone, 'in', anim.name); return null; }
     armChannels[bone] = c;
   }
   const times = armChannels.hand_r.input;
   for (const bone of Object.keys(armChannels)) {
     if (armChannels[bone].input.length !== times.length) {
       console.log('  key count mismatch', bone, armChannels[bone].input.length, 'vs', times.length, 'in', anim.name);
-      return false;
+      return null;
     }
   }
+  return { armChannels, times };
+}
+
+function processAnimation(g, helpers, anim, hold, pistol, lockPelvis, requireLevelHold) {
+  hold = hold || HOLDS[anim.name] || DEFAULT_HOLD;
+  const barrelDir = norm(hold.dir || [0, 0, 1]);
+  const pistolWrap = pistol && !hold.leftFree;
+  const leftOffset = pistolWrap ? PISTOL_LEFT_OFFSET
+    : add(mul(barrelDir, hold.d === undefined ? 0.16 : hold.d), [0, -(hold.drop || 0), 0]);
+  const channels = collectChannels(g, anim);
+  const arms = findArmChannels(channels, anim);
+  if (!arms) return false;
+  const { armChannels, times } = arms;
   const pelvisIndex = helpers.nm('pelvis');
   const pelvisRestRotation = g.j.nodes[pelvisIndex].rotation || [0, 0, 0, 1];
   const supportHand = makeSupportHand(helpers, barrelDir);
@@ -421,6 +432,47 @@ function processAnimation(g, helpers, anim, hold, pistol, lockPelvis, requireLev
   console.log('  ' + anim.name.padEnd(40), 'frames=' + times.length,
     'shortR=' + maxShortfallR.toFixed(3), 'shortL=' + maxShortfallL.toFixed(3),
     'sepErr=' + maxSepError.toFixed(3) + levelNote);
+  return levelOk;
+}
+
+// Read-only guard on an existing shared GLB: sample the stored arm rotations at every frame
+// (with the pelvis locked to its reference pose, as Unreal plays these clips) and measure
+// the line from the right wrist to the left wrist. A later build step can change the arm
+// line after the arm solve, so this check runs on the final shared GLB.
+function checkAnimationLevel(g, helpers, anim) {
+  const channels = collectChannels(g, anim);
+  const arms = findArmChannels(channels, anim);
+  if (!arms) return false;
+  const { times } = arms;
+  const pelvisIndex = helpers.nm('pelvis');
+  const pelvisRestRotation = pelvisIndex !== undefined
+    ? (g.j.nodes[pelvisIndex].rotation || [0, 0, 0, 1]) : null;
+  let maxBarrelTiltDeg = 0, minLeftForwardDot = 1;
+  for (let f = 0; f < times.length; f++) {
+    const t = times[f];
+    const vals = {};
+    for (const c of channels) {
+      (vals[c.node] ||= {})[c.path] = sampleChannel(c, t);
+    }
+    if (pelvisIndex !== undefined) {
+      (vals[pelvisIndex] ||= {}).rotation = pelvisRestRotation;
+    }
+    const sep = sub(helpers.world(vals, 'hand_l').pos, helpers.world(vals, 'hand_r').pos);
+    const sepLength = len(sep);
+    if (sepLength > 1e-6) {
+      const lineDir = norm(sep);
+      const tiltDeg = Math.abs(Math.asin(Math.max(-1, Math.min(1, lineDir[1])))) * 180 / Math.PI;
+      maxBarrelTiltDeg = Math.max(maxBarrelTiltDeg, tiltDeg);
+      minLeftForwardDot = Math.min(minLeftForwardDot, lineDir[2]);
+    } else {
+      maxBarrelTiltDeg = 90;
+      minLeftForwardDot = 0;
+    }
+  }
+  const levelOk = maxBarrelTiltDeg <= LEVEL_HOLD_MAX_TILT_DEG && minLeftForwardDot >= LEVEL_HOLD_MIN_FORWARD_DOT;
+  console.log('  ' + anim.name.padEnd(40), 'frames=' + times.length,
+    'tilt=' + maxBarrelTiltDeg.toFixed(2) + 'deg fwdDot=' + minLeftForwardDot.toFixed(3) +
+    ' level=' + (levelOk ? 'PASS' : 'FAIL'));
   return levelOk;
 }
 
@@ -479,8 +531,28 @@ function cloneAnimation(g, sourceName) {
 
 const inPath = process.argv[2], outPath = process.argv[3], third = process.argv[4];
 if (!inPath || !outPath) {
-  console.error('usage: bun edit_weapon_holds.js <input.glb> <output.glb> [pistol_output.glb | --kubold]');
+  console.error('usage: bun edit_weapon_holds.js <input.glb> <output.glb> [pistol_output.glb | --kubold] | <shared.glb> --check');
   process.exit(1);
+}
+if (outPath === '--check') {
+  const g = loadGlb(inPath);
+  const helpers = makeHelpers(g);
+  const anims = g.j.animations || [];
+  if (!anims.length) {
+    console.error('no animation clips found in', inPath);
+    process.exit(1);
+  }
+  console.log('checking shared level hold', inPath, 'animations', anims.length);
+  let failed = false;
+  for (const anim of anims) {
+    if (!checkAnimationLevel(g, helpers, anim)) failed = true;
+  }
+  if (failed) {
+    console.error('shared clip level hold check failed on ' + inPath);
+    process.exit(1);
+  }
+  console.log('shared clip level hold check PASS on ' + anims.length + ' clips');
+  process.exit(0);
 }
 const g = loadGlb(inPath);
 if (third === '--vault') {
