@@ -149,7 +149,10 @@ void ASRWeaponHoldCaptureTest::UpdateCamera()
 	{
 		const FVector Forward = Marine->GetActorForwardVector().GetSafeNormal2D();
 		const FVector Focus = Marine->GetActorLocation() + FVector(0.0f, 0.0f, -4.0f);
-		SetupCamera(Focus, Forward * 350.0f + FVector(0.0f, 0.0f, 48.0f), 55.0f);
+		// Heavy armor is taller and wider: pull the camera back so the full helmet and the
+		// held weapon stay in the frame.
+		const float FrontDistance = ArmorTag == TEXT("Heavy") ? 450.0f : 350.0f;
+		SetupCamera(Focus, Forward * FrontDistance + FVector(0.0f, 0.0f, 48.0f), 55.0f);
 		return;
 	}
 	// Look at the right side of the Marine, where the weapon mounts. In cover the camera

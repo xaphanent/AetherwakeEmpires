@@ -1044,23 +1044,25 @@ per rig) and 2 hold-pose checks. To clear the torso the Boss grip moved to 0.54 
 weapon centre with hand targets right 41 / left 47, and the MiniBoss grip moved to 0.45
 with hand targets right 43 / left 49. The sampling band in `SRWeaponTorsoGap.h` can hold
 no torso vertices when the rear point sits outside the torso there. `EnemyMiniBoss
-Crouch_and_Step_Back` hit that case on every tier (`bandVerts=0`, gap invalid). The check
-now uses the distance from the rear point to the nearest torso vertex when the band is
-empty, instead of returning invalid; that pose reports +18.5 cm. Visual inspection of the
+Crouch_and_Step_Back` hits that case in the headless report (`bandVerts=0`, gap invalid;
+the windowed report has `bandVerts=11`). The check now uses the distance from the rear
+point to the nearest torso vertex when the band is empty, instead of returning invalid;
+the headless report gives +18.5 cm and the windowed report +15.3 cm. Visual inspection of the
 regenerated Boss and MiniBoss clip and hold frames (front and right side) shows no torso
 clipping: the rifle stock and cannon rear stay in front of the chest plate. Front views
 overlap in screen space only because the weapon is closer to the camera; the closest
 contact is the right hand and shoulder armor, which is not weighted to the trunk bones.
 The pass limit stays 0 cm: a negative gap means the rear face is behind the torso surface.
-The smallest passing gaps are Boss +4.4 cm (clip, `Rifle_Charge_inplace`), MiniBoss +4.5 cm
-(clip, `Rifle_Charge_inplace`) and Boss +5.2 cm (station side); hold gaps are +9.1 cm
-(Boss) and +13.7 cm (MiniBoss) on every tier, so no extra slack was added. The clip firing
+The smallest passing gaps are Boss +4.4 cm and MiniBoss +4.4 cm (clip,
+`Rifle_Charge_inplace`), plus Boss +5.2 cm (station side); hold gaps are +9.1 cm (Boss)
+and +13.7 cm (MiniBoss) on Light and Medium, +13.4 cm on Heavy, so no extra slack was
+added. The clip firing
 check also resets the brain's `SelfAmmo` context when it refills the Boss magazine, so a
 stale low-ammo value cannot choose `reload` and time out the firing check. A windowed
 clip capture and fresh headless runs of `Scripts/run_weapon_checks.ps1 -Tier <Tier>` for
 Light, Medium and Heavy each give clip capture **PASS (98 checks, 0 failed)** and hold
 capture **PASS (117 checks, 0 failed)**. Worst clip gaps in the windowed report: Boss
-+4.4 cm and MiniBoss +4.5 cm on `Rifle_Charge_inplace`. Arm reach misses stay 0.00 and all
++4.4 cm and MiniBoss +4.4 cm on `Rifle_Charge_inplace`. Arm reach misses stay 0.00 and all
 other hold and clip checks pass.
 
 Medium new numbers (latest Medium rerun, saved in
