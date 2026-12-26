@@ -292,6 +292,7 @@ void ASRStationLowCoverTest::SetupCaptureCamera(APlayerController* PC, int32 Sho
 	FVector CamPos;
 	float Fov = 42.0f;
 	float LightScale = 0.0007f;
+	FLinearColor LightColor = FLinearColor::White;
 	if (ShotIndex == 0)
 	{
 		// Play-style third-person view: like the normal play camera behind the Marine's right
@@ -303,8 +304,10 @@ void ASRStationLowCoverTest::SetupCaptureCamera(APlayerController* PC, int32 Sho
 		const FVector CoverTop = LowCover->GetCoverOrigin() + FVector(0.0f, 0.0f, LowCover->CoverHeight);
 		Focus = FMath::Lerp(Focus, CoverTop, 0.25f);
 		Fov = 75.0f;
-		// Softer light than the close views: the room wall stands just past the low cover.
-		LightScale = 0.00015f;
+		// Softer warm light than the close views: the room wall stands just past the low cover
+		// and must keep its rusty color instead of washing out to pale grey.
+		LightScale = 0.00006f;
+		LightColor = FLinearColor(1.0f, 0.8f, 0.62f);
 		// Pull the camera in front of the room wall behind the Marine.
 		const float WantDist = FVector::Dist(Focus, CamPos);
 		if (WantDist < KINDA_SMALL_NUMBER)
@@ -356,6 +359,7 @@ void ASRStationLowCoverTest::SetupCaptureCamera(APlayerController* PC, int32 Sho
 	{
 		const float Dist = FVector::Dist(Focus, CamPos);
 		CaptureLight->SetWorldLocation(CamPos + FVector(0.0f, 0.0f, 6.0f));
+		CaptureLight->SetLightColor(LightColor);
 		CaptureLight->SetIntensity(LightScale * Dist * Dist);
 		CaptureLight->SetVisibility(true);
 	}
