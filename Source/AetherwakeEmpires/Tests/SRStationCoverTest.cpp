@@ -39,7 +39,7 @@ namespace
 	// the Marine, so a stop at 112 cm is inside probe range and still leaves the snap room.
 	constexpr float StationCoverWalkStopGapCm = 112.0f;
 
-	// Watch: the low-ready crouch hold behind the wall, then two lean-out cycles past the side
+	// Watch: the raised standing hold behind the wall, then two lean-out cycles past the side
 	// edge with aim + strafe and fire, and back to the middle. Each frame is taken from the
 	// side camera or from the normal play camera.
 	constexpr float StationCoverWatchSeconds = 9.0f;
@@ -348,8 +348,8 @@ bool ASRStationCoverTest::IsStandingCoverBody() const
 	const UAnimSequence* Sequence = Montage ? Cast<UAnimSequence>(Montage->GetFirstAnimReference()) : nullptr;
 	const USkeleton* MeshSkeleton = SkinnedMesh ? SkinnedMesh->GetSkeleton() : nullptr;
 	return MeshSkeleton && Montage && Sequence && Montage->GetSkeleton() == MeshSkeleton
-		&& Marine->IsBodyAnimationPlaying() && Marine->GetBodyAnimationStateName() == TEXT("CoverCrouching")
-		&& Marine->GetActiveBodyAnimationName().Contains(TEXT("CoverCrouching"));
+		&& Marine->IsBodyAnimationPlaying() && Marine->GetBodyAnimationStateName() == TEXT("CoverStanding")
+		&& Marine->GetActiveBodyAnimationName().Contains(TEXT("CoverStanding"));
 }
 
 void ASRStationCoverTest::CheckStandingHighCover(const USRCoverComponent* CoverComp, const ASRWeaponBase* Weapon, const USRWeaponAnimComponent* Anim)
@@ -358,15 +358,17 @@ void ASRStationCoverTest::CheckStandingHighCover(const USRCoverComponent* CoverC
 	Check(bWalkReached && WalkTravel > 150.0f, TEXT("Marine walks to the high-cover piece with the real W key"),
 		FString::Printf(TEXT("walked=%.0f cm stopped %.0f cm from the cover face"), WalkTravel, WalkGap));
 
+	const bool bRaised = Marine->IsRaisedCoverStanding() && !Marine->IsCrouchingForCover();
 	const bool bInHigh = CoverComp && High && CoverComp->IsInCover() && CoverComp->GetCurrentCover() == High
-		&& High->GetCoverType() == ESRCoverType::High && Marine->IsCrouchingForCover();
+		&& High->GetCoverType() == ESRCoverType::High && bRaised;
 	Check(bInHigh, TEXT("Space enters the wall cover on the station piece"),
-		FString::Printf(TEXT("inCover=%d state=%d cover=%s type=%d height=%.0f crouching=%d"),
+		FString::Printf(TEXT("inCover=%d state=%d cover=%s type=%d height=%.0f crouching=%d raised=%d"),
 			CoverComp && CoverComp->IsInCover() ? 1 : 0, CoverComp ? static_cast<int32>(CoverComp->GetCoverState()) : -1,
 			High ? *High->GetName() : TEXT("none"), High ? static_cast<int32>(High->GetCoverType()) : -1,
-			High ? High->CoverHeight : 0.0f, Marine->IsCrouchingForCover() ? 1 : 0));
+			High ? High->CoverHeight : 0.0f, Marine->IsCrouchingForCover() ? 1 : 0,
+			Marine->IsRaisedCoverStanding() ? 1 : 0));
 
-	Check(IsStandingCoverBody(), TEXT("wall cover plays the low-ready crouch body animation"),
+	Check(IsStandingCoverBody(), TEXT("wall cover plays the raised standing body animation"),
 		FString::Printf(TEXT("bodyState=%s montage=%s playing=%d pos=%.2f/%.2f"),
 			*Marine->GetBodyAnimationStateName(), *Marine->GetActiveBodyAnimationName(),
 			Marine->IsBodyAnimationPlaying() ? 1 : 0, Marine->GetBodyAnimationPosition(), Marine->GetBodyAnimationLength()));
@@ -386,15 +388,15 @@ void ASRStationCoverTest::CheckStandingHighCover(const USRCoverComponent* CoverC
 		? FVector::Dist(Weapon->GetWeaponGripLocation(), Marine->GetMesh()->GetSocketLocation(Weapon->GetWeaponMountBone())) : 1000.0f;
 	// Normal play on L_Station uses the default rifle, so the hand mount is what matters here.
 	const bool bRightHand = bInHand && bAttachedToMount && HandGap < 8.0f;
-	const bool bPose = Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverCrouching;
-	Check(bOverRim && bRightHand && bPose, TEXT("wall cover keeps the weapon under the rim in the right hand"),
+	const bool bPose = Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverStanding;
+	Check(bOverRim && bRightHand && bPose, TEXT("wall cover keeps the weapon over the rim in the right hand"),
 		FString::Printf(TEXT("coverTop=%.0f samples=%d loopMax=(top=%.1f centerMin=%.1f) headroom=%.1f now=(top=%.1f center=%.1f) realMesh=%d inHand=%d mount=%s attachedToHand=%d handGap=%.2f pose=%s"),
 			CoverTop, SampledFrames, SampledFrames > 0 ? SampledTopMax : -1.0f, SampledFrames > 0 ? SampledCenterMin : -1.0f,
 			SampledFrames > 0 ? SampledTopMax - CoverTop : -1.0f, Bounds.IsValid ? Bounds.Max.Z : -1.0f,
 			Bounds.IsValid ? Bounds.GetCenter().Z : -1.0f, Weapon && Weapon->IsUsingRealWeaponMesh() ? 1 : 0, bInHand ? 1 : 0,
 			Weapon ? *Weapon->GetWeaponMountBone().ToString() : TEXT("none"), bAttachedToMount ? 1 : 0, HandGap,
 			Anim ? *Anim->GetCurrentPoseName() : TEXT("none")));
-	Check(Marine->IsTallCoverFiringBlocked(), TEXT("wall cover holds fire blocked until the Marine leans out"),
+	Check(!Marine->IsTallCoverFiringBlocked(), TEXT("wall cover opens fire over the rim before the Marine leans out"),
 		FString::Printf(TEXT("fireBlocked=%d lean=%.2f"), Marine->IsTallCoverFiringBlocked() ? 1 : 0,
 			CoverComp ? CoverComp->GetLeanAmount() : 0.0f));
 }
@@ -491,8 +493,8 @@ void ASRStationCoverTest::SetupWatchCamera(APlayerController* PC, bool bPlayCame
 		return;
 	}
 	// Side view of the weapon, the hands and the cover rim, from the Marine's right (the open
-	// side of the Bridge high-cover piece). The Focus follows the weapon in the low-ready
-	// crouch, so the rifle and the wall edge stay in the frame through the lean and fire.
+	// side of the Bridge high-cover piece). The Focus follows the weapon in the raised
+	// standing hold, so the rifle and the wall edge stay in the frame through the lean and fire.
 	FVector Focus = Marine->GetActorLocation() + FVector(0.0f, 0.0f, 22.0f);
 	const FBox WatchBounds = StationCoverWeaponBounds(Marine->GetEquippedWeapon());
 	if (WatchBounds.IsValid)
@@ -595,8 +597,9 @@ void ASRStationCoverTest::TickWatch(APlayerController* PC, const USRCoverCompone
 			WatchFireAmmoAfter[Cycle] = Weapon->GetCurrentAmmo();
 			WatchFireLeanEnd[Cycle] = Lean;
 			WatchFireAllowedEnd[Cycle] = !Marine->IsTallCoverFiringBlocked();
-			WatchFireInCover[Cycle] = Marine->IsInCover() && CoverComp && CoverComp->GetCurrentCover() == High && Marine->IsCrouchingForCover();
-			WatchFirePose[Cycle] = Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverCrouching;
+			WatchFireInCover[Cycle] = Marine->IsInCover() && CoverComp && CoverComp->GetCurrentCover() == High
+				&& Marine->IsRaisedCoverStanding() && !Marine->IsCrouchingForCover();
+			WatchFirePose[Cycle] = Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverStanding;
 			LogStep(TEXT("lean out fire done"), FString::Printf(TEXT("t=%.2fs cycle=%d shots=%d lean=%.2f blocked=%d inCover=%d pose=%s"),
 				T, Cycle + 1, WatchFireAmmoBefore[Cycle] - WatchFireAmmoAfter[Cycle], WatchFireLeanEnd[Cycle],
 				WatchFireAllowedEnd[Cycle] ? 0 : 1, WatchFireInCover[Cycle] ? 1 : 0, *Anim->GetCurrentPoseName()));
@@ -716,8 +719,8 @@ void ASRStationCoverTest::TickWatch(APlayerController* PC, const USRCoverCompone
 
 	const float HandGap = (Marine->GetMesh() && Marine->GetMesh()->GetBoneIndex(Weapon->GetWeaponMountBone()) != INDEX_NONE)
 		? FVector::Dist(Weapon->GetWeaponGripLocation(), Marine->GetMesh()->GetSocketLocation(Weapon->GetWeaponMountBone())) : 1000.0f;
-	const bool bSampleOk = IsStandingCoverBody() && Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverCrouching
-		&& CoverComp && CoverComp->IsInCover() && Marine->IsCrouchingForCover() && HandGap < 8.0f;
+	const bool bSampleOk = IsStandingCoverBody() && Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverStanding
+		&& CoverComp && CoverComp->IsInCover() && Marine->IsRaisedCoverStanding() && !Marine->IsCrouchingForCover() && HandGap < 8.0f;
 	bWatchStateOk = bWatchStateOk && bSampleOk;
 	++WatchSamples;
 
@@ -790,18 +793,18 @@ void ASRStationCoverTest::FinishWatch()
 			CoverTop, WatchSamples, WatchTopMin, WatchTopMax, WatchCenterMin, WatchCenterMax,
 			WatchTopMax - CoverTop, WatchTopMin - CoverTop, WatchCenterMax - CoverTop, WatchCenterMin - CoverTop));
 	Check(WatchSamples > 10 && TopRange >= 0.10f && WatchTopTurns >= 2,
-		TEXT("low-ready cover loop moves with the breathing crouch clip"),
+		TEXT("standing cover loop moves with the breathing standing clip"),
 		FString::Printf(TEXT("topRange=%.2f cm centerRange=%.2f cm topTurns=%d samples=%d aimPitch=%.2f..%.2f aimYaw=%.2f..%.2f"),
 			TopRange, CenterRange, WatchTopTurns, WatchSamples,
 			WatchPitchMin, WatchPitchMax, WatchYawMin, WatchYawMax));
 	Check(WatchLoopWraps >= 1 && WatchRestWraps >= 1 && WatchRestWrapStepMax <= 1.0f && WatchRestMaxStepTop <= 1.0f,
-		TEXT("low-ready cover loop repeats without a jump at the loop point"),
+		TEXT("standing cover loop repeats without a jump at the loop point"),
 		FString::Printf(TEXT("wraps=%d restWraps=%d restWrapStep=%.2f cm restMaxStep=%.2f cm restRange=%.2f cm restSamples=%d samples=%d"),
 			WatchLoopWraps, WatchRestWraps, WatchRestWrapStepMax, WatchRestMaxStepTop,
 			WatchRestTopMax - WatchRestTopMin, WatchRestSamples, WatchSamples));
-	Check(bWatchStateOk, TEXT("wall cover holds the low-ready crouch through the watch loop"),
+	Check(bWatchStateOk, TEXT("wall cover holds the raised standing hold through the watch loop"),
 		FString::Printf(TEXT("samples=%d bodyState=%s montage=%s pose=%s"), WatchSamples,
-			*Marine->GetBodyAnimationStateName(), *Marine->GetActiveBodyAnimationName(), TEXT("CoverCrouching")));
+			*Marine->GetBodyAnimationStateName(), *Marine->GetActiveBodyAnimationName(), TEXT("CoverStanding")));
 	// The weapon must stay clear of the cover slab (face, side edges and rim) on every frame:
 	// no box overlap and at least 5 cm of air between the rifle box and the cover box.
 	const bool bClearOk = WatchClearFrames > 0 && WatchOverlapFrames == 0 && WatchClearMin >= 5.0f
@@ -813,11 +816,13 @@ void ASRStationCoverTest::FinishWatch()
 			WatchSamples > 0 ? WatchTopMin - CoverTop : -1.0f, WatchClearFrames > 0 ? WatchBeyondEdgeMax : -99.0f,
 			CoverTop, High ? High->CoverHalfWidth * 2.0f : 0.0f, High ? High->CoverDepth : 0.0f,
 			WatchLeanFrames, WatchLeanMax, WatchOffsetMax, MaxOffset));
-	// Rest keeps the trigger blocked; leaning out past the edge opens it. Both cycles must reach
-	// the edge, fire, and stay in the low-ready crouch pose.
-	const bool bRestOk = bWatchRestTapDone && bWatchRestBlockedBefore && WatchRestAmmoAfter == WatchRestAmmoBefore
-		&& WatchLeanFrames > 0 && WatchLeanOpenFrames > 0 && WatchFinalLean < 0.05f && bWatchFinalBlocked && bWatchFinalInCover;
-	Check(bRestOk, TEXT("rest keeps fire blocked until the lean opens it"),
+	// The raised standing hold fires over the rim at rest without a lean; leaning out past the
+	// edge keeps fire open. Both cycles must reach the edge, fire, and stay in the raised
+	// standing pose.
+	const bool bRestOk = bWatchRestTapDone && !bWatchRestBlockedBefore
+		&& WatchRestAmmoAfter == WatchRestAmmoBefore - 1 && WatchRestLean < 0.05f
+		&& WatchLeanFrames > 0 && WatchLeanOpenFrames > 0 && WatchFinalLean < 0.05f && !bWatchFinalBlocked && bWatchFinalInCover;
+	Check(bRestOk, TEXT("rest fires one round over the rim without a lean"),
 		FString::Printf(TEXT("restBlocked=%d restAmmo=%d/%d restLean=%.2f leanFrames=%d openFrames=%d finalLean=%.2f finalBlocked=%d finalInCover=%d finalOffset=%.0f"),
 			bWatchRestBlockedBefore ? 1 : 0, WatchRestAmmoBefore, WatchRestAmmoAfter, WatchRestLean,
 			WatchLeanFrames, WatchLeanOpenFrames, WatchFinalLean, bWatchFinalBlocked ? 1 : 0, bWatchFinalInCover ? 1 : 0, FinalOffset));
@@ -994,7 +999,7 @@ void ASRStationCoverTest::Tick(float DeltaSeconds)
 	case EPhase::CoverSettle:
 	{
 		const FBox SettleBounds = StationCoverWeaponBounds(Weapon);
-		if (SettleBounds.IsValid && Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverCrouching
+		if (SettleBounds.IsValid && Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverStanding
 			&& CoverComp && CoverComp->IsInCover())
 		{
 			SampledTopMin = FMath::Min(SampledTopMin, SettleBounds.Max.Z);

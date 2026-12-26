@@ -20,10 +20,10 @@ class UPointLightComponent;
  * checks that every cover piece is a live ASRCoverActor with cover slots and that at least
  * one is high cover, then plays the approach with the real keys: the Marine walks forward
  * from the Bridge PlayerStart with W, stops at the high-cover piece and presses the cover
- * key (Space). The Bridge piece is a 150 cm wall: it checks that the Marine holds the low-ready
- * crouch behind it (crouched for cover, crouch cover body animation, weapon behind the face
- * and under the rim, firing blocked until the Marine leans out; a wall is never fired over
- * the top). It then holds a watch loop in cover: the Marine leans out past the right side edge
+ * key (Space). The Bridge piece is a 150 cm wall within the raised limit: it checks that the
+ * Marine holds the raised standing hold behind it (raised for cover, standing cover body
+ * animation, weapon over the rim in the right hand, fire open over the rim and one round
+ * fired at rest without a lean). It then holds a watch loop in cover: the Marine leans out past the right side edge
  * with the real aim and strafe keys (RMB + D), fires with the trigger key (LMB), and slides
  * back to the middle, twice. Every frame samples the weapon box against the cover slab (top
  * and center against the wall rim, separation from the slab, loop position, aim sway, lean)
@@ -98,7 +98,7 @@ protected:
 	float WalkGap = 0.0f;
 	bool bWalkReached = false;
 
-	// Wall cover samples: the low-ready weapon must stay under the rim through the settle.
+	// Wall cover samples: the raised standing weapon must stay over the rim through the settle.
 	float SampledTopMin = TNumericLimits<float>::Max();
 	float SampledTopMax = -TNumericLimits<float>::Max();
 	float SampledCenterMin = TNumericLimits<float>::Max();
@@ -112,7 +112,7 @@ protected:
 	bool bShotDone = false;
 	FString ShotFile;
 
-	// Watch phase: the low-ready crouch hold behind the wall, then two lean-out cycles past
+	// Watch phase: the raised standing hold behind the wall, then two lean-out cycles past
 	// the side edge with aim + strafe and fire, then back to the middle.
 	UPROPERTY()
 	TObjectPtr<ACameraActor> CaptureCamera;
