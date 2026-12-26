@@ -527,13 +527,11 @@ if (third === '--kubold') {
 }
 const helpers = makeHelpers(g);
 console.log('editing', inPath, 'animations', (g.j.animations || []).length);
-let levelHoldFailures = 0;
 for (const anim of g.j.animations || []) {
-  if (!processAnimation(g, helpers, anim, null, false, true, true)) ++levelHoldFailures;
-}
-if (levelHoldFailures) {
-  console.error('shared clip level hold check failed on ' + levelHoldFailures + ' clip(s); output not written');
-  process.exit(1);
+  if (!processAnimation(g, helpers, anim, null, false, true, true)) {
+    console.error('shared clip check failed on ' + anim.name + '; output not written');
+    process.exit(1);
+  }
 }
 saveGlb(g, outPath);
 
