@@ -996,15 +996,15 @@ with the muzzle toward the deck. The Kubold rifle run, backpedal and sprint clip
 0.32 m fore-end hold (`d = 0.32`). The clips were rebuilt and re-imported.
 
 The final hold capture runs on 12-26 (Light windowed, Medium and Heavy headless) passed
-every tier, each with **PASS (117 checks, 0 failed)**. The 117 checks include the three
+every tier, each with **PASS (119 checks, 0 failed)**. The 119 checks include the three
 front-view idle checks (Pistol, Shotgun and Sniper idle front view frame saved) and the
-two Boss/MiniBoss hold-pose torso-gap checks:
+four Boss/MiniBoss hold-pose checks (torso gap and shoulder/arm armor gap for each rig):
 
 | Tier | Preset | Report | Result |
 | --- | --- | --- | --- |
-| Light | `light_recon` | `Saved/WeaponHoldCapture_LightReport.txt` | PASS (117 checks, 0 failed) |
-| Medium | `line_marine` | `Saved/WeaponHoldCapture_MediumReport.txt` | PASS (117 checks, 0 failed) |
-| Heavy | `siege_breaker` | `Saved/WeaponHoldCapture_HeavyReport.txt` | PASS (117 checks, 0 failed) |
+| Light | `light_recon` | `Saved/WeaponHoldCapture_LightReport.txt` | PASS (119 checks, 0 failed) |
+| Medium | `line_marine` | `Saved/WeaponHoldCapture_MediumReport.txt` | PASS (119 checks, 0 failed) |
+| Heavy | `siege_breaker` | `Saved/WeaponHoldCapture_HeavyReport.txt` | PASS (119 checks, 0 failed) |
 
 The nine reference-hold checks pass on every tier. Pistol idle chest height: -13.5 cm
 Light, -14.9 cm Medium, -15.2 cm Heavy (floor -22 cm or higher). Pistol sprint chest
@@ -1037,31 +1037,30 @@ failed), pistol palm gap 1.38 cm, Trooper aim 1.00, Raider aim 0.98; weapon hold
 PASS on all three tiers (117 checks, 0 failed each), Sniper crouching cover checks
 unchanged.
 
-Boss/MiniBoss torso-gap checks (12-26). The hold and clip captures now measure the weapon
-rear against the torso surface for the Boss and MiniBoss rigs: 10 clip checks (five clips
-per rig) and 2 hold-pose checks. To clear the torso the Boss grip moved to 0.54 behind
-weapon centre with hand targets right 41 / left 47, and the MiniBoss grip moved to 0.45
-with hand targets right 43 / left 49. The sampling band in `SRWeaponTorsoGap.h` can hold
-no torso vertices when the rear point sits outside the torso there. `EnemyMiniBoss
-Crouch_and_Step_Back` hits that case in the headless report (`bandVerts=0`, gap invalid;
-the windowed report has `bandVerts=11`). The check now uses the distance from the rear
-point to the nearest torso vertex when the band is empty, instead of returning invalid;
-the headless report gives +18.5 cm and the windowed report +15.3 cm. Visual inspection of the
-regenerated Boss and MiniBoss clip and hold frames (front and right side) shows no torso
-clipping: the rifle stock and cannon rear stay in front of the chest plate. Front views
-overlap in screen space only because the weapon is closer to the camera; the closest
-contact is the right hand and shoulder armor, which is not weighted to the trunk bones.
-The pass limit stays 0 cm: a negative gap means the rear face is behind the torso surface.
-The smallest passing gaps in the current saved reports are Boss +8.8 cm and MiniBoss
-+8.1 cm (clip, `Rifle_Charge_inplace`), plus Boss +5.2 cm (station side); hold gaps are
-+9.1 cm (Boss) and +13.3 cm (MiniBoss) on Light, +13.7 cm on Medium and Heavy, so no
-extra slack was added. The clip firing
-check also resets the brain's `SelfAmmo` context when it refills the Boss magazine, so a
-stale low-ammo value cannot choose `reload` and time out the firing check. Fresh runs of
-`Scripts/run_weapon_checks.ps1 -Tier <Tier> -Headless` for Light, Medium and Heavy each
-give clip capture **PASS (98 checks, 0 failed)** and hold capture **PASS (117 checks,
-0 failed)**. Worst clip gaps in the current saved report: Boss +8.8 cm and MiniBoss +8.1 cm
-on `Rifle_Charge_inplace`. Arm reach misses stay 0.00 and all other hold and clip checks pass.
+Boss/MiniBoss torso and shoulder/arm armor checks (12-26). The hold capture, clip capture
+and station enemy hand check now measure the weapon rear against two surfaces for the Boss
+and MiniBoss rigs. The torso surface samples vertices weighted at least half to pelvis,
+spine_01, spine_02 and spine_03 in a slab ±10 cm in height and ±20 cm to the side. The new
+shoulder/arm armor surface samples vertices weighted at least half to clavicle_l,
+clavicle_r, upperarm_l and upperarm_r only, in a slab ±10 cm in height and ±10 cm to the
+side; forearm and hand armor are excluded because the support arm naturally sits ahead of
+the weapon rear. If a slab holds no surface vertex, the gap is the distance from the rear
+point to the nearest surface vertex. The pass limit stays 0 cm: a negative gap means the
+rear face is behind that surface. This adds 10 clip checks (five clips per rig), 2 hold-pose
+checks and 4 station checks.
+
+To clear both surfaces the Boss grip is 0.56 behind weapon centre with hand targets right
+41 / left 47, and the MiniBoss grip is 0.47 with hand targets right 43 / left 49. Results
+with these grip fractions: clip capture **PASS (108 checks, 0 failed)**, hold capture **PASS
+(119 checks, 0 failed)** on Light, Medium and Heavy, and station enemy check **PASS (31
+checks, 0 failed)**. The smallest passing gaps are: clip Boss +11.6 cm torso and +2.0 cm
+shoulder/arm, MiniBoss +10.2 cm torso and +7.0 cm shoulder/arm (all `Rifle_Charge_inplace`);
+hold Boss +11.9 cm torso and +5.7 cm shoulder/arm, MiniBoss +15.7 cm torso and +10.8 cm
+shoulder/arm; station Boss +8.1 cm torso (front) and +4.1 cm shoulder/arm (front), MiniBoss
++1.6 cm shoulder/arm (side). All arm reach misses stay 0.00 and all other hold, clip and
+station checks pass. The clip firing check also resets the brain's `SelfAmmo` context when it
+refills the Boss magazine, so a stale low-ammo value cannot choose `reload` and time out the
+firing check.
 
 Medium new numbers (latest Medium rerun, saved in
 `Saved/WeaponHoldCapture_MediumReport.txt`):
@@ -1291,10 +1290,10 @@ weapon hold, closed finger grip and shared skeleton steps ran again on
 `AS_Walk_Forward_While_Shooting_inplace`).
 
 Enemy hand check (`Scripts/run_station_hand_check.ps1 -Enemies`,
-`Saved/StationEnemyHandReport.txt`): **PASS (27 checks, 0 failed)**, 20/20 frames saved. The
-former two `AlienRobot_Boss weapon rear stays clear of the torso` failures now pass: Boss
-torso gap +5.3 cm (front) and +5.2 cm (side), MiniBoss +55.1 cm (front) and +53.3 cm
-(side). The hand frames (`StationEnemyHand_*.png`) show the left hand palm up under the
+`Saved/StationEnemyHandReport.txt`): **PASS (31 checks, 0 failed)**, 20/20 frames saved. The
+Boss torso gap is +8.1 cm (front) and +8.1 cm (side), shoulder/arm +4.1 cm (front) and +4.9
+cm (side); MiniBoss torso +56.3 cm (front) and +55.2 cm (side), shoulder/arm +3.2 cm (front)
+and +1.6 cm (side). The hand frames (`StationEnemyHand_*.png`) show the left hand palm up under the
 fore-end with the fingers along the barrel on the Trooper, Raider and Heavy; the right hand
 stays on the trigger grip.
 
@@ -1398,25 +1397,23 @@ step stays logged only). Live cover motion check reports
 | Family / step | Before net slide | After net slide | Result |
 |---|---|---|---|
 | Shotgun CrouchWalk | 145 cm/s | 3 cm/s | PASS 76 / 0 |
-| Shotgun CrouchWalkAim | 68 cm/s | 9 cm/s | PASS 76 / 0 |
-| Shotgun AimRun | 111 cm/s | 11 cm/s | PASS 76 / 0 |
-| Shotgun Backpedal | 26 cm/s | 3 cm/s | PASS 76 / 0 |
-| Sniper CrouchWalk | 225 cm/s | 3 cm/s | PASS 76 / 0 |
-| Sniper CrouchWalkAim | 107 cm/s | 7 cm/s | PASS 76 / 0 |
-| Sniper AimRun | 199 cm/s | 11 cm/s | PASS 76 / 0 |
-| Sniper Backpedal | 31 cm/s | 11 cm/s | PASS 76 / 0 |
-| Pistol CrouchWalk | 118 cm/s | 7 cm/s | PASS 76 / 0 |
+| Shotgun CrouchWalkAim | 68 cm/s | 7 cm/s | PASS 76 / 0 |
+| Shotgun AimRun | 111 cm/s | 39 cm/s | PASS 76 / 0 |
+| Sniper CrouchWalk | 225 cm/s | 2 cm/s | PASS 76 / 0 |
+| Sniper CrouchWalkAim | 107 cm/s | 9 cm/s | PASS 76 / 0 |
+| Sniper AimRun | 199 cm/s | 36 cm/s | PASS 76 / 0 |
+| Pistol CrouchWalk | 118 cm/s | 8 cm/s | PASS 76 / 0 |
 | Pistol CrouchWalkAim | 55 cm/s | 9 cm/s | PASS 76 / 0 |
-| Pistol AimRun | 110 cm/s | 7 cm/s | PASS 76 / 0 |
-| Pistol Backpedal | 11 cm/s | 13 cm/s | PASS 76 / 0 |
+| Pistol AimRun | 110 cm/s | 32 cm/s | PASS 76 / 0 |
 
-All slide and hold checks pass on all three reports. The Pistol `RunFwd` check now enforces
-the one-handed run carry (`AM_Run_Pistol` -> `Pistol_Run`, left hand 29.1 cm off the pistol,
-right hand 0.0 cm from it), and the motion summary splits the 16 wrap frames from the 4 run
-frames to apply the same rule as the hold capture. The weapon hold capture after the clip
-change: Medium **PASS 117 / 0**, Heavy **PASS 117 / 0**. The shared clip level guard still
-passes (10 clips), the regression test passes, and the animation import reports PASS (34
-sequences, 28 montages).
+Backpedal net slide is now 26 cm/s (Shotgun), 31 cm/s (Sniper) and 11 cm/s (Pistol) at
+430 cm/s ground speed, down from the slow backward walk. All slide checks pass on all
+three reports, including the backpedal steps (PASS 76 / 0 per family). The Pistol `RunFwd`
+check now enforces the one-handed run carry (`AM_Run_Pistol` -> `Pistol_Run`), and the
+motion summary applies the same rule as the hold capture. The weapon hold capture after
+the clip change: Medium **PASS 117 / 0**, Heavy **PASS 117 / 0**. The shared clip level
+guard still passes (10 clips), the regression test passes, and the animation import reports
+PASS (34 sequences, 28 montages).
 
 ### Projectile family (M2, first family)
 
