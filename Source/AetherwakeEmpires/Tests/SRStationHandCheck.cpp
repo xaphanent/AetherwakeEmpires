@@ -1,0 +1,1006 @@
+#include "Tests/SRStationHandCheck.h"
+
+#include "Tests/SRTestInput.h"
+#include "Tests/SRTestMarineCharacter.h"
+#include "Tests/SRWeaponTorsoGap.h"
+
+#include "AI/SREnemyCharacter.h"
+#include "AetherwakeEmpires.h"
+#include "Animation/AnimMontage.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/Controller.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Player/SRMarineCharacter.h"
+#include "Rendering/SkeletalMeshLODRenderData.h"
+#include "Rendering/SkeletalMeshRenderData.h"
+#include "Rendering/SkinWeightVertexBuffer.h"
+#include "Station/SRStationGenerator.h"
+#include "Weapons/SRWeaponAnimComponent.h"
+#include "Weapons/SRWeaponBase.h"
+#include "UnrealClient.h"
+
+namespace
+{
+	FTransform SRHandRefBoneComponentSpace(const FReferenceSkeleton& Ref, int32 BoneIndex)
+	{
+		TArray<FTransform> Chain;
+		for (int32 Index = BoneIndex; Index != INDEX_NONE; Index = Ref.GetParentIndex(Index))
+		{
+			Chain.Add(Ref.GetRefBonePose()[Index]);
+		}
+		FTransform Result = FTransform::Identity;
+		for (int32 Index = Chain.Num() - 1; Index >= 0; --Index)
+		{
+			Result = Result * Chain[Index];
+		}
+		return Result;
+	}
+
+	// Finger names in the order used by the per-finger arrays: thumb, index, middle, ring,
+	// pinky.
+	const TCHAR* const SRFingerBones[5] = { TEXT("thumb"), TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky") };
+	// A closed finger bends at its middle joint (between the second and third phalanx
+	// segments) by at least this many degrees. A straight or spread finger stays near
+	// 0-20 degrees; the closed grip in the Meshy clips measures 95-106 degrees on the four
+	// fingers that wrap the weapon.
+	const float SRFingerClosedBendDeg = 80.0f;
+
+	struct FSRFingerGrip
+	{
+		// Angle in degrees between the second and third phalanx segment of each finger.
+		float Bend[5] = {};
+		// Wrist-to-fingertip length in the current pose and in the reference pose, in cm, and
+		// their ratio. The ratio was the old single-finger "curl" value: it divides by a
+		// rest-pose length, so it is printed for reference only and not used for a check.
+		float DistCm[5] = {};
+		float RestCm[5] = {};
+		float Curl[5] = {};
+	};
+
+	// Measures every finger from bone positions. A missing bone stays at zero bend, which
+	// fails the grip check.
+	void SRHandMeasureGrip(const USkeletalMeshComponent* Mesh, const TCHAR* Side, FSRFingerGrip& Out)
+	{
+		Out = FSRFingerGrip();
+		const USkeletalMesh* SkinnedMesh = Mesh ? Mesh->GetSkeletalMeshAsset() : nullptr;
+		const FName WristBone(*FString::Printf(TEXT("hand_%s"), Side));
+		if (!Mesh || !SkinnedMesh || Mesh->GetBoneIndex(WristBone) == INDEX_NONE)
+		{
+			return;
+		}
+		const FTransform ToComponent = Mesh->GetComponentTransform().Inverse();
+		auto ComponentPos = [Mesh, &ToComponent](const FName& Bone)
+		{
+			return ToComponent.TransformPosition(Mesh->GetBoneLocation(Bone, EBoneSpaces::WorldSpace));
+		};
+		const FVector Wrist = ComponentPos(WristBone);
+		const FReferenceSkeleton& Ref = SkinnedMesh->GetRefSkeleton();
+		const int32 WristRefIndex = Ref.FindBoneIndex(WristBone);
+		const FVector WristRest = WristRefIndex != INDEX_NONE
+			? SRHandRefBoneComponentSpace(Ref, WristRefIndex).GetLocation() : Wrist;
+		for (int32 Finger = 0; Finger < 5; ++Finger)
+		{
+			const FName BaseBone(*FString::Printf(TEXT("%s_01_%s"), SRFingerBones[Finger], Side));
+			const FName MidBone(*FString::Printf(TEXT("%s_02_%s"), SRFingerBones[Finger], Side));
+			const FName TipBone(*FString::Printf(TEXT("%s_03_%s"), SRFingerBones[Finger], Side));
+			if (Mesh->GetBoneIndex(BaseBone) == INDEX_NONE || Mesh->GetBoneIndex(MidBone) == INDEX_NONE
+				|| Mesh->GetBoneIndex(TipBone) == INDEX_NONE)
+			{
+				continue;
+			}
+			const FVector Base = ComponentPos(BaseBone);
+			const FVector Mid = ComponentPos(MidBone);
+			const FVector Tip = ComponentPos(TipBone);
+			FVector Upper = Mid - Base;
+			FVector Lower = Tip - Mid;
+			if (!Upper.Normalize() || !Lower.Normalize())
+			{
+				continue;
+			}
+			Out.Bend[Finger] = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Upper, Lower), -1.0f, 1.0f)));
+			Out.DistCm[Finger] = FVector::Dist(Tip, Wrist);
+			const int32 TipRefIndex = Ref.FindBoneIndex(TipBone);
+			if (WristRefIndex != INDEX_NONE && TipRefIndex != INDEX_NONE)
+			{
+				Out.RestCm[Finger] = FVector::Dist(SRHandRefBoneComponentSpace(Ref, TipRefIndex).GetLocation(), WristRest);
+				Out.Curl[Finger] = Out.RestCm[Finger] > KINDA_SMALL_NUMBER ? Out.DistCm[Finger] / Out.RestCm[Finger] : 10.0f;
+			}
+		}
+	}
+
+	FString SRFingerBendText(const float Bend[5])
+	{
+		FString Text;
+		const TCHAR* const Labels[5] = { TEXT("t"), TEXT("i"), TEXT("m"), TEXT("r"), TEXT("p") };
+		for (int32 Finger = 0; Finger < 5; ++Finger)
+		{
+			Text += FString::Printf(TEXT("%s%s=%.0f"), Finger ? TEXT(" ") : TEXT(""), Labels[Finger], Bend[Finger]);
+		}
+		return Text;
+	}
+
+	FString SRFingerMeasureText(const FSRFingerGrip& Grip)
+	{
+		FString Text;
+		const TCHAR* const Labels[5] = { TEXT("t"), TEXT("i"), TEXT("m"), TEXT("r"), TEXT("p") };
+		for (int32 Finger = 0; Finger < 5; ++Finger)
+		{
+			Text += FString::Printf(TEXT("%s%s %.1f cm tip-wrist, %.1f cm rest, ratio %.2f"),
+				Finger ? TEXT("; ") : TEXT(""), Labels[Finger], Grip.DistCm[Finger], Grip.RestCm[Finger], Grip.Curl[Finger]);
+		}
+		return Text;
+	}
+
+	// Smallest bend of the four fingers that wrap the rifle (index, middle, ring, pinky).
+	// The thumb lies along the side of the grip and its tip-to-wrist distance does not
+	// shrink when it folds, so it is printed but not part of the pass limit.
+	float SRHandGripBend(const float Bend[5])
+	{
+		return FMath::Min(FMath::Min(Bend[1], Bend[2]), FMath::Min(Bend[3], Bend[4]));
+	}
+
+	FBox SRHandCheckWeaponBounds(const ASRWeaponBase* Weapon)
+	{
+		FBox Bounds(ForceInit);
+		if (!Weapon)
+		{
+			return Bounds;
+		}
+		TArray<UStaticMeshComponent*> Meshes;
+		Weapon->GetComponents(Meshes);
+		for (const UStaticMeshComponent* Mesh : Meshes)
+		{
+			if (Mesh && Mesh->IsVisible() && Mesh->GetStaticMesh())
+			{
+				Bounds += Mesh->Bounds.GetBox();
+			}
+		}
+		return Bounds;
+	}
+
+}
+
+ASRStationHandCheck::ASRStationHandCheck()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickInterval = 0.0f;
+}
+
+APlayerController* ASRStationHandCheck::GetPC() const
+{
+	return Marine.IsValid() ? Cast<APlayerController>(Marine->GetController()) : nullptr;
+}
+
+void ASRStationHandCheck::SetKey(const FKey& Key, bool bDown)
+{
+	if (!Key.IsValid() || bDown == DownKeys.Contains(Key))
+	{
+		return;
+	}
+	APlayerController* PC = GetPC();
+	if (!PC)
+	{
+		return;
+	}
+	SRTestInput::SendKey(PC, Key, bDown);
+	if (bDown)
+	{
+		DownKeys.Add(Key);
+	}
+	else
+	{
+		DownKeys.Remove(Key);
+	}
+}
+
+void ASRStationHandCheck::ReleaseAllInput()
+{
+	for (const FKey& Key : DownKeys)
+	{
+		if (APlayerController* PC = GetPC())
+		{
+			SRTestInput::SendKey(PC, Key, false);
+		}
+	}
+	DownKeys.Reset();
+}
+
+FVector ASRStationHandCheck::HandLocation(const FName& Bone) const
+{
+	const USkeletalMeshComponent* Mesh = Marine.IsValid() ? Marine->GetMesh() : nullptr;
+	if (!Mesh || Mesh->GetBoneIndex(Bone) == INDEX_NONE)
+	{
+		return Marine.IsValid() ? Marine->GetActorLocation() : FVector::ZeroVector;
+	}
+	return Mesh->GetBoneLocation(Bone, EBoneSpaces::WorldSpace);
+}
+
+FString ASRStationHandCheck::ShotPath(const FString& FileName) const
+{
+	return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / FileName);
+}
+
+void ASRStationHandCheck::LogStep(const FString& Step, const FString& Detail)
+{
+	const FString Line = FString::Printf(TEXT("STEP  %-34s %s"), *Step, *Detail);
+	Results.Add(Line);
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationHandCheck] %s"), *Line);
+}
+
+void ASRStationHandCheck::Check(bool bCondition, const FString& Step, const FString& Detail)
+{
+	++Checks;
+	if (!bCondition)
+	{
+		++Failures;
+	}
+	const FString Line = FString::Printf(TEXT("%s  %-46s %s"), bCondition ? TEXT("PASS") : TEXT("FAIL"), *Step, *Detail);
+	Results.Add(Line);
+	if (bCondition)
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationHandCheck] %s"), *Line);
+	}
+	else
+	{
+		UE_LOG(LogAetherwakeEmpires, Error, TEXT("[StationHandCheck] %s"), *Line);
+	}
+}
+
+void ASRStationHandCheck::ApplyMode(const FShotRow& Shot)
+{
+	APlayerController* PC = GetPC();
+	if (!PC || !Marine.IsValid())
+	{
+		return;
+	}
+	ReleaseAllInput();
+	SetKey(EKeys::RightMouseButton, Shot.bAim);
+	SetKey(EKeys::W, Shot.bWalk);
+	if (Shot.bFire)
+	{
+		const ASRWeaponBase* Weapon = Marine->GetEquippedWeapon();
+		AmmoBeforeFire = Weapon ? Weapon->GetCurrentAmmo() : 0;
+		bSampleFiring = false;
+		FiredAtSample = 0;
+	}
+	SetKey(EKeys::LeftMouseButton, Shot.bFire);
+	if (Shot.bWalk)
+	{
+		WalkStart = Marine->GetActorLocation();
+		WalkDistance = 0.0f;
+	}
+	if (Shot.Cam == ECam::Play)
+	{
+		// Back to the normal play camera on the Marine.
+		PC->SetViewTarget(Marine.Get());
+		return;
+	}
+	if (!CaptureCamera)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		CaptureCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(),
+			Marine->GetActorTransform(), Params);
+	}
+	PlaceCamera(Shot);
+	if (CaptureCamera)
+	{
+		PC->SetViewTarget(CaptureCamera);
+	}
+}
+
+UPointLightComponent* ASRStationHandCheck::EnsureCaptureLight()
+{
+	if (!CaptureLight)
+	{
+		CaptureLight = NewObject<UPointLightComponent>(this, TEXT("EnemyHandCaptureLight"));
+		CaptureLight->SetMobility(EComponentMobility::Movable);
+		CaptureLight->SetIntensityUnits(ELightUnits::Candelas);
+		CaptureLight->SetAttenuationRadius(1500.0f);
+		CaptureLight->SetSourceRadius(12.0f);
+		CaptureLight->SetCastShadows(false);
+		CaptureLight->RegisterComponent();
+	}
+	return CaptureLight;
+}
+
+void ASRStationHandCheck::PlaceCamera(const FShotRow& Shot)
+{
+	if (Shot.Cam == ECam::Play || !CaptureCamera || !Marine.IsValid())
+	{
+		return;
+	}
+	const FVector Forward = Marine->GetActorForwardVector();
+	const FVector Right = Marine->GetActorRightVector();
+	const FVector Up = Marine->GetActorUpVector();
+	const FVector HandR = HandLocation(TEXT("hand_r"));
+	FVector CamPos;
+	FVector Target;
+	float Fov = 42.0f;
+	const FVector HandL = HandLocation(TEXT("hand_l"));
+	if (Shot.Cam == ECam::TriggerFront)
+	{
+		// Right trigger hand from the right side, level with the box: the camera looks at the
+		// back of the hand and the fingers that wrap around the rear of the rifle body. It sits
+		// a little ahead of the hand so the shoulder and upper-arm armor behind the hand do not
+		// sit between the camera and the hand.
+		Target = HandR + Forward * 2.0f - Up * 2.0f;
+		CamPos = HandR + Right * 84.0f + Forward * 34.0f + Up * 20.0f;
+		Fov = 30.0f;
+	}
+	else if (Shot.Cam == ECam::SupportFront)
+	{
+		// Left support hand from the front-left.
+		Target = HandL;
+		CamPos = HandL + Forward * 48.0f - Right * 34.0f + Up * 10.0f;
+		Fov = 28.0f;
+	}
+	else
+	{
+		// Upper body, rifle and both hands from the side or from the right-front.
+		const FBox Bounds = SRHandCheckWeaponBounds(Marine->GetEquippedWeapon());
+		const FVector Center = Bounds.IsValid ? Bounds.GetCenter() : HandR + Forward * 20.0f;
+		Target = Center + Up * 8.0f;
+		if (Shot.Cam == ECam::Side)
+		{
+			CamPos = Target + Right * 150.0f + Forward * 25.0f + Up * 30.0f;
+		}
+		else
+		{
+			CamPos = Target + Forward * 140.0f + Right * 70.0f + Up * 25.0f;
+		}
+		Fov = 38.0f;
+	}
+	CaptureCamera->SetActorLocationAndRotation(CamPos, (Target - CamPos).Rotation());
+	CaptureCamera->GetCameraComponent()->SetFieldOfView(Fov);
+	// Capture light for the hand closeups only (a camera flash stands in for a key light
+	// on the side of the rifle that the helmet lamp does not reach).
+	const bool bHandCloseup = Shot.Cam == ECam::TriggerFront || Shot.Cam == ECam::SupportFront;
+	if (UPointLightComponent* Light = EnsureCaptureLight())
+	{
+		if (bHandCloseup)
+		{
+			const float Dist = FMath::Max(30.0f, static_cast<float>(FVector::Dist(CamPos, Target)));
+			Light->SetWorldLocation(CamPos + FVector(0.0f, 0.0f, 6.0f));
+			Light->SetAttenuationRadius(400.0f);
+			Light->SetIntensity(0.0006f * Dist * Dist);
+			Light->SetVisibility(true);
+		}
+		else
+		{
+			Light->SetVisibility(false);
+		}
+	}
+}
+
+void ASRStationHandCheck::RequestShot(const FString& FileName)
+{
+	bShotRequested = true;
+	ShotFile = FileName;
+	ShotRequestTime = TotalTime;
+	if (!GEngine || !GEngine->GameViewport)
+	{
+		return;
+	}
+	FScreenshotRequest::RequestScreenshot(ShotPath(FileName), false, false);
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationHandCheck] frame requested at %.2f s to %s"),
+		TotalTime, *ShotPath(FileName));
+}
+
+bool ASRStationHandCheck::ShotFinished() const
+{
+	return bShotRequested && !FScreenshotRequest::IsScreenshotRequested();
+}
+
+FString ASRStationHandCheck::SampleDetail(const FShotRow& Shot) const
+{
+	const ASRWeaponBase* Weapon = Marine.IsValid() ? Marine->GetEquippedWeapon() : nullptr;
+	const USRWeaponAnimComponent* Anim = Weapon ? Weapon->GetWeaponAnim() : nullptr;
+	const UAnimMontage* Montage = Marine.IsValid() ? Marine->GetActiveBodyAnimationMontage() : nullptr;
+	const FVector HandR = HandLocation(TEXT("hand_r"));
+	const FVector HandL = HandLocation(TEXT("hand_l"));
+	const float HandGap = FVector::Dist(HandR, HandL);
+	FSRFingerGrip RightGrip, LeftGrip;
+	SRHandMeasureGrip(Marine.IsValid() ? Marine->GetMesh() : nullptr, TEXT("r"), RightGrip);
+	SRHandMeasureGrip(Marine.IsValid() ? Marine->GetMesh() : nullptr, TEXT("l"), LeftGrip);
+	const TCHAR* CamName = TEXT("play camera");
+	switch (Shot.Cam)
+	{
+	case ECam::Play: CamName = TEXT("play camera"); break;
+	case ECam::Side: CamName = TEXT("side view"); break;
+	case ECam::FrontRight: CamName = TEXT("front-right view"); break;
+	case ECam::TriggerFront: CamName = TEXT("trigger hand right-rear view"); break;
+	case ECam::SupportFront: CamName = TEXT("support hand front-left view"); break;
+	default: break;
+	}
+	return FString::Printf(
+		TEXT("camera=\"%s\" pose=%s montage=%s family=%s aiming=%d firing=%d weapon=%s ammo=%d/%d fired=%d handGap=%.1f cm rBend[%s] lBend[%s] moved=%.0f cm"),
+		CamName,
+		Anim ? *Anim->GetCurrentPoseName() : TEXT("none"),
+		Montage ? *Montage->GetName() : TEXT("none"),
+		Marine.IsValid() ? *Marine->GetBodyAnimationFamilyName() : TEXT("none"),
+		Marine.IsValid() && Marine->IsAiming() ? 1 : 0,
+		Weapon && Weapon->IsFiring() ? 1 : 0,
+		Weapon ? *Weapon->GetName() : TEXT("none"),
+		Weapon ? Weapon->GetCurrentAmmo() : 0,
+		Weapon ? Weapon->GetMagazineSize() : 0,
+		Shot.bFire ? FMath::Max(0, AmmoBeforeFire - (Weapon ? Weapon->GetCurrentAmmo() : 0)) : 0,
+		HandGap,
+		*SRFingerBendText(RightGrip.Bend),
+		*SRFingerBendText(LeftGrip.Bend),
+		Shot.bWalk ? FVector::Dist2D(Marine->GetActorLocation(), WalkStart) : 0.0f);
+}
+
+void ASRStationHandCheck::SampleHandFingers(bool bFiring)
+{
+	const USkeletalMeshComponent* Mesh = Marine.IsValid() ? Marine->GetMesh() : nullptr;
+	if (!Mesh)
+	{
+		return;
+	}
+	FSRFingerGrip RightGrip, LeftGrip;
+	SRHandMeasureGrip(Mesh, TEXT("r"), RightGrip);
+	SRHandMeasureGrip(Mesh, TEXT("l"), LeftGrip);
+	if (!bHandMeasureLogged)
+	{
+		bHandMeasureLogged = true;
+		LogStep(TEXT("finger measure"), FString::Printf(TEXT("right: %s | left: %s"), *SRFingerMeasureText(RightGrip), *SRFingerMeasureText(LeftGrip)));
+	}
+	for (int32 Finger = 0; Finger < 5; ++Finger)
+	{
+		MinFingerBend[0][Finger] = FMath::Min(MinFingerBend[0][Finger], RightGrip.Bend[Finger]);
+		MinFingerBend[1][Finger] = FMath::Min(MinFingerBend[1][Finger], LeftGrip.Bend[Finger]);
+		if (bFiring)
+		{
+			FireMinFingerBend[0][Finger] = FMath::Min(FireMinFingerBend[0][Finger], RightGrip.Bend[Finger]);
+			FireMinFingerBend[1][Finger] = FMath::Min(FireMinFingerBend[1][Finger], LeftGrip.Bend[Finger]);
+		}
+	}
+}
+
+FString ASRStationHandCheck::EnemyHandDetail(const ASREnemyCharacter* Enemy) const
+{
+	if (!Enemy)
+	{
+		return TEXT("enemy=missing");
+	}
+	const USkeletalMeshComponent* Mesh = Enemy->GetEnemySkeletalMesh();
+	const ASRWeaponBase* EnemyWeapon = Enemy->GetEnemyWeapon();
+	const USkeletalMesh* Skinned = Mesh ? Mesh->GetSkeletalMeshAsset() : nullptr;
+	const FVector HandR = (Mesh && Mesh->GetBoneIndex(FName(TEXT("hand_r"))) != INDEX_NONE)
+		? Mesh->GetBoneLocation(FName(TEXT("hand_r")), EBoneSpaces::WorldSpace) : Enemy->GetActorLocation();
+	const FVector HandL = (Mesh && Mesh->GetBoneIndex(FName(TEXT("hand_l"))) != INDEX_NONE)
+		? Mesh->GetBoneLocation(FName(TEXT("hand_l")), EBoneSpaces::WorldSpace) : HandR;
+	const float Radius = Mesh ? static_cast<float>(Mesh->Bounds.SphereRadius) : 0.0f;
+	FSRFingerGrip RightGrip, LeftGrip;
+	SRHandMeasureGrip(Mesh, TEXT("r"), RightGrip);
+	SRHandMeasureGrip(Mesh, TEXT("l"), LeftGrip);
+	return FString::Printf(TEXT("archetype=%d mesh=%s weapon=%s handGap=%.1f cm rBend[%s] lBend[%s] radius=%.0f"),
+		static_cast<int32>(Enemy->GetEnemyArchetype()), Skinned ? *Skinned->GetName() : TEXT("none"),
+		EnemyWeapon ? *EnemyWeapon->GetName() : TEXT("none"), FVector::Dist(HandR, HandL),
+		*SRFingerBendText(RightGrip.Bend), *SRFingerBendText(LeftGrip.Bend), Radius);
+}
+
+void ASRStationHandCheck::PlaceEnemyCamera(ASREnemyCharacter* Enemy, int32 ViewIndex)
+{
+	if (!Enemy || !Marine.IsValid())
+	{
+		return;
+	}
+	APlayerController* PC = GetPC();
+	if (!CaptureCamera)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		CaptureCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(),
+			Enemy->GetActorTransform(), Params);
+	}
+	if (!CaptureCamera || !PC)
+	{
+		return;
+	}
+	const USkeletalMeshComponent* Mesh = Enemy->GetEnemySkeletalMesh();
+	FVector Focus = Enemy->GetActorLocation() + FVector(0.0f, 0.0f, 115.0f);
+	if (Mesh && Mesh->GetBoneIndex(FName(TEXT("hand_r"))) != INDEX_NONE)
+	{
+		const FVector HandR = Mesh->GetBoneLocation(FName(TEXT("hand_r")), EBoneSpaces::WorldSpace);
+		const FVector HandL = Mesh->GetBoneIndex(FName(TEXT("hand_l"))) != INDEX_NONE
+			? Mesh->GetBoneLocation(FName(TEXT("hand_l")), EBoneSpaces::WorldSpace) : HandR;
+		Focus = (HandR + HandL) * 0.5f;
+	}
+	const FVector Forward = Enemy->GetActorForwardVector();
+	const FVector Side = Enemy->GetActorRightVector();
+	const float RigRadius = Mesh ? FMath::Max(100.0f, static_cast<float>(Mesh->Bounds.SphereRadius)) : 110.0f;
+	EnsureCaptureLight();
+	// Front-right three-quarter view (whole upper body), then a closer right-side view
+	// from the weapon-hand side, where bulky shoulder armor does not hide the hands.
+	const float Dist = ViewIndex == 0 ? FMath::Max(230.0f, RigRadius * 2.0f) : FMath::Max(150.0f, RigRadius * 1.35f);
+	const FVector Offset = ViewIndex == 0
+		? Forward * Dist + Side * (Dist * 0.24f) + FVector(0.0f, 0.0f, Dist * 0.13f)
+		: Side * (Dist * 0.92f) + Forward * (Dist * 0.22f) + FVector(0.0f, 0.0f, Dist * 0.10f);
+	const FVector CamPos = Focus + Offset;
+	CaptureCamera->SetActorLocationAndRotation(CamPos, (Focus - CamPos).Rotation());
+	UCameraComponent* Cam = CaptureCamera->GetCameraComponent();
+	Cam->SetFieldOfView(ViewIndex == 0 ? 40.0f : 36.0f);
+	// Fixed exposure for the closeup, matched to the camera light below so the dark
+	// station and the eye adaptation do not wash out the frame.
+	FPostProcessSettings& PostProcess = Cam->PostProcessSettings;
+	PostProcess.bOverride_AutoExposureMinBrightness = true;
+	PostProcess.bOverride_AutoExposureMaxBrightness = true;
+	PostProcess.AutoExposureMinBrightness = 6.3f;
+	PostProcess.AutoExposureMaxBrightness = 6.3f;
+	Cam->PostProcessBlendWeight = 1.0f;
+	// A flash-style light on the camera keeps the closeup lit like a camera flash.
+	if (CaptureLight)
+	{
+		CaptureLight->SetWorldLocation(CamPos + FVector(0.0f, 0.0f, 28.0f));
+		// Keep the light on the subject about the same at any camera distance (about 120 lux).
+		CaptureLight->SetIntensity(0.012f * Dist * Dist);
+	}
+	PC->SetViewTarget(CaptureCamera);
+}
+
+void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
+{
+	static const TCHAR* const ArchetypeLabels[] = {
+		TEXT("AlienRobot_Trooper"), TEXT("Pirate_Raider"), TEXT("AlienRobot_Marksman"), TEXT("Pirate_Gunner"),
+		TEXT("AlienRobot_Drone"), TEXT("Pirate_Brute"), TEXT("AlienRobot_Heavy"), TEXT("Pirate_Captain"),
+		TEXT("AlienRobot_MiniBoss"), TEXT("AlienRobot_Boss")
+	};
+	const int32 LabelCount = UE_ARRAY_COUNT(ArchetypeLabels);
+	switch (EnemyState)
+	{
+	case 0:
+	{
+		if (bEnemyKeyDown && TotalTime >= EnemyKeyReleaseTime)
+		{
+			SRTestInput::SendKey(PC, EKeys::T, false);
+			bEnemyKeyDown = false;
+			EnemyNextPressTime = TotalTime + 0.07f;
+		}
+		// A new press needs the release handled in an earlier tick, or the input action
+		// does not see a new Started event.
+		if (!bEnemyKeyDown && EnemyPressCount < SpawnPresses && PhaseTime >= 0.2f && TotalTime >= EnemyNextPressTime)
+		{
+			SRTestInput::SendKey(PC, EKeys::T, true);
+			bEnemyKeyDown = true;
+			EnemyKeyReleaseTime = TotalTime + 0.03f;
+			++EnemyPressCount;
+			LogStep(TEXT("spawn key"), FString::Printf(TEXT("T press %d/%d"), EnemyPressCount, SpawnPresses));
+		}
+		if (EnemyPressCount >= SpawnPresses && !bEnemyKeyDown)
+		{
+			EnemyState = 1;
+			PhaseTime = 0.0f;
+		}
+		break;
+	}
+	case 1:
+	{
+		if (PhaseTime < 1.0f)
+		{
+			break;
+		}
+		Enemies.Reset();
+		for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
+		{
+			Enemies.Add(*It);
+		}
+		Enemies.Sort([](const TWeakObjectPtr<ASREnemyCharacter>& A, const TWeakObjectPtr<ASREnemyCharacter>& B)
+		{
+			return A.IsValid() && B.IsValid()
+				&& static_cast<int32>(A->GetEnemyArchetype()) < static_cast<int32>(B->GetEnemyArchetype());
+		});
+		Check(Enemies.Num() == SpawnPresses, TEXT("T key spawns the station enemies in normal play"),
+			FString::Printf(TEXT("spawned=%d presses=%d"), Enemies.Num(), SpawnPresses));
+		for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : Enemies)
+		{
+			if (const ASREnemyCharacter* Enemy = EnemyPtr.Get())
+			{
+				LogStep(TEXT("enemy"), FString::Printf(TEXT("%s %s"), *Enemy->GetName(), *EnemyHandDetail(Enemy)));
+			}
+		}
+		EnemyIndex = 0;
+		EnemyView = 0;
+		EnemySettleTimer = 0.0f;
+		bEnemyShotPending = false;
+		EnemyState = Enemies.Num() > 0 ? 2 : 3;
+		PhaseTime = 0.0f;
+		break;
+	}
+	case 2:
+	{
+		if (EnemyIndex >= Enemies.Num())
+		{
+			EnemyState = 3;
+			break;
+		}
+		ASREnemyCharacter* Enemy = Enemies[EnemyIndex].Get();
+		if (!Enemy)
+		{
+			++EnemyIndex;
+			EnemyView = 0;
+			bEnemyShotPending = false;
+			EnemySettleTimer = 0.0f;
+			break;
+		}
+		// Capture aid: hide the other spawned enemies so they do not stand between the
+		// camera and the target's hands. The target itself is not changed.
+		for (int32 OtherIndex = 0; OtherIndex < Enemies.Num(); ++OtherIndex)
+		{
+			if (ASREnemyCharacter* Other = Enemies[OtherIndex].Get())
+			{
+				const bool bHideOther = OtherIndex != EnemyIndex;
+				Other->SetActorHiddenInGame(bHideOther);
+				if (ASRWeaponBase* OtherWeapon = Other->GetEnemyWeapon())
+				{
+					OtherWeapon->SetActorHiddenInGame(bHideOther);
+				}
+			}
+		}
+		PlaceEnemyCamera(Enemy, EnemyView);
+		if (bEnemyShotPending)
+		{
+			const bool bDone = ShotFinished();
+			if (bDone || PhaseTime - EnemyShotStart > 2.0f)
+			{
+				bEnemyShotPending = false;
+				if (bDone && IFileManager::Get().FileExists(*ShotPath(EnemyShotFile)))
+				{
+					++EnemyFrames;
+					Check(true, FString::Printf(TEXT("hand frame saved %s"), *EnemyShotFile), EnemyHandDetail(Enemy));
+				}
+				else
+				{
+					++EnemyFrameFailures;
+					Check(false, FString::Printf(TEXT("hand frame saved %s"), *EnemyShotFile), TEXT("screenshot request did not finish"));
+				}
+				++EnemyView;
+				if (EnemyView >= 2)
+				{
+					EnemyView = 0;
+					++EnemyIndex;
+				}
+				EnemySettleTimer = 0.0f;
+				PhaseTime = 0.0f;
+			}
+			break;
+		}
+		EnemySettleTimer += GetWorld()->GetDeltaSeconds();
+		if (EnemySettleTimer < 0.35f)
+		{
+			break;
+		}
+		const int32 Archetype = static_cast<int32>(Enemy->GetEnemyArchetype());
+		const TCHAR* Label = (Archetype >= 0 && Archetype < LabelCount) ? ArchetypeLabels[Archetype] : TEXT("Enemy");
+		// The Boss and Miniboss hold-override rigs: the weapon rear must stay ahead of the
+		// torso surface, not pass through it.
+		if (Enemy->GetEnemyArchetype() == ESREnemyArchetype::AlienBoss || Enemy->GetEnemyArchetype() == ESREnemyArchetype::AlienMiniBoss)
+		{
+			const SRWeaponTorsoGap::FWeaponTorsoGap TorsoGap = SRWeaponTorsoGap::Measure(Enemy);
+			Check(TorsoGap.Torso.bValid && TorsoGap.Torso.GapCm > 0.0f,
+				FString::Printf(TEXT("%s weapon rear stays clear of the torso (%s view)"), Label, EnemyView == 0 ? TEXT("front") : TEXT("side")),
+				SRWeaponTorsoGap::Text(TorsoGap));
+			Check(TorsoGap.ShoulderArm.bValid && TorsoGap.ShoulderArm.GapCm > 0.0f,
+				FString::Printf(TEXT("%s weapon rear stays clear of the shoulder and arm armor (%s view)"), Label, EnemyView == 0 ? TEXT("front") : TEXT("side")),
+				SRWeaponTorsoGap::TextShoulderArm(TorsoGap));
+			LogStep(TEXT("torso gap"), FString::Printf(TEXT("%s view=%s %s %s"), Label, EnemyView == 0 ? TEXT("front-right") : TEXT("right side"), *SRWeaponTorsoGap::Text(TorsoGap), *SRWeaponTorsoGap::TextShoulderArm(TorsoGap)));
+		}
+		EnemyShotFile = FString::Printf(TEXT("StationEnemyHand_%s_%s.png"), Label, EnemyView == 0 ? TEXT("Front") : TEXT("Side"));
+		bEnemyShotPending = true;
+		EnemyShotStart = PhaseTime;
+		RequestShot(EnemyShotFile);
+		LogStep(TEXT("enemy sample"), FString::Printf(TEXT("%s view=%s %s"), *EnemyShotFile,
+			EnemyView == 0 ? TEXT("front-right") : TEXT("right side"), *EnemyHandDetail(Enemy)));
+		break;
+	}
+	default:
+	{
+		for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : Enemies)
+		{
+			if (ASREnemyCharacter* Restored = EnemyPtr.Get())
+			{
+				Restored->SetActorHiddenInGame(false);
+				if (ASRWeaponBase* RestoredWeapon = Restored->GetEnemyWeapon())
+				{
+					RestoredWeapon->SetActorHiddenInGame(false);
+				}
+			}
+		}
+		Check(Enemies.Num() > 0 && EnemyFrames == Enemies.Num() * 2 && EnemyFrameFailures == 0,
+			TEXT("hand frames saved for every spawned enemy"),
+			FString::Printf(TEXT("saved=%d/%d failed=%d StationEnemyHand_*.png"), EnemyFrames, Enemies.Num() * 2, EnemyFrameFailures));
+		Finish();
+		break;
+	}
+	}
+}
+
+void ASRStationHandCheck::Finish()
+{
+	bFinished = true;
+	ReleaseAllInput();
+	const FString Summary = FString::Printf(TEXT("RESULT: %s (%d checks, %d failed)"),
+		Failures == 0 ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
+	Results.Add(Summary);
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationHandCheck] %s"), *Summary);
+	const FString ReportPath = FPaths::ProjectSavedDir() / (bEnemyPass ? TEXT("StationEnemyHandReport.txt") : TEXT("StationHandReport.txt"));
+	FFileHelper::SaveStringToFile(FString::Join(Results, TEXT("\n")) + TEXT("\n"), *ReportPath);
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationHandCheck] report written to %s"), *ReportPath);
+	if (APlayerController* PC = GetPC())
+	{
+		UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, false);
+	}
+}
+
+void ASRStationHandCheck::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (bFinished)
+	{
+		return;
+	}
+	TotalTime += DeltaSeconds;
+	PhaseTime += DeltaSeconds;
+
+	if (!bConfigRead)
+	{
+		bConfigRead = true;
+		int32 Presses = 10;
+		const bool bPressesGiven = FParse::Value(FCommandLine::Get(), TEXT("StationHandEnemies="), Presses);
+		bEnemyPass = bPressesGiven || FParse::Param(FCommandLine::Get(), TEXT("StationHandEnemies"));
+		SpawnPresses = FMath::Clamp(Presses, 1, 10);
+	}
+	const float TimeoutSeconds = bEnemyPass ? 120.0f : 45.0f;
+	if (TotalTime > TimeoutSeconds)
+	{
+		Check(false, TEXT("station hand check timeout"), FString::Printf(TEXT("the check sequence did not finish in %.0f s"), TimeoutSeconds));
+		Finish();
+		return;
+	}
+
+	if (!Marine.IsValid())
+	{
+		Marine = Cast<ASRMarineCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
+	}
+	if (!Generator.IsValid() && GetWorld())
+	{
+		for (TActorIterator<ASRStationGenerator> It(GetWorld()); It; ++It)
+		{
+			Generator = *It;
+			break;
+		}
+	}
+	APlayerController* PC = GetPC();
+	ASRWeaponBase* Weapon = Marine.IsValid() ? Marine->GetEquippedWeapon() : nullptr;
+	if (!Marine.IsValid() || !Generator.IsValid() || !PC || !Weapon)
+	{
+		if (Phase == EPhase::WaitForWorld && PhaseTime > 20.0f)
+		{
+			Check(false, TEXT("station, Marine and weapon ready"),
+				FString::Printf(TEXT("marine=%d station=%d controller=%d weapon=%d"), Marine.IsValid() ? 1 : 0,
+					Generator.IsValid() ? 1 : 0, PC ? 1 : 0, Weapon ? 1 : 0));
+			Finish();
+		}
+		return;
+	}
+
+	if (bEnemyPass)
+	{
+		if (Generator->GetBuiltParts().Num() == 0)
+		{
+			return;
+		}
+		if (!bWorldLogged)
+		{
+			bWorldLogged = true;
+			Check(!Marine->IsA<ASRTestMarineCharacter>(), TEXT("Marine runs in normal play on the station"),
+				FString::Printf(TEXT("pawn=%s weapon=%s"), *Marine->GetName(), *Weapon->GetName()));
+			if (!Marine->IsFlashlightOn())
+			{
+				Marine->ToggleFlashlight();
+			}
+			PC->SetControlRotation(FRotator(0.0f, 0.0f, 0.0f));
+			LogStep(TEXT("spawn"), FString::Printf(TEXT("location=(%.0f, %.0f, %.0f) flashlight=%d spawnKeys=%d"),
+				Marine->GetActorLocation().X, Marine->GetActorLocation().Y, Marine->GetActorLocation().Z,
+				Marine->IsFlashlightOn() ? 1 : 0, SpawnPresses));
+		}
+		TickEnemyPass(PC);
+		return;
+	}
+
+	// Short sequence for normal play on the station: idle, aim, fire with the left mouse
+	// button, then move with W. Each row names the frame, the input state, the camera and the
+	// settle time before the frame.
+	static const FShotRow ShotRows[] = {
+		{ TEXT("StationHand_Live_Idle_Play.png"), false, false, false, ECam::Play, 1.0f },
+		{ TEXT("StationHand_Live_Idle_Side.png"), false, false, false, ECam::Side, 0.5f },
+		{ TEXT("StationHand_Live_Idle_FrontRight.png"), false, false, false, ECam::FrontRight, 0.4f },
+		{ TEXT("StationHand_Live_Idle_TriggerHand.png"), false, false, false, ECam::TriggerFront, 0.4f },
+		{ TEXT("StationHand_Live_Idle_SupportHand.png"), false, false, false, ECam::SupportFront, 0.4f },
+		{ TEXT("StationHand_Live_Aim_Play.png"), true, false, false, ECam::Play, 0.9f },
+		{ TEXT("StationHand_Live_Aim_Side.png"), true, false, false, ECam::Side, 0.5f },
+		{ TEXT("StationHand_Live_Aim_TriggerHand.png"), true, false, false, ECam::TriggerFront, 0.5f },
+		// Firing rows: the left mouse button is held down, so the rifle fires its automatic loop
+		// while the frame is requested. The fire key stays down until the frame is on disk.
+		{ TEXT("StationHand_Live_Fire_Side.png"), false, false, true, ECam::Side, 0.45f },
+		{ TEXT("StationHand_Live_Fire_TriggerHand.png"), false, false, true, ECam::TriggerFront, 0.45f },
+		{ TEXT("StationHand_Live_AimFire_TriggerHand.png"), true, false, true, ECam::TriggerFront, 0.5f },
+		{ TEXT("StationHand_Live_Move_Play.png"), false, true, false, ECam::Play, 0.7f },
+		{ TEXT("StationHand_Live_Move_Side.png"), false, true, false, ECam::Side, 0.5f },
+	};
+	const int32 ShotCount = UE_ARRAY_COUNT(ShotRows);
+
+	// While a firing row holds the fire key, sample the hands on every tick, so the curl check
+	// covers the whole burst and not only the frame instants.
+	if (ShotIndex < ShotCount && ShotRows[ShotIndex].bFire && DownKeys.Contains(EKeys::LeftMouseButton))
+	{
+		if (Weapon->IsFiring())
+		{
+			if (Marine->GetMesh())
+			{
+				SampleHandFingers(true);
+				++FireCurlSamples;
+			}
+		}
+		// Keep a few rounds in the magazine, so the fire hold cannot empty it and start an
+		// automatic reload that would change the pose of the next rows.
+		if (Weapon->GetCurrentAmmo() <= 3)
+		{
+			SetKey(EKeys::LeftMouseButton, false);
+		}
+	}
+
+	switch (Phase)
+	{
+	case EPhase::WaitForWorld:
+	{
+		if (Generator->GetBuiltParts().Num() == 0)
+		{
+			if (PhaseTime > 20.0f)
+			{
+				Check(false, TEXT("station is built on L_Station"), TEXT("the station generator built no parts"));
+				Finish();
+			}
+			break;
+		}
+		if (!bWorldLogged)
+		{
+			bWorldLogged = true;
+			Check(!Marine->IsA<ASRTestMarineCharacter>(), TEXT("Marine runs in normal play on the station"),
+				FString::Printf(TEXT("pawn=%s parts=%d weapon=%s"), *Marine->GetName(), Generator->GetBuiltParts().Num(), *Weapon->GetName()));
+			// Turn the helmet flashlight on with the normal key, as a player does on the
+			// dark station, so the frames show the hands and the rifle in light.
+			if (!Marine->IsFlashlightOn())
+			{
+				Marine->ToggleFlashlight();
+			}
+			const FBox WeaponBounds = SRHandCheckWeaponBounds(Weapon);
+			const FVector WeaponSize = WeaponBounds.IsValid ? WeaponBounds.GetSize() : FVector::ZeroVector;
+			LogStep(TEXT("spawn"), FString::Printf(TEXT("location=(%.0f, %.0f, %.0f) yaw=%.0f flashlight=%d weaponSize=%.0fx%.0fx%.0f cm"),
+				Marine->GetActorLocation().X, Marine->GetActorLocation().Y, Marine->GetActorLocation().Z,
+				0.0f, Marine->IsFlashlightOn() ? 1 : 0,
+				WeaponSize.X, WeaponSize.Y, WeaponSize.Z));
+			// Turn the Marine toward the open room with the mouse-look path, so the cover
+			// piece in front of the PlayerStart does not block the close views.
+			PC->SetControlRotation(FRotator(0.0f, 0.0f, 0.0f));
+			ShotIndex = 0;
+			Phase = EPhase::ApplyMode;
+			PhaseTime = 0.0f;
+			bPhaseActed = false;
+		}
+		break;
+	}
+
+	case EPhase::ApplyMode:
+	{
+		const FShotRow& Shot = ShotRows[ShotIndex];
+		if (!bPhaseActed)
+		{
+			bPhaseActed = true;
+			ApplyMode(Shot);
+		}
+		if (Shot.Cam != ECam::Play)
+		{
+			PlaceCamera(Shot);
+		}
+		if (PhaseTime >= Shot.Settle)
+		{
+			bShotRequested = false;
+			RequestShot(Shot.File);
+			LogStep(TEXT("sample"), FString::Printf(TEXT("%s %s"), Shot.File, *SampleDetail(Shot)));
+			SampleHandFingers(false);
+			if (Shot.bFire)
+			{
+				++FireRowCount;
+				bSampleFiring = Weapon->IsFiring();
+				FiredAtSample = FMath::Max(0, AmmoBeforeFire - Weapon->GetCurrentAmmo());
+				FireRoundsFired += FiredAtSample;
+			}
+			if (Shot.bAim && Marine->IsAiming())
+			{
+				bAimSeen = true;
+			}
+			if (Shot.bWalk)
+			{
+				WalkDistance = FVector::Dist2D(Marine->GetActorLocation(), WalkStart);
+				if (WalkDistance > 20.0f)
+				{
+					bWalkSeen = true;
+				}
+			}
+			Phase = EPhase::ShotWait;
+			PhaseTime = 0.0f;
+		}
+		break;
+	}
+
+	case EPhase::ShotWait:
+	{
+		const FShotRow& Shot = ShotRows[ShotIndex];
+		if (Shot.Cam != ECam::Play)
+		{
+			PlaceCamera(Shot);
+		}
+		const bool bDone = PhaseTime >= 0.10f && ShotFinished();
+		if (bDone || PhaseTime >= 3.0f)
+		{
+			const bool bFrame = IFileManager::Get().FileExists(*ShotPath(ShotFile));
+			Check(bFrame, FString::Printf(TEXT("frame saved %s"), Shot.File), SampleDetail(Shot));
+			if (Shot.bFire)
+			{
+				const bool bFrameFiring = bFrame && bSampleFiring && FiredAtSample > 0;
+				if (bFrameFiring)
+				{
+					++FireFramesFiring;
+				}
+				Check(bFrameFiring, FString::Printf(TEXT("firing frame %s"), Shot.File),
+					FString::Printf(TEXT("firingAtSample=%d roundsBeforeFrame=%d ammoNow=%d/%d"), bSampleFiring ? 1 : 0,
+						FiredAtSample, Weapon->GetCurrentAmmo(), Weapon->GetMagazineSize()));
+			}
+			++ShotIndex;
+			PhaseTime = 0.0f;
+			bPhaseActed = false;
+			if (ShotIndex >= ShotCount)
+			{
+				Check(bAimSeen, TEXT("aim pose shows in normal play"), FString::Printf(TEXT("moved=%.0f cm"), WalkDistance));
+				Check(bWalkSeen, TEXT("Marine moves in normal play while the frame is taken"), FString::Printf(TEXT("moved=%.0f cm"), WalkDistance));
+				Check(SRHandGripBend(MinFingerBend[0]) >= SRFingerClosedBendDeg, TEXT("right trigger hand fingers stay closed in normal play"),
+					FString::Printf(TEXT("min finger bend %s limit>=%.0f deg"), *SRFingerBendText(MinFingerBend[0]), SRFingerClosedBendDeg));
+				Check(SRHandGripBend(MinFingerBend[1]) >= SRFingerClosedBendDeg, TEXT("left support hand fingers stay closed in normal play"),
+					FString::Printf(TEXT("min finger bend %s limit>=%.0f deg"), *SRFingerBendText(MinFingerBend[1]), SRFingerClosedBendDeg));
+				Check(FireRowCount > 0 && FireRoundsFired > 0 && FireFramesFiring == FireRowCount,
+					TEXT("firing frames saved with the normal fire key"),
+					FString::Printf(TEXT("frames=%d/%d roundsAtSample=%d fireTicks=%d"), FireFramesFiring, FireRowCount, FireRoundsFired, FireCurlSamples));
+				Check(FireCurlSamples > 0 && SRHandGripBend(FireMinFingerBend[0]) >= SRFingerClosedBendDeg, TEXT("right trigger hand fingers stay closed while firing"),
+					FString::Printf(TEXT("min finger bend %s limit>=%.0f deg ticks=%d"), *SRFingerBendText(FireMinFingerBend[0]), SRFingerClosedBendDeg, FireCurlSamples));
+				Check(FireCurlSamples > 0 && SRHandGripBend(FireMinFingerBend[1]) >= SRFingerClosedBendDeg, TEXT("left support hand fingers stay closed while firing"),
+					FString::Printf(TEXT("min finger bend %s limit>=%.0f deg ticks=%d"), *SRFingerBendText(FireMinFingerBend[1]), SRFingerClosedBendDeg, FireCurlSamples));
+				Finish();
+			}
+			else
+			{
+				Phase = EPhase::ApplyMode;
+			}
+		}
+		break;
+	}
+
+	case EPhase::Finished:
+	default:
+		break;
+	}
+}
