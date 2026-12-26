@@ -61,9 +61,9 @@ protected:
 	FVector WideCameraPosition() const;
 	void PlaceCaptureCamera(const FVector& Focus, const FVector& WantPos, float MinDist, float Fov, float LightRadius);
 	void PlaceWideCamera();
-	void PlaceCloseupCamera(bool bInFlight);
+	void PlaceCloseupCamera();
 	bool IsFrameReady() const;
-	bool RequestVaultFrame(int32 FrameIndex, bool bCloseup);
+	bool RequestVaultFrame(int32 FrameIndex);
 	void TickPendingFrame();
 	FString VaultDetail() const;
 	void CheckVault();
@@ -142,8 +142,7 @@ protected:
 	bool bLandingSampled = false;
 
 	// Frames requested from the frame table in SRStationVaultCheck.cpp.
-	bool bShotRequested[VaultShotCount] = { false, false, false, false, false, false };
-	bool bShotSaved[VaultShotCount] = { false, false, false, false, false, false };
+	int32 NextShot = 0;
 	int32 VaultFramesSaved = 0;
 	// One throwaway screenshot before the vault warms up the screenshot path.
 	bool bWarmupRequested = false;
@@ -155,8 +154,5 @@ protected:
 	FString PendingDetail;
 	float PendingTime = 0.0f;
 	bool bPendingFrame = false;
-	// True while a close hand frame is pending: the camera follows the hands every tick
-	// until the frame is written.
-	bool bPendingCloseup = false;
 	float LastSavedTime = -1.0f;
 };

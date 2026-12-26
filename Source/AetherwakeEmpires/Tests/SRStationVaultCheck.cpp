@@ -455,21 +455,20 @@ void ASRStationVaultCheck::PlaceWideCamera()
 	PlaceCaptureCamera(Focus, WideCameraPosition(), 110.0f, 80.0f, 700.0f);
 }
 
-void ASRStationVaultCheck::PlaceCloseupCamera(bool bInFlight)
+void ASRStationVaultCheck::PlaceCloseupCamera()
 {
 	if (!LowCover.IsValid())
 	{
 		return;
 	}
 	// Close view of the hands on the rifle: the camera sits on the wide camera's line of
-	// sight, 95 to 105 cm from the hand midpoint, so the cover and the room walls beside
-	// the vault path stay out of the way. The focus follows the hands. In flight the hands
-	// move up to 0.6 m in the 0.1 s a screenshot takes, so the camera follows them every
-	// tick until the frame is written and uses a slightly wider lens.
+	// sight, 105 cm from the hand midpoint, so the cover and the room walls beside the
+	// vault path stay out of the way. The focus follows the hands, and the callers repeat
+	// the call every tick while a close frame is pending because the hands move fast in
+	// flight.
 	const FVector Focus = (HandLocation(TEXT("hand_r")) + HandLocation(TEXT("hand_l"))) * 0.5f;
-	const float WantDist = bInFlight ? 105.0f : 95.0f;
-	const FVector CamPos = Focus + (WideCameraPosition() - Focus).GetSafeNormal() * WantDist;
-	PlaceCaptureCamera(Focus, CamPos, 35.0f, bInFlight ? 46.0f : 34.0f, 600.0f);
+	const FVector CamPos = Focus + (WideCameraPosition() - Focus).GetSafeNormal() * 105.0f;
+	PlaceCaptureCamera(Focus, CamPos, 35.0f, 46.0f, 600.0f);
 }
 
 bool ASRStationVaultCheck::IsFrameReady() const
@@ -481,7 +480,7 @@ bool ASRStationVaultCheck::IsFrameReady() const
 		&& (LastSavedTime < 0.0f || TotalTime - LastSavedTime >= 0.01f);
 }
 
-bool ASRStationVaultCheck::RequestVaultFrame(int32 FrameIndex, bool bCloseup)
+bool ASRStationVaultCheck::RequestVaultFrame(int32 FrameIndex)
 {
 	if (!IsFrameReady() || !GEngine || !GEngine->GameViewport || !Marine.IsValid())
 	{
@@ -498,7 +497,6 @@ bool ASRStationVaultCheck::RequestVaultFrame(int32 FrameIndex, bool bCloseup)
 	const FVector CamDbg = CaptureCamera ? CaptureCamera->GetActorLocation() : FVector::ZeroVector;
 	PendingShot = FrameIndex;
 	bPendingFrame = true;
-	bPendingCloseup = bCloseup;
 	PendingTime = TotalTime;
 	PendingDetail = FString::Printf(
 		TEXT("%s vault=%.2fs state=%s clip=%s asset=%s pos=%.2fs rate=%.2f handGap=%.1f cm actor=(%.0f,%.0f,%.0f)yaw%.0f focus=(%.0f,%.0f,%.0f) cam=(%.0f,%.0f,%.0f)"),
@@ -522,14 +520,14 @@ void ASRStationVaultCheck::TickPendingFrame()
 	const float Waited = TotalTime - PendingTime;
 	const TCHAR* const File = StationVaultFrames[PendingShot].File;
 	const bool bRequestDone = !FScreenshotRequest::IsScreenshotRequested();
-	const bool bExists = IFileManager::Get().FileExists(*ShotPath(File));
-	if (!(bRequestDone && Waited >= 0.05f) && Waited <= 0.8f)
+	const bool bFinishedWaiting = (bRequestDone && Waited >= 0.05f) || Waited > 0.8f;
+	if (!bFinishedWaiting)
 	{
 		return;
 	}
+	const bool bExists = IFileManager::Get().FileExists(*ShotPath(File));
 	Check(bExists, FString::Printf(TEXT("frame saved %s"), File), PendingDetail);
 	bPendingFrame = false;
-	bPendingCloseup = false;
 	if (!bExists)
 	{
 		return;
@@ -540,7 +538,6 @@ void ASRStationVaultCheck::TickPendingFrame()
 		bLandingSaved = true;
 		return;
 	}
-	bShotSaved[PendingShot] = true;
 	++VaultFramesSaved;
 }
 
@@ -605,9 +602,7 @@ void ASRStationVaultCheck::CheckVault()
 
 	Check(VaultFramesSaved == VaultShotCount,
 		TEXT("frames of the hands saved during the vault"),
-		FString::Printf(TEXT("saved=%d/%d start=%d early=%d earlyClose=%d mid=%d midClose=%d late=%d"), VaultFramesSaved, VaultShotCount,
-			bShotSaved[0] ? 1 : 0, bShotSaved[1] ? 1 : 0, bShotSaved[2] ? 1 : 0, bShotSaved[3] ? 1 : 0,
-			bShotSaved[4] ? 1 : 0, bShotSaved[5] ? 1 : 0));
+		FString::Printf(TEXT("saved=%d/%d"), VaultFramesSaved, VaultShotCount));
 	Check(bLandingSaved && !bPlayingAfter, TEXT("landing frame saved after the vault"),
 		FString::Printf(TEXT("landingFrame=%d playingAfter=%d idleBend r[%s] l[%s] landingBend r[%s] l[%s]"),
 			bLandingSaved ? 1 : 0, bPlayingAfter ? 1 : 0, *SRVaultBendText(IdleRightBend), *SRVaultBendText(IdleLeftBend),
@@ -752,9 +747,9 @@ void ASRStationVaultCheck::Tick(float DeltaSeconds)
 		}
 	}
 	// A pending close hand frame keeps its camera on the hands until the frame is written.
-	if (bPendingFrame && bPendingCloseup && bVaultActive)
+	if (bPendingFrame && bVaultActive && StationVaultFrames[PendingShot].bClose)
 	{
-		PlaceCloseupCamera(true);
+		PlaceCloseupCamera();
 	}
 	TickPendingFrame();
 
@@ -988,27 +983,20 @@ void ASRStationVaultCheck::Tick(float DeltaSeconds)
 	case EPhase::VaultFlight:
 	{
 		const float VaultElapsed = VaultArcStartTime >= 0.0f ? TotalTime - VaultArcStartTime : 0.0f;
-		if (bVaultActive && IsFrameReady())
+		if (bVaultActive && NextShot < VaultShotCount && VaultElapsed >= StationVaultFrames[NextShot].Time && IsFrameReady())
 		{
-			// One shot at a time, in table order. The close hand frames follow the frame
-			// before them, so the hands are large in the early and mid vault too.
-			for (int32 Index = 0; Index < VaultShotCount; ++Index)
+			// One shot at a time, in table order.
+			if (StationVaultFrames[NextShot].bClose)
 			{
-				if (bShotRequested[Index] || VaultElapsed < StationVaultFrames[Index].Time)
-				{
-					continue;
-				}
-				const bool bClose = StationVaultFrames[Index].bClose;
-				if (bClose)
-				{
-					PlaceCloseupCamera(true);
-				}
-				else
-				{
-					PlaceWideCamera();
-				}
-				bShotRequested[Index] = RequestVaultFrame(Index, bClose);
-				break;
+				PlaceCloseupCamera();
+			}
+			else
+			{
+				PlaceWideCamera();
+			}
+			if (RequestVaultFrame(NextShot))
+			{
+				++NextShot;
 			}
 		}
 		const bool bArcOver = bVaultEnded && VaultArcEndTime >= 0.0f;
@@ -1043,8 +1031,8 @@ void ASRStationVaultCheck::Tick(float DeltaSeconds)
 		}
 		if (!bLandingRequested && SinceEnd >= 0.25f && IsFrameReady())
 		{
-			PlaceCloseupCamera(false);
-			bLandingRequested = RequestVaultFrame(StationVaultLandingFrame, false);
+			PlaceCloseupCamera();
+			bLandingRequested = RequestVaultFrame(StationVaultLandingFrame);
 		}
 		const bool bDone = bLandingSaved && LastSavedTime >= 0.0f && TotalTime - LastSavedTime >= 0.30f;
 		if (bDone || PhaseTime >= PhaseDuration)
