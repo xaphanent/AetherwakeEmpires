@@ -92,6 +92,7 @@ protected:
 		WaitForPawn,
 		IdleSettle,
 		IdleShotWait,
+		IdleFrontShotWait,
 		LocomotionMove,
 		LocomotionShotWait,
 		SprintMove,

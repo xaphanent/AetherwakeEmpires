@@ -65,6 +65,14 @@ namespace SRWeaponMountHelper
   /** Hold override for an enemy archetype; bValid is false for rigs with the shared hold. */
   FSRWeaponHoldOverride GetEnemyHoldOverride(ESREnemyArchetype Archetype);
 
+  /** Pull a hand target onto the two-bone arm reach. The hold override and the hold-reach
+   *  check use the same rule so a target that is out of reach clamps instead of missing. */
+  FVector ClampHoldTargetToArmReach(
+    const FVector& ShoulderWorld,
+    const FVector& TargetWorld,
+    float UpperArmLength,
+    float ForearmLength);
+
   /** World point on the support-hand side that the barrel aims along. Normally this is the
    *  left hand bone. Run, sprint and raised standing cover put it back on a level line along
    *  the holder's forward, so a raised support wrist cannot pitch the barrel up or down. */
