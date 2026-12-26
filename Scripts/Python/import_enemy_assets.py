@@ -196,13 +196,13 @@ def import_glb_task(source, folder, name):
     unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
 
 
-# Finger weight expectations for the normalized rig GLBs, keyed by rig asset id. Each value
-# is the number of weighted shared finger bones out of the 30 in SK_Chr_Enemy_Skeleton: five
-# digits x three joints x two hands. This is the same rule as the in-engine audit: a finger
-# bone counts when its summed skin weight is at least half a vertex (0.5). A rig made with
-# fingers must weight every finger it has. The Heavy arms end in gun arms, so its rig is made
-# without fingers (includeFingers=false) and all 30 bones are unweighted placeholders. The
-# Boss has 4-digit hands, so its 6 pinky placeholders hold no weight.
+# Recorded real finger bones of each enemy rig's source model, as the digits that have bones
+# on both hands. The same recorded lists drive the in-engine audit
+# (GEnemyRigSourceFingerRecords in SRWeaponHoldCaptureTest.cpp), so a bad rig fails this
+# import before the in-engine audit runs.
+# - Five-digit rigs: thumb, index, middle, ring and pinky, three bones per digit per hand (30).
+# - Boss: 4-digit hands, thumb, index, middle and ring, no pinky bones (24).
+# - Heavy: gun arms, no finger bones. It is accepted as a known exception (0/0).
 SHARED_FINGER_BONES = tuple(
     "%s_%02d_%s" % (finger, segment, side)
     for side in ("l", "r")
@@ -210,16 +210,19 @@ SHARED_FINGER_BONES = tuple(
     for segment in (1, 2, 3)
 )
 FINGER_WEIGHT_TOTAL = len(SHARED_FINGER_BONES)
-FINGER_WEIGHT_EXPECTATIONS = {
-    "alien_robot_trooper": 30,    # five digits, both hands
-    "alien_robot_marksman": 30,   # five digits, both hands
-    "alien_robot_heavy": 0,       # gun arms: rig made without fingers
-    "alien_robot_miniboss": 30,   # five digits, both hands
-    "alien_robot_boss": 24,       # 4-digit hands: 6 pinky placeholders hold no weight
-    "pirate_raider": 30,          # five digits, both hands
-    "pirate_gunner": 30,          # five digits, both hands
-    "pirate_brute": 30,           # five digits, both hands
-    "pirate_captain": 30,         # five digits, both hands
+FIVE_DIGITS = ("thumb", "index", "middle", "ring", "pinky")
+FOUR_DIGITS = ("thumb", "index", "middle", "ring")
+NO_DIGITS = ()
+SOURCE_FINGER_DIGITS = {
+    "alien_robot_trooper": FIVE_DIGITS,
+    "alien_robot_marksman": FIVE_DIGITS,
+    "alien_robot_heavy": NO_DIGITS,       # gun arms: accepted exception, no finger bones
+    "alien_robot_miniboss": FIVE_DIGITS,
+    "alien_robot_boss": FOUR_DIGITS,      # 4-digit hands: no pinky bones
+    "pirate_raider": FIVE_DIGITS,
+    "pirate_gunner": FIVE_DIGITS,
+    "pirate_brute": FIVE_DIGITS,
+    "pirate_captain": FIVE_DIGITS,
 }
 MIN_WEIGHTED_FINGER_BONE_WEIGHT = 0.5
 GLB_COMPONENT_FORMATS = {
@@ -264,13 +267,19 @@ def read_glb_accessor(doc, binary, accessor_index):
     return [unpack(binary, start + row * stride) for row in range(accessor["count"])]
 
 
-def enemy_finger_weight_count(rig_glb):
-    """Count weighted shared finger bones in one normalized rig GLB.
+def source_finger_bones(asset_id):
+    """Return the recorded source finger bone names of one rig, in shared skeleton order."""
+    digits = SOURCE_FINGER_DIGITS.get(asset_id, NO_DIGITS)
+    return ["%s_%02d_%s" % (finger, segment, side)
+            for side in ("l", "r") for finger in digits for segment in (1, 2, 3)]
 
-    Returns (weighted, total) or None when the GLB has no skinned mesh. A finger bone counts
-    when the sum of its skin weights over all vertices is at least 0.5, the same rule as the
-    in-engine audit. Finger bones that normalize_shared_skeleton.js added as placeholders
-    hold no weight and stay out of the count.
+
+def enemy_weighted_finger_bones(rig_glb):
+    """Return the set of shared finger bones that carry weight on one normalized rig GLB.
+
+    A finger bone counts when the sum of its skin weights over all vertices is at least 0.5,
+    the same rule as the in-engine audit. Finger bones that normalize_shared_skeleton.js
+    added as placeholders hold no weight. Returns None when the GLB has no skinned mesh.
     """
     doc, binary = read_glb_chunks(rig_glb)
     if doc is None:
@@ -309,35 +318,77 @@ def enemy_finger_weight_count(rig_glb):
                         weight_sum[name] += weight * scale
     if not skinned:
         return None
-    weighted = sum(1 for value in weight_sum.values() if value >= MIN_WEIGHTED_FINGER_BONE_WEIGHT)
-    return weighted, FINGER_WEIGHT_TOTAL
+    return {name for name, value in weight_sum.items() if value >= MIN_WEIGHTED_FINGER_BONE_WEIGHT}
 
 
-def check_enemy_finger_weights(rig_glbs):
-    """Check every normalized rig GLB against the finger weight expectations.
+def check_enemy_finger_weights(rig_glbs, include_fingers=None):
+    """Check every normalized rig GLB against the recorded source finger bones.
 
-    Returns (ok, detail, problems). detail lists '<id>=weighted/30' for every rig, the same
-    count the in-engine audit reports. problems names each rig that misses its expectation.
+    Returns (ok, detail, problems). A rig passes when every recorded source finger bone of
+    its model carries weight (Boss 24/24, the five-digit rigs 30/30) and no placeholder
+    finger bone (for example the Boss pinky placeholders) carries weight. The Heavy records
+    no finger bones (gun arms): it is accepted as a known exception (0/0) only when its rig
+    state does not ask for fingers (includeFingers false) and no finger bone carries weight.
+    include_fingers maps asset ids to the rig state includeFingers flag. detail uses the
+    same fields and counts as the in-engine audit.
     """
+    include_fingers = include_fingers or {}
     recorded = []
+    exceptions = []
     problems = []
+    weighted_rigs = 0
+    accepted = 0
+    rig_total = len(rig_glbs)
     for asset_id in sorted(rig_glbs.keys()):
-        expected = FINGER_WEIGHT_EXPECTATIONS.get(asset_id)
-        if expected is None:
-            problems.append("%s=no finger weight expectation" % asset_id)
-            recorded.append("%s=?/30" % asset_id)
+        if asset_id not in SOURCE_FINGER_DIGITS:
+            problems.append("%s=no recorded source finger bones" % asset_id)
+            recorded.append("%s=?/?" % asset_id)
             continue
-        counts = enemy_finger_weight_count(rig_glbs[asset_id])
-        if counts is None:
+        source_bones = source_finger_bones(asset_id)
+        weighted = enemy_weighted_finger_bones(rig_glbs[asset_id])
+        if weighted is None:
             problems.append("%s=rig GLB has no skinned mesh with finger weights" % asset_id)
             recorded.append("%s=missing" % asset_id)
             continue
-        weighted, total = counts
-        recorded.append("%s=%d/%d" % (asset_id, weighted, total))
-        if weighted != expected or total != FINGER_WEIGHT_TOTAL:
-            problems.append("%s=%d/%d expected %d/%d" % (
-                asset_id, weighted, total, expected, FINGER_WEIGHT_TOTAL))
-    return (not problems), " ".join(recorded), problems
+        source = len(source_bones)
+        unweighted = [bone for bone in source_bones if bone not in weighted]
+        weighted_count = source - len(unweighted)
+        placeholders = FINGER_WEIGHT_TOTAL - source
+        placeholder_bones = [bone for bone in SHARED_FINGER_BONES if bone not in source_bones]
+        weighted_placeholders = [bone for bone in placeholder_bones if bone in weighted]
+        wants_fingers = include_fingers.get(asset_id) is True
+        if placeholders == 0:
+            shape = "5 digits"
+        elif source == 0:
+            shape = "gun arms, no finger geometry"
+        elif all(bone.startswith("pinky") for bone in placeholder_bones):
+            shape = "4-digit hands, %d pinky placeholders skipped" % placeholders
+        else:
+            shape = "%d digit bones, %d placeholders skipped" % (source, placeholders)
+        recorded.append("%s=%d/%d(%s)" % (asset_id, weighted_count, source, shape))
+        if source == 0:
+            if wants_fingers:
+                problems.append("%s=rig state includeFingers is true but the source records no finger bones" % asset_id)
+            if weighted:
+                problems.append("%s=gun-arm rig carries weight on placeholder finger bones [%s]" % (
+                    asset_id, " ".join(bone for bone in placeholder_bones if bone in weighted)))
+            if not wants_fingers and not weighted:
+                exceptions.append("%s=0/0(%s)" % (asset_id, shape))
+                accepted += 1
+        else:
+            if unweighted:
+                problems.append("%s=%d/%d source finger bones weighted, unweighted [%s]" % (
+                    asset_id, weighted_count, source, " ".join(unweighted)))
+            if weighted_placeholders:
+                problems.append("%s carries weight on placeholder finger bones [%s]" % (
+                    asset_id, " ".join(weighted_placeholders)))
+            if not unweighted and not weighted_placeholders:
+                weighted_rigs += 1
+                accepted += 1
+    ok = accepted == rig_total and not problems
+    detail = "fingers=%d/%d exceptions=[%s] weights=[%s] problems=[%s]" % (
+        weighted_rigs, rig_total, " ".join(exceptions), " ".join(recorded), "; ".join(problems))
+    return ok, detail, problems
 
 
 def static_material_for(asset_id):
@@ -395,25 +446,8 @@ def rig_base_color(rig_glb):
     carries it as the base color image. The static mesh texture does not fit the
     remesh UVs, so the rig must use this baked image.
     """
-    try:
-        data = Path(rig_glb).read_bytes()
-    except OSError:
-        return None
-    if data[:4] != b"glTF":
-        return None
-    offset = 12
-    doc = None
-    binary = None
-    while offset + 8 <= len(data):
-        length = struct.unpack_from("<I", data, offset)[0]
-        kind = data[offset + 4:offset + 8]
-        chunk = data[offset + 8:offset + 8 + length]
-        if kind == b"JSON":
-            doc = json.loads(chunk.decode("utf-8"))
-        elif kind == b"BIN\x00":
-            binary = chunk
-        offset += 8 + length
-    if doc is None or binary is None:
+    doc, binary = read_glb_chunks(rig_glb)
+    if doc is None or not binary:
         return None
     materials = doc.get("materials") or []
     if not materials:
@@ -879,11 +913,13 @@ def main():
         return 1
 
     rig_states = {}
+    rig_include_fingers = {}
     for path in sorted(RIG_ROOT.glob("*_state.json")):
         data = json.loads(path.read_text(encoding="utf-8-sig"))
         rig = data.get("rig") or {}
         if rig.get("status") == "SUCCEEDED" and rig.get("glb"):
             rig_states[data["id"]] = Path(rig["glb"])
+            rig_include_fingers[data["id"]] = rig.get("includeFingers") is True
     if TROOPER_ID not in rig_states:
         warn("trooper rig state is missing or not successful under %s" % RIG_ROOT)
         return 1
@@ -901,7 +937,7 @@ def main():
 
     # The in-engine audit checks the same finger weights on the imported meshes. Stop the
     # import first when a normalized rig GLB does not carry the expected finger weights.
-    finger_ok, finger_detail, finger_problems = check_enemy_finger_weights(rig_states)
+    finger_ok, finger_detail, finger_problems = check_enemy_finger_weights(rig_states, rig_include_fingers)
     if not finger_ok:
         warn("enemy finger weight check failed: %s (problems: %s)" % (
             finger_detail, "; ".join(finger_problems)))
