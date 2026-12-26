@@ -1,8 +1,9 @@
 # Live in-game check that L_Station cover pieces are enterable cover and that standing high
 # cover works: the Marine walks with the real W key into the Bridge high-cover piece and
 # presses the real cover key (Space).
-# Runs L_Station windowed, then keeps standing in cover for two loops of the raised-aim
-# breathing clip and saves Saved/StationCover_Watch_*.png frames across the loop.
+# Runs L_Station windowed, then watches in cover while the Marine leans out past the edge
+# with RMB + D, fires with LMB, and slides back to the middle (two cycles), and saves
+# Saved/StationCover_Watch_*.png frames across the watch.
 # Writes Saved/StationCover_WallCover.png and Saved/StationCoverReport.txt.
 param([switch]$Headless)
 $ProjectRoot = Split-Path -Parent $PSScriptRoot

@@ -7,6 +7,8 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Animation/AnimSequence.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Cover/SRCoverActor.h"
@@ -37,12 +39,83 @@ namespace
 	// the Marine, so a stop at 112 cm is inside probe range and still leaves the snap room.
 	constexpr float StationCoverWalkStopGapCm = 112.0f;
 
-	// Watch: the low-ready crouch hold behind the wall. Each frame is taken from the side
-	// camera or from the normal play camera.
-	constexpr float StationCoverWatchSeconds = 8.6f;
+	// Watch: the low-ready crouch hold behind the wall, then two lean-out cycles past the side
+	// edge with aim + strafe and fire, and back to the middle. Each frame is taken from the
+	// side camera or from the normal play camera.
+	constexpr float StationCoverWatchSeconds = 9.0f;
 	constexpr int32 StationCoverWatchShotCount = 8;
-	const float StationCoverWatchShotTimes[StationCoverWatchShotCount] = { 0.20f, 1.25f, 2.30f, 3.35f, 4.20f, 5.40f, 6.45f, 7.50f };
+	const float StationCoverWatchShotTimes[StationCoverWatchShotCount] = { 0.20f, 1.30f, 2.35f, 2.90f, 4.15f, 5.55f, 6.45f, 8.30f };
 	const bool StationCoverWatchShotPlayCam[StationCoverWatchShotCount] = { false, false, false, true, false, false, true, false };
+
+	// Lean-out and fire timeline for one watch cycle: lean out (RMB + D), fire (LMB), lean back
+	// (release RMB + D, hold A), stop at the middle.
+	// Cycle times: { lean out, fire down, fire up, lean back, back stop }.
+	const float StationCoverWatchCycleTimes[2][5] = {
+		{ 0.60f, 2.15f, 2.80f, 3.20f, 4.45f },
+		{ 4.80f, 6.30f, 6.95f, 7.35f, 8.55f }
+	};
+
+	struct FCoverWeaponClear
+	{
+		bool bValid = false;
+		bool bOverlap = false;
+		// Gap to the cover slab on each cover axis; all three zero means the boxes overlap.
+		float GapRight = 0.0f;
+		float GapNormal = 0.0f;
+		float GapTop = 0.0f;
+		float Separation = 0.0f;
+		float RimClear = 0.0f;
+		float BeyondEdge = 0.0f;
+	};
+
+	// Separation between the weapon box and the cover slab in the cover frame: along the
+	// cover right vector, the face normal and up. RimClear is the cover top minus the weapon
+	// top (in the cover frame); BeyondEdge is how far the weapon reaches past the side edge.
+	FCoverWeaponClear MeasureCoverClearance(const ASRCoverActor* Cover, const FBox& WeaponBounds)
+	{
+		FCoverWeaponClear Out;
+		if (!Cover || !WeaponBounds.IsValid)
+		{
+			return Out;
+		}
+		const FVector Origin = Cover->GetCoverOrigin();
+		const FVector Normal = Cover->GetCoverNormal();
+		const FVector Right = Cover->GetCoverRight();
+		const float HalfWidth = Cover->CoverHalfWidth;
+		const float HalfDepth = Cover->CoverDepth * 0.5f;
+		const float Height = Cover->CoverHeight;
+		float UMin = TNumericLimits<float>::Max();
+		float UMax = -TNumericLimits<float>::Max();
+		float VMin = TNumericLimits<float>::Max();
+		float VMax = -TNumericLimits<float>::Max();
+		float WMin = TNumericLimits<float>::Max();
+		float WMax = -TNumericLimits<float>::Max();
+		for (int32 Corner = 0; Corner < 8; ++Corner)
+		{
+			const FVector P((Corner & 1) ? WeaponBounds.Max.X : WeaponBounds.Min.X,
+				(Corner & 2) ? WeaponBounds.Max.Y : WeaponBounds.Min.Y,
+				(Corner & 4) ? WeaponBounds.Max.Z : WeaponBounds.Min.Z);
+			const FVector Local = P - Origin;
+			const float U = FVector::DotProduct(Local, Right);
+			const float V = FVector::DotProduct(Local, Normal);
+			const float W = Local.Z;
+			UMin = FMath::Min(UMin, U);
+			UMax = FMath::Max(UMax, U);
+			VMin = FMath::Min(VMin, V);
+			VMax = FMath::Max(VMax, V);
+			WMin = FMath::Min(WMin, W);
+			WMax = FMath::Max(WMax, W);
+		}
+		Out.GapRight = FMath::Max3(-HalfWidth - UMax, UMin - HalfWidth, 0.0f);
+		Out.GapNormal = FMath::Max3(-HalfDepth - VMax, VMin - HalfDepth, 0.0f);
+		Out.GapTop = FMath::Max3(-WMax, WMin - Height, 0.0f);
+		Out.bOverlap = Out.GapRight <= 0.0f && Out.GapNormal <= 0.0f && Out.GapTop <= 0.0f;
+		Out.Separation = FMath::Sqrt(Out.GapRight * Out.GapRight + Out.GapNormal * Out.GapNormal + Out.GapTop * Out.GapTop);
+		Out.RimClear = Height - WMax;
+		Out.BeyondEdge = UMax - HalfWidth;
+		Out.bValid = true;
+		return Out;
+	}
 
 	FBox StationCoverWeaponBounds(const ASRWeaponBase* Weapon)
 	{
@@ -338,19 +411,59 @@ void ASRStationCoverTest::StartWatch()
 	WatchYawMax = -TNumericLimits<float>::Max();
 	WatchMaxStepTop = 0.0f;
 	WatchWrapStepMax = 0.0f;
+	WatchRestMaxStepTop = 0.0f;
+	WatchRestWrapStepMax = 0.0f;
+	WatchRestTopMin = TNumericLimits<float>::Max();
+	WatchRestTopMax = -TNumericLimits<float>::Max();
 	WatchPrevTop = 0.0f;
 	WatchPrevPos = 0.0f;
 	WatchTopDir = 0;
 	WatchTopTurns = 0;
+	WatchRestTopDir = 0;
+	WatchRestTopTurns = 0;
 	WatchLoopWraps = 0;
+	WatchRestWraps = 0;
 	WatchSamples = 0;
+	WatchRestSamples = 0;
 	WatchShotsTaken = 0;
 	WatchShotsFailed = 0;
 	bWatchStateOk = true;
+	bWatchPrevRest = false;
 	bWatchShotPending = false;
 	WatchShotStart = 0.0f;
 	WatchShotFile.Reset();
-	LogStep(TEXT("watch aim loop"), FString::Printf(TEXT("seconds=%.1f shots=%d"), StationCoverWatchSeconds, StationCoverWatchShotCount));
+	WatchEventIndex = 0;
+	bWatchRestTapDone = false;
+	WatchRestAmmoBefore = 0;
+	WatchRestAmmoAfter = 0;
+	bWatchRestBlockedBefore = false;
+	WatchRestLean = 0.0f;
+	WatchLeanMax = 0.0f;
+	WatchOffsetMax = 0.0f;
+	WatchLeanFrames = 0;
+	WatchLeanOpenFrames = 0;
+	WatchClearFrames = 0;
+	WatchOverlapFrames = 0;
+	WatchClearMin = TNumericLimits<float>::Max();
+	WatchLeanClearMin = TNumericLimits<float>::Max();
+	WatchRimClearMin = TNumericLimits<float>::Max();
+	WatchBeyondEdgeMax = -TNumericLimits<float>::Max();
+	for (int32 Cycle = 0; Cycle < 2; ++Cycle)
+	{
+		WatchFireAmmoBefore[Cycle] = 0;
+		WatchFireAmmoAfter[Cycle] = 0;
+		WatchFireLean[Cycle] = 0.0f;
+		WatchFireLeanEnd[Cycle] = 0.0f;
+		WatchFireOffset[Cycle] = 0.0f;
+		WatchFireAllowed[Cycle] = false;
+		WatchFireAllowedEnd[Cycle] = false;
+		WatchFireInCover[Cycle] = false;
+		WatchFirePose[Cycle] = false;
+	}
+	WatchFinalLean = 1.0f;
+	bWatchFinalBlocked = false;
+	bWatchFinalInCover = false;
+	LogStep(TEXT("watch lean-out loop"), FString::Printf(TEXT("seconds=%.1f shots=%d cycles=2 keys=RMB+D then LMB"), StationCoverWatchSeconds, StationCoverWatchShotCount));
 }
 
 void ASRStationCoverTest::SetupWatchCamera(APlayerController* PC, bool bPlayCamera)
@@ -376,13 +489,36 @@ void ASRStationCoverTest::SetupWatchCamera(APlayerController* PC, bool bPlayCame
 	{
 		return;
 	}
-	// Side view of the rim and the raised rifle, from the Marine's right (the open side of
-	// the Bridge high-cover piece).
-	const FVector Focus = Marine->GetActorLocation() + FVector(0.0f, 0.0f, 22.0f);
-	const FVector CamPos = Focus + Marine->GetActorRightVector() * 250.0f
-		- Marine->GetActorForwardVector() * 30.0f + FVector(0.0f, 0.0f, 78.0f);
+	// Side view of the weapon, the hands and the cover rim, from the Marine's right (the open
+	// side of the Bridge high-cover piece). The Focus follows the weapon in the low-ready
+	// crouch, so the rifle and the wall edge stay in the frame through the lean and fire.
+	FVector Focus = Marine->GetActorLocation() + FVector(0.0f, 0.0f, 22.0f);
+	const FBox WatchBounds = StationCoverWeaponBounds(Marine->GetEquippedWeapon());
+	if (WatchBounds.IsValid)
+	{
+		Focus = WatchBounds.GetCenter();
+	}
+	const FVector CamPos = Focus + Marine->GetActorRightVector() * 195.0f
+		- Marine->GetActorForwardVector() * 45.0f + FVector(0.0f, 0.0f, 62.0f);
 	CaptureCamera->SetActorLocationAndRotation(CamPos, (Focus - CamPos).Rotation());
-	CaptureCamera->GetCameraComponent()->SetFieldOfView(48.0f);
+	CaptureCamera->GetCameraComponent()->SetFieldOfView(42.0f);
+	if (!CaptureLight)
+	{
+		CaptureLight = NewObject<UPointLightComponent>(this, TEXT("StationCoverWatchLight"));
+		CaptureLight->SetMobility(EComponentMobility::Movable);
+		CaptureLight->SetIntensityUnits(ELightUnits::Candelas);
+		CaptureLight->SetAttenuationRadius(600.0f);
+		CaptureLight->SetSourceRadius(12.0f);
+		CaptureLight->SetCastShadows(false);
+		CaptureLight->RegisterComponent();
+	}
+	if (CaptureLight)
+	{
+		const float Dist = FVector::Dist(Focus, CamPos);
+		CaptureLight->SetWorldLocation(CamPos + FVector(0.0f, 0.0f, 6.0f));
+		CaptureLight->SetIntensity(0.0007f * Dist * Dist);
+		CaptureLight->SetVisibility(true);
+	}
 	PC->SetViewTarget(CaptureCamera);
 }
 
@@ -404,7 +540,86 @@ void ASRStationCoverTest::TickWatch(APlayerController* PC, const USRCoverCompone
 	const float Pos = Marine->GetBodyAnimationPosition();
 	const float Len = Marine->GetBodyAnimationLength();
 	const FRotator AimRotation = Weapon->GetActorRotation();
+	const float T = PhaseTime;
+	const float Lean = CoverComp ? CoverComp->GetLeanAmount() : 0.0f;
+	const float Offset = CoverComp ? CoverComp->GetCoverOffset() : 0.0f;
+	const float Ammo = Weapon ? static_cast<float>(Weapon->GetCurrentAmmo()) : -1.0f;
 
+	// Timeline events: rest fire tap, then two cycles of lean out past the side edge
+	// (aim + strafe), fire, and back to the middle.
+	if (WatchEventIndex == 0 && T >= 0.25f)
+	{
+		bWatchRestTapDone = true;
+		WatchRestAmmoBefore = Weapon->GetCurrentAmmo();
+		bWatchRestBlockedBefore = Marine->IsTallCoverFiringBlocked();
+		WatchRestLean = Lean;
+		LogStep(TEXT("rest fire tap"), FString::Printf(TEXT("t=%.2fs keys=LMB blocked=%d ammo=%d lean=%.2f offset=%.0f"),
+			T, bWatchRestBlockedBefore ? 1 : 0, WatchRestAmmoBefore, WatchRestLean, Offset));
+		TapKey(EKeys::LeftMouseButton);
+		++WatchEventIndex;
+	}
+	while (WatchEventIndex >= 1 && WatchEventIndex <= 10)
+	{
+		const int32 Cycle = (WatchEventIndex - 1) / 5;
+		const int32 Step = (WatchEventIndex - 1) % 5;
+		if (T < StationCoverWatchCycleTimes[Cycle][Step])
+		{
+			break;
+		}
+		if (Step == 0)
+		{
+			if (Cycle == 0)
+			{
+				WatchRestAmmoAfter = Weapon->GetCurrentAmmo();
+			}
+			SetKey(EKeys::RightMouseButton, true);
+			SetKey(EKeys::D, true);
+			LogStep(TEXT("lean out past the edge"), FString::Printf(TEXT("t=%.2fs cycle=%d keys=RMB+D offset=%.0f lean=%.2f"),
+				T, Cycle + 1, Offset, Lean));
+		}
+		else if (Step == 1)
+		{
+			WatchFireAmmoBefore[Cycle] = Weapon->GetCurrentAmmo();
+			WatchFireLean[Cycle] = Lean;
+			WatchFireOffset[Cycle] = Offset;
+			WatchFireAllowed[Cycle] = !Marine->IsTallCoverFiringBlocked();
+			SetKey(EKeys::LeftMouseButton, true);
+			LogStep(TEXT("lean out fire"), FString::Printf(TEXT("t=%.2fs cycle=%d keys=LMB aim=%d lean=%.2f offset=%.0f blocked=%d ammo=%d"),
+				T, Cycle + 1, Marine->IsAiming() ? 1 : 0, WatchFireLean[Cycle], WatchFireOffset[Cycle],
+				WatchFireAllowed[Cycle] ? 0 : 1, WatchFireAmmoBefore[Cycle]));
+		}
+		else if (Step == 2)
+		{
+			SetKey(EKeys::LeftMouseButton, false);
+			WatchFireAmmoAfter[Cycle] = Weapon->GetCurrentAmmo();
+			WatchFireLeanEnd[Cycle] = Lean;
+			WatchFireAllowedEnd[Cycle] = !Marine->IsTallCoverFiringBlocked();
+			WatchFireInCover[Cycle] = Marine->IsInCover() && CoverComp && CoverComp->GetCurrentCover() == High && Marine->IsCrouchingForCover();
+			WatchFirePose[Cycle] = Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverCrouching;
+			LogStep(TEXT("lean out fire done"), FString::Printf(TEXT("t=%.2fs cycle=%d shots=%d lean=%.2f blocked=%d inCover=%d pose=%s"),
+				T, Cycle + 1, WatchFireAmmoBefore[Cycle] - WatchFireAmmoAfter[Cycle], WatchFireLeanEnd[Cycle],
+				WatchFireAllowedEnd[Cycle] ? 0 : 1, WatchFireInCover[Cycle] ? 1 : 0, *Anim->GetCurrentPoseName()));
+		}
+		else if (Step == 3)
+		{
+			SetKey(EKeys::LeftMouseButton, false);
+			SetKey(EKeys::RightMouseButton, false);
+			SetKey(EKeys::D, false);
+			SetKey(EKeys::A, true);
+			LogStep(TEXT("lean back to the middle"), FString::Printf(TEXT("t=%.2fs cycle=%d keys=A offset=%.0f lean=%.2f"),
+				T, Cycle + 1, Offset, Lean));
+		}
+		else
+		{
+			SetKey(EKeys::A, false);
+			LogStep(TEXT("back at the middle"), FString::Printf(TEXT("t=%.2fs cycle=%d offset=%.0f lean=%.2f blocked=%d"),
+				T, Cycle + 1, Offset, Lean, Marine->IsTallCoverFiringBlocked() ? 1 : 0));
+		}
+		++WatchEventIndex;
+	}
+
+	const FCoverWeaponClear Clear = MeasureCoverClearance(High, Bounds);
+	const bool bRest = FMath::Abs(Lean) < 0.02f && !Marine->IsAiming();
 	if (WatchSamples == 0)
 	{
 		WatchPitchMin = WatchPitchMax = AimRotation.Pitch;
@@ -423,13 +638,46 @@ void ASRStationCoverTest::TickWatch(APlayerController* PC, const USRCoverCompone
 			}
 			WatchTopDir = Sign;
 		}
-		if (WatchPrevPos > 0.5f && Pos < WatchPrevPos - 1.0f)
+		if (WatchPrevPos > Len * 0.6f && Pos < Len * 0.4f)
 		{
 			// The loop wrapped from the end of the clip to the start.
 			++WatchLoopWraps;
 			WatchWrapStepMax = FMath::Max(WatchWrapStepMax, FMath::Abs(Step));
 		}
 	}
+	// Loop continuity is measured at rest: the lean and the aim move the weapon on purpose.
+	if (bRest)
+	{
+		++WatchRestSamples;
+		if (WatchSamples == 0 || !bWatchPrevRest)
+		{
+			WatchRestTopMin = Top;
+			WatchRestTopMax = Top;
+			WatchRestTopDir = 0;
+		}
+		else
+		{
+			const float RestStep = Top - WatchPrevTop;
+			WatchRestMaxStepTop = FMath::Max(WatchRestMaxStepTop, FMath::Abs(RestStep));
+			if (FMath::Abs(RestStep) > 0.01f)
+			{
+				const int32 Sign = RestStep > 0.0f ? 1 : -1;
+				if (WatchRestTopDir != 0 && Sign != WatchRestTopDir)
+				{
+					++WatchRestTopTurns;
+				}
+				WatchRestTopDir = Sign;
+			}
+			if (WatchPrevPos > Len * 0.6f && Pos < Len * 0.4f)
+			{
+				++WatchRestWraps;
+				WatchRestWrapStepMax = FMath::Max(WatchRestWrapStepMax, FMath::Abs(RestStep));
+			}
+		}
+		WatchRestTopMin = FMath::Min(WatchRestTopMin, Top);
+		WatchRestTopMax = FMath::Max(WatchRestTopMax, Top);
+	}
+	bWatchPrevRest = bRest;
 	WatchPrevTop = Top;
 	WatchPrevPos = Pos;
 	WatchTopMin = FMath::Min(WatchTopMin, Top);
@@ -440,6 +688,31 @@ void ASRStationCoverTest::TickWatch(APlayerController* PC, const USRCoverCompone
 	WatchPitchMax = FMath::Max(WatchPitchMax, AimRotation.Pitch);
 	WatchYawMin = FMath::Min(WatchYawMin, AimRotation.Yaw);
 	WatchYawMax = FMath::Max(WatchYawMax, AimRotation.Yaw);
+
+	// Lean, fire and cover clearance samples: the weapon box must stay clear of the cover slab.
+	WatchLeanMax = FMath::Max(WatchLeanMax, FMath::Abs(Lean));
+	WatchOffsetMax = FMath::Max(WatchOffsetMax, FMath::Abs(Offset));
+	const bool bLeaning = FMath::Abs(Lean) >= 0.6f;
+	if (bLeaning)
+	{
+		++WatchLeanFrames;
+		if (!Marine->IsTallCoverFiringBlocked())
+		{
+			++WatchLeanOpenFrames;
+		}
+	}
+	if (Clear.bValid)
+	{
+		++WatchClearFrames;
+		WatchOverlapFrames += Clear.bOverlap ? 1 : 0;
+		WatchClearMin = FMath::Min(WatchClearMin, Clear.Separation);
+		if (bLeaning)
+		{
+			WatchLeanClearMin = FMath::Min(WatchLeanClearMin, Clear.Separation);
+		}
+		WatchRimClearMin = FMath::Min(WatchRimClearMin, Clear.RimClear);
+		WatchBeyondEdgeMax = FMath::Max(WatchBeyondEdgeMax, Clear.BeyondEdge);
+	}
 
 	const float HandGap = (Marine->GetMesh() && Marine->GetMesh()->GetBoneIndex(Weapon->GetWeaponMountBone()) != INDEX_NONE)
 		? FVector::Dist(Weapon->GetWeaponGripLocation(), Marine->GetMesh()->GetSocketLocation(Weapon->GetWeaponMountBone())) : 1000.0f;
@@ -482,9 +755,11 @@ void ASRStationCoverTest::TickWatch(APlayerController* PC, const USRCoverCompone
 			bWatchShotPending = true;
 			WatchShotStart = PhaseTime;
 			RequestShot(WatchShotFile);
-			LogStep(TEXT("watch sample"), FString::Printf(TEXT("t=%.2fs %s top=%.1f center=%.1f clearTop=%.1f clearCenter=%.1f bodyPos=%.2f/%.2f pose=%s aiming=%d"),
-				PhaseTime, *WatchShotFile, Top, Center, Top - CoverTop, Center - CoverTop, Pos, Len,
-				*Anim->GetCurrentPoseName(), Marine->IsAiming() ? 1 : 0));
+			LogStep(TEXT("watch sample"), FString::Printf(TEXT("t=%.2fs %s top=%.1f center=%.1f clearTop=%.1f lean=%.2f offset=%.0f aiming=%d blocked=%d rimClear=%.1f slabSep=%.1f beyondEdge=%.1f bodyPos=%.2f/%.2f pose=%s"),
+				PhaseTime, *WatchShotFile, Top, Center, Top - CoverTop, Lean, Offset, Marine->IsAiming() ? 1 : 0,
+				Marine->IsTallCoverFiringBlocked() ? 1 : 0, Clear.bValid ? Clear.RimClear : -1.0f,
+				Clear.bValid ? Clear.Separation : -1.0f, Clear.bValid ? Clear.BeyondEdge : -1.0f, Pos, Len,
+				*Anim->GetCurrentPoseName()));
 		}
 	}
 	if (PhaseTime >= PhaseDuration)
@@ -496,9 +771,18 @@ void ASRStationCoverTest::TickWatch(APlayerController* PC, const USRCoverCompone
 void ASRStationCoverTest::FinishWatch()
 {
 	const ASRCoverActor* High = HighCover.Get();
+	const USRCoverComponent* CoverComp = Marine.IsValid() ? Marine->GetCoverComponent() : nullptr;
 	const float CoverTop = High ? High->GetCoverOrigin().Z + High->CoverHeight : 0.0f;
 	const float TopRange = WatchTopMax - WatchTopMin;
 	const float CenterRange = WatchCenterMax - WatchCenterMin;
+	const float Radius = (Marine.IsValid() && Marine->GetCapsuleComponent()) ? Marine->GetCapsuleComponent()->GetScaledCapsuleRadius() : 0.0f;
+	const float MaxOffset = High ? FMath::Max(0.0f, High->CoverHalfWidth - Radius * 0.5f) : 0.0f;
+	WatchFinalLean = CoverComp ? FMath::Abs(CoverComp->GetLeanAmount()) : 1.0f;
+	bWatchFinalBlocked = Marine.IsValid() && Marine->IsTallCoverFiringBlocked();
+	bWatchFinalInCover = Marine.IsValid() && High && CoverComp && CoverComp->IsInCover() && CoverComp->GetCurrentCover() == High;
+	const float FinalOffset = CoverComp ? CoverComp->GetCoverOffset() : 0.0f;
+	const int32 FireShots[2] = { WatchFireAmmoBefore[0] - WatchFireAmmoAfter[0], WatchFireAmmoBefore[1] - WatchFireAmmoAfter[1] };
+
 	Check(WatchSamples > 0 && WatchTopMax <= CoverTop - 5.0f,
 		TEXT("weapon stays under the wall rim through the watch loop"),
 		FString::Printf(TEXT("coverTop=%.0f frames=%d topMin=%.1f topMax=%.1f centerMin=%.1f centerMax=%.1f headroom=(top %.1f..%.1f center %.1f..%.1f)"),
@@ -509,13 +793,47 @@ void ASRStationCoverTest::FinishWatch()
 		FString::Printf(TEXT("topRange=%.2f cm centerRange=%.2f cm topTurns=%d samples=%d aimPitch=%.2f..%.2f aimYaw=%.2f..%.2f"),
 			TopRange, CenterRange, WatchTopTurns, WatchSamples,
 			WatchPitchMin, WatchPitchMax, WatchYawMin, WatchYawMax));
-	Check(WatchLoopWraps >= 1 && WatchWrapStepMax <= 1.0f && WatchMaxStepTop <= 1.0f,
-		TEXT("aim loop repeats without a jump at the loop point"),
-		FString::Printf(TEXT("wraps=%d wrapStep=%.2f cm maxStep=%.2f cm samples=%d"),
-			WatchLoopWraps, WatchWrapStepMax, WatchMaxStepTop, WatchSamples));
+	Check(WatchLoopWraps >= 1 && WatchRestWraps >= 1 && WatchRestWrapStepMax <= 1.0f && WatchRestMaxStepTop <= 1.0f,
+		TEXT("low-ready cover loop repeats without a jump at the loop point"),
+		FString::Printf(TEXT("wraps=%d restWraps=%d restWrapStep=%.2f cm restMaxStep=%.2f cm restRange=%.2f cm restSamples=%d samples=%d"),
+			WatchLoopWraps, WatchRestWraps, WatchRestWrapStepMax, WatchRestMaxStepTop,
+			WatchRestTopMax - WatchRestTopMin, WatchRestSamples, WatchSamples));
 	Check(bWatchStateOk, TEXT("wall cover holds the low-ready crouch through the watch loop"),
 		FString::Printf(TEXT("samples=%d bodyState=%s montage=%s pose=%s"), WatchSamples,
 			*Marine->GetBodyAnimationStateName(), *Marine->GetActiveBodyAnimationName(), TEXT("CoverCrouching")));
+	// The weapon must stay clear of the cover slab (face, side edges and rim) on every frame:
+	// no box overlap and at least 5 cm of air between the rifle box and the cover box.
+	const bool bClearOk = WatchClearFrames > 0 && WatchOverlapFrames == 0 && WatchClearMin >= 5.0f
+		&& WatchLeanFrames > 0 && WatchLeanClearMin >= 5.0f;
+	Check(bClearOk, TEXT("weapon stays clear of the cover rim through the lean and fire"),
+		FString::Printf(TEXT("frames=%d overlap=%d minSep=%.1f cm leanSep=%.1f cm rimClearMin=%.1f cm beyondEdgeMax=%.1f cm cover=(top=%.0f w=%.0f d=%.0f) leanFrames=%d leanMax=%.2f offsetMax=%.0f/%.0f"),
+			WatchClearFrames, WatchOverlapFrames, WatchClearFrames > 0 ? WatchClearMin : -1.0f,
+			WatchLeanFrames > 0 ? WatchLeanClearMin : -1.0f, 
+			WatchClearFrames > 0 ? WatchRimClearMin : -1.0f, WatchClearFrames > 0 ? WatchBeyondEdgeMax : -99.0f,
+			CoverTop, High ? High->CoverHalfWidth * 2.0f : 0.0f, High ? High->CoverDepth : 0.0f,
+			WatchLeanFrames, WatchLeanMax, WatchOffsetMax, MaxOffset));
+	// Rest keeps the trigger blocked; leaning out past the edge opens it. Both cycles must reach
+	// the edge, fire, and stay in the low-ready crouch pose.
+	const bool bRestOk = bWatchRestTapDone && bWatchRestBlockedBefore && WatchRestAmmoAfter == WatchRestAmmoBefore
+		&& WatchLeanFrames > 0 && WatchLeanOpenFrames > 0 && WatchFinalLean < 0.05f && bWatchFinalBlocked && bWatchFinalInCover;
+	Check(bRestOk, TEXT("rest keeps fire blocked until the lean opens it"),
+		FString::Printf(TEXT("restBlocked=%d restAmmo=%d/%d restLean=%.2f leanFrames=%d openFrames=%d finalLean=%.2f finalBlocked=%d finalInCover=%d finalOffset=%.0f"),
+			bWatchRestBlockedBefore ? 1 : 0, WatchRestAmmoBefore, WatchRestAmmoAfter, WatchRestLean,
+			WatchLeanFrames, WatchLeanOpenFrames, WatchFinalLean, bWatchFinalBlocked ? 1 : 0, bWatchFinalInCover ? 1 : 0, FinalOffset));
+	bool bCycleOk[2] = { false, false };
+	for (int32 Cycle = 0; Cycle < 2; ++Cycle)
+	{
+		bCycleOk[Cycle] = WatchFireAllowed[Cycle] && WatchFireAllowedEnd[Cycle]
+			&& WatchFireLean[Cycle] >= 0.6f && WatchFireLeanEnd[Cycle] >= 0.6f
+			&& FireShots[Cycle] >= 1 && WatchFireInCover[Cycle] && WatchFirePose[Cycle]
+			&& FMath::Abs(WatchFireOffset[Cycle]) >= MaxOffset - 15.0f;
+	}
+	Check(bCycleOk[0] && bCycleOk[1], TEXT("lean out past the edge opens fire for both cycles"),
+		FString::Printf(TEXT("c1(lean=%.2f..%.2f offset=%.0f allowed=%d..%d shots=%d/%d pose=%d) c2(lean=%.2f..%.2f offset=%.0f allowed=%d..%d shots=%d/%d pose=%d) edge=%.0f"),
+			WatchFireLean[0], WatchFireLeanEnd[0], WatchFireOffset[0], WatchFireAllowed[0] ? 1 : 0, WatchFireAllowedEnd[0] ? 1 : 0,
+			FireShots[0], WatchFireAmmoBefore[0], WatchFirePose[0] ? 1 : 0,
+			WatchFireLean[1], WatchFireLeanEnd[1], WatchFireOffset[1], WatchFireAllowed[1] ? 1 : 0, WatchFireAllowedEnd[1] ? 1 : 0,
+			FireShots[1], WatchFireAmmoBefore[1], WatchFirePose[1] ? 1 : 0, MaxOffset));
 	Check(WatchShotsTaken == StationCoverWatchShotCount && WatchShotsFailed == 0,
 		TEXT("aim loop frames saved across the loop"),
 		FString::Printf(TEXT("saved=%d/%d failed=%d StationCover_Watch_*.png"), WatchShotsTaken, StationCoverWatchShotCount, WatchShotsFailed));
