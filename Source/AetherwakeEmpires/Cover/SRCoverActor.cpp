@@ -11,7 +11,9 @@
 
 ASRCoverActor::ASRCoverActor()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	// Tick stays off unless a client cover piece still waits for the look from its generator.
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
 	bReplicates = true;
 
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
@@ -77,14 +79,43 @@ void ASRCoverActor::OnRep_StationCoverLook()
 	// The station generator owns the tint materials. Ask the owner for the look that the host
 	// gave this piece, then rebuild the mesh so a piece with default layout size also shows
 	// its real blockout on the client.
-	if (StationCoverLook != StationLookNone)
-	{
-		if (ASRStationGenerator* Generator = Cast<ASRStationGenerator>(GetOwner()))
-		{
-			Generator->ApplyStationCoverLook(this, StationCoverLook == StationLookCorporate);
-		}
-	}
+	// A station spawned at runtime and its cover pieces open their channels together, so the
+	// owner copy can still be missing here. Keep the look pending and retry in Tick until the
+	// generator is resolved.
 	RebuildCoverMesh();
+	bStationCoverLookPending = StationCoverLook != StationLookNone;
+	if (bStationCoverLookPending)
+	{
+		ApplyPendingStationCoverLook();
+	}
+}
+
+void ASRCoverActor::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (bStationCoverLookPending)
+	{
+		ApplyPendingStationCoverLook();
+	}
+}
+
+void ASRCoverActor::ApplyPendingStationCoverLook()
+{
+	if (StationCoverLook == StationLookNone)
+	{
+		bStationCoverLookPending = false;
+		SetActorTickEnabled(false);
+		return;
+	}
+	ASRStationGenerator* Generator = Cast<ASRStationGenerator>(GetOwner());
+	if (!Generator)
+	{
+		SetActorTickEnabled(true);
+		return;
+	}
+	Generator->ApplyStationCoverLook(this, StationCoverLook == StationLookCorporate);
+	bStationCoverLookPending = false;
+	SetActorTickEnabled(false);
 }
 
 FVector ASRCoverActor::GetCoverOrigin() const

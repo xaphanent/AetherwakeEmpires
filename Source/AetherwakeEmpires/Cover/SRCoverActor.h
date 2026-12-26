@@ -22,6 +22,7 @@ public:
 	ASRCoverActor();
 
 	virtual void OnConstruction(const FTransform& Transform) override;
+	virtual void Tick(float DeltaSeconds) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	/** Root stays at the actor origin on the floor, so moving the mesh never moves the actor. */
@@ -110,6 +111,12 @@ protected:
 	UFUNCTION()
 	void OnRep_StationCoverLook();
 
+	/** Retries the station cover look while the owning generator is not yet resolved on the client. */
+	void ApplyPendingStationCoverLook();
+
 	UPROPERTY(Replicated)
 	TArray<TObjectPtr<APawn>> SlotOccupants;
+
+	/** True on a client copy until the station cover look has been applied by the owning generator. */
+	bool bStationCoverLookPending = false;
 };
