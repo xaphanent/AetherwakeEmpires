@@ -24,7 +24,9 @@ class ASRStationGenerator;
  * from the face by the tall stand-back gap; the hold must drop after the leave. Next it leaves the
  * high cover with Space, walks to a Bridge low-cover piece with the real W key, presses Space, and
  * checks that the client player is in that low cover in the low-ready crouch pose (body animation
- * and weapon pose). Writes Saved/StationCoverSyncClientReport.txt.
+ * and weapon pose). Last it moves to the corporate station at the place the host sends, walks to a
+ * corporate station low-cover piece with the real W key, presses Space, and checks the same
+ * low-ready crouch pose there. Writes Saved/StationCoverSyncClientReport.txt.
  */
 UCLASS()
 class AETHERWAKEEMPIRES_API ASRStationCoverNetObserver : public AActor
@@ -48,12 +50,18 @@ protected:
 		WalkToLowFace,
 		PressLowCover,
 		EnterLowSettle,
+		CorpWaitMove,
+		CorpPlace,
 		Finished
 	};
 
 	void RunCompare();
 	void FinishEnter();
 	void FinishLowEnter();
+	void FinishCorporateLowEnter();
+	void BeginCorporateLowWalk();
+	void FailCorporateLowChecks(const FString& Detail);
+	bool PickLowCover(ASRStationGenerator* Gen, const FVector& From, const FString& Label);
 	bool PickBridgeLowCover();
 	bool IsLowReadyCoverBody() const;
 	bool IsRaisedCoverBody() const;
@@ -101,6 +109,9 @@ protected:
 	bool bFinished = false;
 
 	// Bridge low-cover walk: pick, walk to the stand point, walk to the face, press Space.
+	// The same fields carry the corporate station low-cover walk after the Bridge checks.
+	bool bCorporateLowTarget = false;
+	FVector CorpArrival = FVector::ZeroVector;
 	FString PickNote;
 	FVector LowStandStart = FVector::ZeroVector;
 	FVector LowStandPoint = FVector::ZeroVector;

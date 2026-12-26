@@ -21,8 +21,10 @@ class ASRStationGenerator;
  * server copy of the client pawn. At the Bridge wall (150 cm tall cover) it samples the server
  * copy on every tick the copy is at the wall: the raised standing cover hold and the tall
  * stand-back gap from the face, and that the hold drops after the copy leaves the wall. The
- * low cover is confirmed with the low-ready crouch.
- * Writes Saved/StationCoverSyncHostReport.txt and stays up until the run script stops it.
+ * low cover is confirmed with the low-ready crouch. It then moves the client player's server
+ * copy to the corporate station and confirms that the client player enters a corporate station
+ * low cover in the low-ready crouch. Writes Saved/StationCoverSyncHostReport.txt and stays up
+ * until the run script stops it.
  */
 UCLASS()
 class AETHERWAKEEMPIRES_API ASRStationCoverNetTest : public AActor
@@ -39,6 +41,8 @@ public:
 	const FString& GetCoverSignature() const { return CoverSignature; }
 	const FString& GetCorporateCoverSignature() const { return CorporateCoverSignature; }
 	const FVector& GetHostPawnLocation() const { return HostPawnLocation; }
+	const FVector& GetClientMoveLocation() const { return ClientMoveLocation; }
+	int32 GetClientMoveSeq() const { return ClientMoveSeq; }
 
 protected:
 	void Check(bool bCondition, const FString& Step, const FString& Detail);
@@ -68,6 +72,14 @@ protected:
 	UPROPERTY(Replicated)
 	FVector HostPawnLocation = FVector::ZeroVector;
 
+	// The corporate station move for the client player: the host moves its server copy and
+	// sends the same place, like the bench check.
+	UPROPERTY(Replicated)
+	FVector ClientMoveLocation = FVector::ZeroVector;
+
+	UPROPERTY(Replicated)
+	int32 ClientMoveSeq = 0;
+
 	TArray<FString> Results;
 	float TotalTime = 0.0f;
 	float SendTime = 0.0f;
@@ -78,8 +90,12 @@ protected:
 	bool bSent = false;
 	bool bRemoteChecked = false;
 	bool bRemoteLowChecked = false;
+	bool bRemoteCorpLowChecked = false;
 	bool bFinished = false;
 	float RemoteHighTime = 0.0f;
+	FVector MapSpawnLocation = FVector::ZeroVector;
+	float RemoteLowTime = 0.0f;
+	bool bRemoteLowMoveSent = false;
 
 	// Bridge wall (150 cm tall cover) over the link: slot, raised standing hold on every tick
 	// at the wall, worst stand-back face error, and the hold drop after the wall leave.

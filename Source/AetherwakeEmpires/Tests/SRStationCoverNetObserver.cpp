@@ -11,6 +11,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformMisc.h"
 #include "Misc/FileHelper.h"
@@ -41,6 +42,7 @@ namespace
 	constexpr float CoverLowStandToleranceCm = 20.0f;
 	constexpr float CoverLowWalkSeconds = 10.0f;
 	constexpr float CoverLowFaceWalkSeconds = 2.5f;
+	constexpr float CoverCorpPlaceWaitSeconds = 0.75f;
 	// Tall-wall stand-back face gap tolerance at the Bridge wall (same 4 cm limit as Cover_Wall_D).
 	constexpr float CoverBridgeStandBackErrorCm = 4.0f;
 }
@@ -523,14 +525,23 @@ void ASRStationCoverNetObserver::RunCompare()
 		Check(false, TEXT("client player walks to the Bridge low cover with the real W key"), TEXT("no Bridge high cover or local Marine on the client"));
 		Check(false, TEXT("Space enters the Bridge low cover on the client"), TEXT("no Bridge high cover or local Marine on the client"));
 		Check(false, TEXT("client low cover plays the low-ready crouch pose"), TEXT("no Bridge high cover or local Marine on the client"));
+		Check(false, TEXT("client corporate low cover matches the host piece"), TEXT("no Bridge high cover or local Marine on the client"));
+		Check(false, TEXT("client player walks to the corporate low cover with the real W key"), TEXT("no Bridge high cover or local Marine on the client"));
+		Check(false, TEXT("Space enters the corporate low cover on the client"), TEXT("no Bridge high cover or local Marine on the client"));
+		Check(false, TEXT("client corporate low cover plays the low-ready crouch pose"), TEXT("no Bridge high cover or local Marine on the client"));
 		Finish();
 	}
 }
 
 bool ASRStationCoverNetObserver::PickBridgeLowCover()
 {
+	const FVector From = LocalMarine ? LocalMarine->GetActorLocation() : FVector::ZeroVector;
+	return PickLowCover(Generator.Get(), From, TEXT("Bridge"));
+}
+
+bool ASRStationCoverNetObserver::PickLowCover(ASRStationGenerator* Gen, const FVector& From, const FString& Label)
+{
 	UWorld* World = GetWorld();
-	ASRStationGenerator* Gen = Generator.Get();
 	ASRMarineCharacter* M = LocalMarine.Get();
 	if (!World || !Gen || !M)
 	{
@@ -569,17 +580,17 @@ bool ASRStationCoverNetObserver::PickBridgeLowCover()
 		}
 		Candidates.Add(Cover);
 	}
-	const FVector StartLocation = M->GetActorLocation();
+	const FVector StartLocation = From;
 	Candidates.Sort([&StartLocation](const ASRCoverActor& A, const ASRCoverActor& B)
 	{
 		return FVector::DistSquared2D(A.GetActorLocation(), StartLocation) < FVector::DistSquared2D(B.GetActorLocation(), StartLocation);
 	});
 	UE_LOG(LogAetherwakeEmpires, Warning,
-		TEXT("[StationCoverObserve] Bridge low cover pick: room x %.0f..%.0f y %.0f..%.0f, %d low pieces, from (%.0f,%.0f)."),
-		LowBridgeMinX, LowBridgeMaxX, LowBridgeMinY, LowBridgeMaxY, Candidates.Num(), StartLocation.X, StartLocation.Y);
+		TEXT("[StationCoverObserve] %s low cover pick: room x %.0f..%.0f y %.0f..%.0f, %d low pieces, from (%.0f,%.0f)."),
+		*Label, LowBridgeMinX, LowBridgeMaxX, LowBridgeMinY, LowBridgeMaxY, Candidates.Num(), StartLocation.X, StartLocation.Y);
 	if (Candidates.Num() == 0)
 	{
-		PickNote = TEXT("no low-cover piece inside the Bridge room");
+		PickNote = FString::Printf(TEXT("no low-cover piece inside the %s room"), *Label);
 		return false;
 	}
 
@@ -604,19 +615,19 @@ bool ASRStationCoverNetObserver::PickBridgeLowCover()
 		if (bBlocked)
 		{
 			UE_LOG(LogAetherwakeEmpires, Warning,
-				TEXT("[StationCoverObserve] path to Bridge low cover %s at (%.0f,%.0f) is blocked by %s at (%.0f,%.0f)."),
-				*Cover->GetName(), Cover->GetActorLocation().X, Cover->GetActorLocation().Y,
+				TEXT("[StationCoverObserve] path to %s low cover %s at (%.0f,%.0f) is blocked by %s at (%.0f,%.0f)."),
+				*Label, *Cover->GetName(), Cover->GetActorLocation().X, Cover->GetActorLocation().Y,
 				Hit.GetActor() ? *Hit.GetActor()->GetName() : TEXT("none"), Hit.ImpactPoint.X, Hit.ImpactPoint.Y);
 			continue;
 		}
 		LowCover = Cover;
 		LowStandPoint = Stand;
-		PickNote = FString::Printf(TEXT("first clear straight path of %d Bridge low-cover pieces"), Candidates.Num());
+		PickNote = FString::Printf(TEXT("first clear straight path of %d %s low-cover pieces"), Candidates.Num(), *Label);
 		return true;
 	}
 	LowCover = Candidates[0];
 	LowStandPoint = MakeStand(Candidates[0]);
-	PickNote = FString::Printf(TEXT("no clear straight path; using nearest of %d Bridge low-cover pieces"), Candidates.Num());
+	PickNote = FString::Printf(TEXT("no clear straight path; using nearest of %d %s low-cover pieces"), Candidates.Num(), *Label);
 	return true;
 }
 
@@ -705,6 +716,11 @@ void ASRStationCoverNetObserver::FinishEnter()
 
 void ASRStationCoverNetObserver::FinishLowEnter()
 {
+	if (bCorporateLowTarget)
+	{
+		FinishCorporateLowEnter();
+		return;
+	}
 	USRCoverComponent* CoverComp = LocalMarine ? LocalMarine->GetCoverComponent() : nullptr;
 	const bool bIn = CoverComp && LowCover && CoverComp->IsInCover() && CoverComp->GetCurrentCover() == LowCover;
 	const int32 SlotIndex = CoverComp ? CoverComp->GetCurrentSlot().Index : INDEX_NONE;
@@ -778,6 +794,138 @@ void ASRStationCoverNetObserver::FinishLowEnter()
 	Check(bHighLeftSeen && bHighStanceDropped, TEXT("client leaves the Bridge wall and drops the raised standing hold"),
 		FString::Printf(TEXT("left the Bridge wall: %s, raised standing hold off after leaving: %s"),
 			bHighLeftSeen ? TEXT("yes") : TEXT("no"), bHighStanceDropped ? TEXT("yes") : TEXT("no")));
+	// Stay in the check: after the Bridge low cover, walk to a corporate station low-cover piece
+	// the same way.
+	const bool bBridgeLowOk = bIn && LowCover && LowCover->GetCoverType() == ESRCoverType::Low
+		&& LowSettleFrames > 0 && bLowSettleOk;
+	if (!bBridgeLowOk)
+	{
+		FailCorporateLowChecks(TEXT("the client player did not enter the Bridge low cover"));
+		return;
+	}
+	BeginCorporateLowWalk();
+}
+
+void ASRStationCoverNetObserver::BeginCorporateLowWalk()
+{
+	// Leave the Bridge low cover so the host can move this player to the corporate station:
+	// the same exit the cover input uses when the cover cannot be vaulted.
+	if (LocalMarine)
+	{
+		LogStep(TEXT("leave bridge low cover"), FString::Printf(TEXT("cover=%s"), LowCover ? *LowCover->GetName() : TEXT("none")));
+		if (USRCoverComponent* CoverComp = LocalMarine->GetCoverComponent())
+		{
+			CoverComp->ExitCover();
+		}
+		LocalMarine->Server_ExitCover();
+	}
+	// Reset the low-cover walk state for the corporate station leg.
+	bCorporateLowTarget = true;
+	LowCover = nullptr;
+	LowStandStart = FVector::ZeroVector;
+	LowStandPoint = FVector::ZeroVector;
+	LowBridgeMinX = 0.0f;
+	LowBridgeMaxX = 0.0f;
+	LowBridgeMinY = 0.0f;
+	LowBridgeMaxY = 0.0f;
+	LowWalkStandDist = 0.0f;
+	LowWalkTravel = 0.0f;
+	LowWalkGap = 0.0f;
+	bLowStandReached = false;
+	bLowWalkReached = false;
+	LowSettleFrames = 0;
+	bLowSettleOk = true;
+	FirstLowSettleIssue.Reset();
+	bCoverPressed = false;
+	bPhaseActed = false;
+	EnterTime = -1.0f;
+	PickNote.Reset();
+	Phase = EPhase::CorpWaitMove;
+	PhaseTime = 0.0f;
+}
+
+void ASRStationCoverNetObserver::FailCorporateLowChecks(const FString& Detail)
+{
+	Check(false, TEXT("client corporate low cover matches the host piece"), Detail);
+	Check(false, TEXT("client player walks to the corporate low cover with the real W key"), Detail);
+	Check(false, TEXT("Space enters the corporate low cover on the client"), Detail);
+	Check(false, TEXT("client corporate low cover plays the low-ready crouch pose"), Detail);
+	Finish();
+}
+
+void ASRStationCoverNetObserver::FinishCorporateLowEnter()
+{
+	USRCoverComponent* CoverComp = LocalMarine ? LocalMarine->GetCoverComponent() : nullptr;
+	const bool bIn = CoverComp && LowCover && CoverComp->IsInCover() && CoverComp->GetCurrentCover() == LowCover;
+	const int32 SlotIndex = CoverComp ? CoverComp->GetCurrentSlot().Index : INDEX_NONE;
+	const bool bSlotOccupied = LowCover && SlotIndex != INDEX_NONE && LowCover->IsSlotOccupied(SlotIndex);
+	const bool bCrouch = LocalMarine && LocalMarine->IsCrouchingForCover();
+
+	// The corporate low cover must be one of the host's recorded corporate pieces, inside the
+	// corporate station Bridge room (300 m from the map station).
+	FString LowLine;
+	bool bHostPiece = false;
+	bool bInRoom = false;
+	if (LowCover)
+	{
+		LowLine = SRStationCoverRecord::PieceLine(LowCover);
+		const FVector Origin = LowCover->GetActorLocation();
+		bInRoom = Origin.X >= LowBridgeMinX && Origin.X <= LowBridgeMaxX && Origin.Y >= LowBridgeMinY && Origin.Y <= LowBridgeMaxY;
+		const FString HostSig = HostTest ? HostTest->GetCorporateCoverSignature() : FString();
+		TArray<FString> HostLines;
+		HostSig.ParseIntoArrayLines(HostLines, false);
+		for (int32 Index = 1; Index < HostLines.Num(); ++Index)
+		{
+			if (HostLines[Index] == LowLine)
+			{
+				bHostPiece = true;
+				break;
+			}
+		}
+	}
+	if (LowCover)
+	{
+		const FVector Origin = LowCover->GetActorLocation();
+		Check(LowCover->GetCoverType() == ESRCoverType::Low && bInRoom && bHostPiece,
+			TEXT("client corporate low cover matches the host piece"),
+			FString::Printf(TEXT("cover=%s pos=(%.0f,%.0f,%.0f) yaw=%.0f type=%d height=%.0f halfWidth=%.0f depth=%.0f corpRoomRect=(%.0f..%.0f, %.0f..%.0f) hostPiece=%d pick=[%s]"),
+				*LowCover->GetName(), Origin.X, Origin.Y, Origin.Z, LowCover->GetActorRotation().Yaw,
+				static_cast<int32>(LowCover->GetCoverType()), LowCover->CoverHeight, LowCover->CoverHalfWidth, LowCover->CoverDepth,
+				LowBridgeMinX, LowBridgeMaxX, LowBridgeMinY, LowBridgeMaxY, bHostPiece ? 1 : 0, *PickNote));
+	}
+	else
+	{
+		Check(false, TEXT("client corporate low cover matches the host piece"),
+			FString::Printf(TEXT("no usable corporate low cover: %s"), *PickNote));
+	}
+
+	Check(bLowStandReached && bLowWalkReached && LowWalkTravel > 150.0f,
+		TEXT("client player walks to the corporate low cover with the real W key"),
+		FString::Printf(TEXT("walked=%.0f cm stand=%.0f cm (reached=%d) stopped %.0f cm from the cover face (reached=%d)"),
+			LowWalkTravel, LowWalkStandDist, bLowStandReached ? 1 : 0, LowWalkGap, bLowWalkReached ? 1 : 0));
+
+	Check(bIn && bCrouch && LowCover && LowCover->GetCoverType() == ESRCoverType::Low,
+		TEXT("Space enters the corporate low cover on the client"),
+		FString::Printf(TEXT("inCover=%d state=%d cover=%s type=%d height=%.0f slot=%d slotOccupied=%d crouching=%d loc=(%.0f,%.0f)"),
+			CoverComp && CoverComp->IsInCover() ? 1 : 0,
+			CoverComp ? static_cast<int32>(CoverComp->GetCoverState()) : -1,
+			LowCover ? *LowCover->GetName() : TEXT("none"),
+			LowCover ? static_cast<int32>(LowCover->GetCoverType()) : -1,
+			LowCover ? LowCover->CoverHeight : 0.0f, SlotIndex, bSlotOccupied ? 1 : 0, bCrouch ? 1 : 0,
+			LocalMarine ? LocalMarine->GetActorLocation().X : 0.0f, LocalMarine ? LocalMarine->GetActorLocation().Y : 0.0f));
+
+	const ASRWeaponBase* Weapon = LocalMarine ? LocalMarine->GetEquippedWeapon() : nullptr;
+	const USRWeaponAnimComponent* Anim = Weapon ? Weapon->GetWeaponAnim() : nullptr;
+	Check(LowSettleFrames > 0 && bLowSettleOk && bIn,
+		TEXT("client corporate low cover plays the low-ready crouch pose"),
+		FString::Printf(TEXT("frames=%d inCover=%d crouching=%d bodyState=%s montage=%s playing=%d pose=%s okAll=%d%s"),
+			LowSettleFrames, bIn ? 1 : 0, bCrouch ? 1 : 0,
+			LocalMarine ? *LocalMarine->GetBodyAnimationStateName() : TEXT("none"),
+			LocalMarine ? *LocalMarine->GetActiveBodyAnimationName() : TEXT("none"),
+			LocalMarine && LocalMarine->IsBodyAnimationPlaying() ? 1 : 0,
+			Anim ? *Anim->GetCurrentPoseName() : TEXT("none"),
+			bLowSettleOk ? 1 : 0,
+			FirstLowSettleIssue.IsEmpty() ? TEXT("") : *FString::Printf(TEXT("; first issue: %s"), *FirstLowSettleIssue)));
 	Finish();
 }
 
@@ -1187,6 +1335,83 @@ void ASRStationCoverNetObserver::Tick(float DeltaSeconds)
 		if (bReady || PhaseTime >= 3.5f)
 		{
 			FinishLowEnter();
+		}
+		break;
+	}
+
+	case EPhase::CorpWaitMove:
+	{
+		if (!CorporateGenerator || !HostTest || !LocalMarine)
+		{
+			PickNote = TEXT("no corporate station generator, host record or local Marine");
+			FinishCorporateLowEnter();
+			break;
+		}
+		USRCoverComponent* CoverComp = LocalMarine->GetCoverComponent();
+		if (HostTest->GetClientMoveSeq() <= 0)
+		{
+			if (PhaseTime >= 10.0f)
+			{
+				PickNote = TEXT("the host did not send the corporate station move");
+				FinishCorporateLowEnter();
+			}
+			break;
+		}
+		// The host moved its copy of this player to the corporate station after it left the
+		// Bridge low cover and sent the same place: the client applies the move itself, the
+		// same way as the bench check.
+		CorpArrival = HostTest->GetClientMoveLocation();
+		if (CoverComp && CoverComp->IsInCover())
+		{
+			CoverComp->ExitCover();
+		}
+		if (UCharacterMovementComponent* Move = LocalMarine->GetCharacterMovement())
+		{
+			Move->StopMovementImmediately();
+		}
+		const FVector Before = LocalMarine->GetActorLocation();
+		LocalMarine->SetActorLocation(CorpArrival, false, nullptr, ETeleportType::TeleportPhysics);
+		LowStandStart = CorpArrival;
+		LogStep(TEXT("move to corporate station"), FString::Printf(TEXT("seq=%d from=(%.0f,%.0f) to=(%.0f,%.0f)"),
+			HostTest->GetClientMoveSeq(), Before.X, Before.Y,
+			LocalMarine->GetActorLocation().X, LocalMarine->GetActorLocation().Y));
+		if (!PickLowCover(CorporateGenerator.Get(), CorpArrival, TEXT("corporate")))
+		{
+			FinishCorporateLowEnter();
+			break;
+		}
+		LogStep(TEXT("pick corporate low cover"), FString::Printf(TEXT("cover=%s pos=(%.0f,%.0f) stand=(%.0f,%.0f) from=(%.0f,%.0f) pick=[%s]"),
+			*LowCover->GetName(), LowCover->GetActorLocation().X, LowCover->GetActorLocation().Y,
+			LowStandPoint.X, LowStandPoint.Y, CorpArrival.X, CorpArrival.Y, *PickNote));
+		Phase = EPhase::CorpPlace;
+		PhaseTime = 0.0f;
+		bPhaseActed = false;
+		break;
+	}
+
+	case EPhase::CorpPlace:
+	{
+		if (!LowCover || !LocalMarine)
+		{
+			FinishCorporateLowEnter();
+			break;
+		}
+		APlayerController* MarinePC = Cast<APlayerController>(LocalMarine->GetController());
+		if (!bPhaseActed && MarinePC)
+		{
+			bPhaseActed = true;
+			const FVector ToStand = (LowStandPoint - LocalMarine->GetActorLocation()).GetSafeNormal2D();
+			if (!ToStand.IsNearlyZero())
+			{
+				MarinePC->SetControlRotation(FRotator(0.0f, ToStand.Rotation().Yaw, 0.0f));
+			}
+		}
+		// Let the move settle on the floor before the walk with the real W key starts.
+		if (PhaseTime >= CoverCorpPlaceWaitSeconds)
+		{
+			bPhaseActed = false;
+			Phase = EPhase::WalkToLowStand;
+			PhaseTime = 0.0f;
 		}
 		break;
 	}

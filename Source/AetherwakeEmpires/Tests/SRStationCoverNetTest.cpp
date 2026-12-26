@@ -26,6 +26,7 @@ namespace
 	constexpr float CoverHostTimeoutSeconds = 130.0f;
 	constexpr float CoverRemoteEnterWaitSeconds = 75.0f;
 	constexpr float CoverRemoteLowWaitSeconds = 45.0f;
+	constexpr float CoverRemoteCorpWaitSeconds = 45.0f;
 	constexpr float CoverHostAsideSideCm = 200.0f;
 	constexpr float CoverHostAsideBackCm = 200.0f;
 	// Time the server copy must be sampled at the Bridge wall before the hold and stand-back
@@ -47,6 +48,8 @@ void ASRStationCoverNetTest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(ASRStationCoverNetTest, CoverSignature);
 	DOREPLIFETIME(ASRStationCoverNetTest, CorporateCoverSignature);
 	DOREPLIFETIME(ASRStationCoverNetTest, HostPawnLocation);
+	DOREPLIFETIME(ASRStationCoverNetTest, ClientMoveLocation);
+	DOREPLIFETIME(ASRStationCoverNetTest, ClientMoveSeq);
 }
 
 void ASRStationCoverNetTest::BeginPlay()
@@ -273,6 +276,7 @@ void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 			return;
 		}
 		const FVector StartLocation = HostMarine->GetActorLocation();
+		MapSpawnLocation = StartLocation;
 
 		// 1) Every station cover piece on the host is a live cover actor with a usable size.
 		int32 Valid = 0;
@@ -448,6 +452,8 @@ void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 				TEXT("the client player did not reach the Bridge high cover"));
 			Check(false, TEXT("host sees the client player enter the Bridge low cover in the low-ready crouch"),
 				TEXT("the client player did not reach the Bridge high cover"));
+			Check(false, TEXT("host sees the client player enter the corporate station low cover in the low-ready crouch"),
+				TEXT("the client player did not reach the Bridge high cover"));
 			Finish();
 		}
 		return;
@@ -480,6 +486,7 @@ void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 			const bool bSlotOccupied = RemoteActor->IsSlotOccupied(SlotIndex);
 			const bool bCrouch = RemoteMarine->IsCrouchingForCover();
 			bRemoteLowChecked = true;
+			RemoteLowTime = TotalTime;
 			Check(bBridgeLeft && bBridgeStanceDropped, TEXT("host sees the client leave the Bridge wall and drop the raised standing hold"),
 				FString::Printf(TEXT("left the Bridge wall: %s, raised standing hold off after leaving: %s"),
 					bBridgeLeft ? TEXT("yes") : TEXT("no"), bBridgeStanceDropped ? TEXT("yes") : TEXT("no")));
@@ -488,7 +495,7 @@ void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 					*RemoteMarine->GetName(), *RemoteActor->GetName(), static_cast<int32>(RemoteActor->GetCoverType()),
 					RemoteActor->CoverHeight, SlotIndex, bSlotOccupied ? 1 : 0, bCrouch ? 1 : 0,
 					RemoteMarine->GetActorLocation().X, RemoteMarine->GetActorLocation().Y));
-			Finish();
+			// Stay up for the corporate station low-cover leg in the third wait.
 			return;
 		}
 		if (TotalTime - RemoteHighTime > CoverRemoteLowWaitSeconds)
@@ -504,6 +511,87 @@ void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 					RemoteActor ? *RemoteActor->GetName() : TEXT("none"),
 					RemoteActor ? static_cast<int32>(RemoteActor->GetCoverType()) : -1,
 					RemoteMarine && RemoteMarine->IsCrouchingForCover() ? 1 : 0));
+			Check(false, TEXT("host sees the client player enter the corporate station low cover in the low-ready crouch"),
+				TEXT("the client player did not reach the Bridge low cover"));
+			Finish();
+		}
+		return;
+	}
+
+	// Third wait: the client moves to the corporate station, walks to a corporate station
+	// low-cover piece and enters it in the low-ready crouch. Accept any corporate low cover
+	// that the client picks on the corporate station.
+	if (!bRemoteCorpLowChecked)
+	{
+		APlayerController* RemotePC = FindRemoteController();
+		ASRMarineCharacter* RemoteMarine = RemotePC ? Cast<ASRMarineCharacter>(RemotePC->GetPawn()) : nullptr;
+		USRCoverComponent* RemoteCover = RemoteMarine ? RemoteMarine->GetCoverComponent() : nullptr;
+		if (!RemoteMarine || !RemoteCover)
+		{
+			return;
+		}
+		if (!bRemoteLowMoveSent && !RemoteCover->IsInCover())
+		{
+			// The client leaves the Bridge low cover after its low-ready crouch settle there,
+			// then the host moves the client player to the corporate station the same way as
+			// the bench check: the host moves its copy and replicates the same place to the client.
+			bRemoteLowMoveSent = true;
+			if (!Generator || !CorporateGenerator)
+			{
+				bRemoteCorpLowChecked = true;
+				Check(false, TEXT("host sees the client player enter the corporate station low cover in the low-ready crouch"),
+					TEXT("no map or corporate station generator"));
+				Finish();
+				return;
+			}
+			// Move the client player's server copy to the corporate station the same way as the
+			// bench check: the host moves its copy and replicates the same place to the client.
+			const FVector Arrival = MapSpawnLocation + (CorporateGenerator->GetActorLocation() - Generator->GetActorLocation());
+			const FVector Before = RemoteMarine->GetActorLocation();
+			if (RemoteCover->IsInCover())
+			{
+				RemoteCover->ExitCover();
+			}
+			if (UCharacterMovementComponent* Move = RemoteMarine->GetCharacterMovement())
+			{
+				Move->StopMovementImmediately();
+			}
+			RemoteMarine->SetActorLocation(Arrival, false, nullptr, ETeleportType::TeleportPhysics);
+			ClientMoveLocation = Arrival;
+			++ClientMoveSeq;
+			ForceNetUpdate();
+			UE_LOG(LogAetherwakeEmpires, Warning,
+				TEXT("[StationCoverHost] move the client to the corporate station at (%.0f,%.0f): remote copy (%.0f,%.0f) -> (%.0f,%.0f), move seq %d."),
+				Arrival.X, Arrival.Y, Before.X, Before.Y, RemoteMarine->GetActorLocation().X, RemoteMarine->GetActorLocation().Y, ClientMoveSeq);
+		}
+		ASRCoverActor* RemoteActor = RemoteCover->IsInCover() ? RemoteCover->GetCurrentCover() : nullptr;
+		const bool bCorporatePiece = RemoteActor && CorporateGenerator && CorporateGenerator->GetCoverActors().Contains(RemoteActor);
+		const bool bInCorpLow = RemoteActor && RemoteActor != BridgeCover
+			&& RemoteActor->GetCoverType() == ESRCoverType::Low && bCorporatePiece;
+		if (bInCorpLow)
+		{
+			const int32 SlotIndex = RemoteCover->GetCurrentSlot().Index;
+			const bool bSlotOccupied = RemoteActor->IsSlotOccupied(SlotIndex);
+			const bool bCrouch = RemoteMarine->IsCrouchingForCover();
+			bRemoteCorpLowChecked = true;
+			Check(bSlotOccupied && bCrouch, TEXT("host sees the client player enter the corporate station low cover in the low-ready crouch"),
+				FString::Printf(TEXT("remote=%s inCover=1 cover=%s type=%d height=%.0f slot=%d slotOccupied=%d crouching=%d remotePos=(%.0f,%.0f)"),
+					*RemoteMarine->GetName(), *RemoteActor->GetName(), static_cast<int32>(RemoteActor->GetCoverType()),
+					RemoteActor->CoverHeight, SlotIndex, bSlotOccupied ? 1 : 0, bCrouch ? 1 : 0,
+					RemoteMarine->GetActorLocation().X, RemoteMarine->GetActorLocation().Y));
+			Finish();
+			return;
+		}
+		if (TotalTime - RemoteLowTime > CoverRemoteCorpWaitSeconds)
+		{
+			bRemoteCorpLowChecked = true;
+			Check(false, TEXT("host sees the client player enter the corporate station low cover in the low-ready crouch"),
+				FString::Printf(TEXT("timeout after %.0f s; remote pawn=%s inCover=%d cover=%s type=%d corporatePiece=%d crouching=%d moved=%d remotePos=(%.0f,%.0f)"),
+					TotalTime - RemoteLowTime, *RemoteMarine->GetName(), RemoteCover->IsInCover() ? 1 : 0,
+					RemoteActor ? *RemoteActor->GetName() : TEXT("none"),
+					RemoteActor ? static_cast<int32>(RemoteActor->GetCoverType()) : -1, bCorporatePiece ? 1 : 0,
+					RemoteMarine->IsCrouchingForCover() ? 1 : 0, ClientMoveSeq > 0 ? 1 : 0,
+					RemoteMarine->GetActorLocation().X, RemoteMarine->GetActorLocation().Y));
 			Finish();
 		}
 	}

@@ -11,7 +11,11 @@
 # low-cover piece with the real W key, presses Space and checks the low-ready crouch pose. The
 # Bridge wall (150 cm tall cover) uses the raised standing cover hold: the client checks the hold
 # and the tall stand-back gap on every sampled frame in the cover and the hold drop after the
-# leave, and the host checks the same hold and stand-back on its copy of the client pawn. Saves:
+# leave, and the host checks the same hold and stand-back on its copy of the client pawn. The
+# host then moves the client player to the corporate station (300 m from the map station) and the
+# client walks to a corporate station low-cover piece with the real W key, presses Space and
+# checks the low-ready crouch pose there, and the host confirms it on its copy of the client
+# pawn. Saves:
 #   Saved/StationCoverSyncHostReport.txt, Saved/StationCoverSyncClientReport.txt,
 #   Saved/StationCoverCheck.txt and the two logs.
 param(
@@ -98,7 +102,8 @@ $HostSteps = @(
     "host sees the client hold the raised standing cover hold at the Bridge wall",
     "host sees the client stand back from the Bridge wall",
     "host sees the client leave the Bridge wall and drop the raised standing hold",
-    "host sees the client player enter the Bridge low cover in the low-ready crouch")
+    "host sees the client player enter the Bridge low cover in the low-ready crouch",
+    "host sees the client player enter the corporate station low cover in the low-ready crouch")
 $ClientSteps = @(
     "client station cover actor count matches the host",
     "client sees every station cover piece at the host place",
@@ -124,7 +129,11 @@ $ClientSteps = @(
     "client player walks to the Bridge low cover with the real W key",
     "Space enters the Bridge low cover on the client",
     "client low cover plays the low-ready crouch pose",
-    "client leaves the Bridge wall and drops the raised standing hold")
+    "client leaves the Bridge wall and drops the raised standing hold",
+    "client corporate low cover matches the host piece",
+    "client player walks to the corporate low cover with the real W key",
+    "Space enters the corporate low cover on the client",
+    "client corporate low cover plays the low-ready crouch pose")
 foreach ($Pair in @(@("host", $HostText, $HostSteps), @("client", $ClientText, $ClientSteps))) {
     $Side = $Pair[0]
     $Text = [string]$Pair[1]
