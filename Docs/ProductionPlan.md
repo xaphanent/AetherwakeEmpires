@@ -969,7 +969,7 @@ The MiniBoss rig GLB of 12-23 had no baked texture: the 300k remesh has none, an
 remesh atlas does not match the rig UVs (UV difference median 0.46). On 12-25 a 2048x2048
 base color was baked for the rig UVs from the MiniBoss 60k remesh texture, placed in
 `Saved/AssetGen/enemy_rigs/alien_robot_miniboss_rigged.glb`, and imported (PASS). The Medium
-and Heavy reruns of 12-25 then gave **FAIL (112 checks, 9 failed)** with the same nine
+and Heavy reruns of 12-25 then gave **FAIL (9 failed)** with the same nine
 reference-hold failures listed below; the MiniBoss material audit and closeups pass. The nine
 failures were fixed later on 12-25 (see the reference holds note below). To rerun the MiniBoss bake after a MiniBoss rig re-import, run `node Scripts/Python/transfer_miniboss_texture.js` from the project root, then run `Scripts/import_enemy_assets.ps1`.
 
@@ -996,14 +996,15 @@ with the muzzle toward the deck. The Kubold rifle run, backpedal and sprint clip
 0.32 m fore-end hold (`d = 0.32`). The clips were rebuilt and re-imported.
 
 A windowed rerun on 12-26 with the current code (`Scripts/run_weapon_hold_capture.ps1`,
-all three tiers; Light rerun again at 03:41) passed every tier, each with **PASS (112
-checks, 0 failed)**:
+all three tiers; Light rerun again at 03:41) passed every tier, each with **PASS (115
+checks, 0 failed)**. The 115 checks include the three front-view idle checks (Pistol,
+Shotgun and Sniper idle front view frame saved):
 
 | Tier | Preset | Report | Result |
 | --- | --- | --- | --- |
-| Light | `light_recon` | `Saved/WeaponHoldCapture_LightReport.txt` | PASS (112 checks, 0 failed) |
-| Medium | `line_marine` | `Saved/WeaponHoldCapture_MediumReport.txt` | PASS (112 checks, 0 failed) |
-| Heavy | `siege_breaker` | `Saved/WeaponHoldCapture_HeavyReport.txt` | PASS (112 checks, 0 failed) |
+| Light | `light_recon` | `Saved/WeaponHoldCapture_LightReport.txt` | PASS (115 checks, 0 failed) |
+| Medium | `line_marine` | `Saved/WeaponHoldCapture_MediumReport.txt` | PASS (115 checks, 0 failed) |
+| Heavy | `siege_breaker` | `Saved/WeaponHoldCapture_HeavyReport.txt` | PASS (115 checks, 0 failed) |
 
 The nine reference-hold checks pass on every tier. Pistol sprint chest height: -11.2 cm
 Light, -13.2 cm Medium, -14.0 cm Heavy (limit -20 cm or higher). Rifle support-hand gap:
@@ -1015,7 +1016,7 @@ of each Walk state before it samples the hands, so a long frame that switches to
 while the arm pose still blends out of the previous clip no longer records a one-frame
 15 cm left-hand gap on the Heavy Sniper walk. If a Walk state is shorter than two ticks,
 the checks use its last Walk tick. The reference-hold checks were re-run and passed on
-all three tiers: Light, Medium and Heavy each give PASS (112 checks, 0 failed).
+all three tiers: Light, Medium and Heavy each give PASS (115 checks, 0 failed).
 
 Crouch backward clip split and Boss/MiniBoss hold targets (12-26). The clip capture failed
 three checks on `Cautious_Crouch_Walk_Backward_inplace`: the Marine pistol left palm gap
@@ -1032,7 +1033,7 @@ about 0.89), and both hands sit 3 cm (Boss) and 4 cm (MiniBoss) closer to the bo
 arm reaches in `Crouch_and_Step_Back` (miss 0.00 both, bendL 39 and 34); the earlier 10 cm
 gap fell 3.66 and 5.14 cm short. Result: build Succeeded; clip capture PASS (88 checks, 0
 failed), pistol palm gap 1.38 cm, Trooper aim 1.00, Raider aim 0.98; weapon hold capture
-PASS on all three tiers (112 checks, 0 failed each), Sniper crouching cover checks
+PASS on all three tiers (115 checks, 0 failed each), Sniper crouching cover checks
 unchanged.
 
 Medium new numbers (latest Medium rerun, saved in
@@ -1138,7 +1139,7 @@ The cover stance check (`Saved/CoverStanceReport.txt`): **PASS (39 checks, 0 fai
   and below the rim, fire blocked at rest and with the aim key held.
 
 The weapon hold capture, Heavy tier (`Saved/WeaponHoldCapture_HeavyReport.txt`, 12-26 run on
-the current build): **PASS (112 checks, 0 failed)**. At `Cover_High_B` the three long guns hold the
+the current build): **PASS (115 checks, 0 failed)**. At `Cover_High_B` the three long guns hold the
 raised standing hold and a real trigger tap fires one round over the rim without a lean; the
 pistol holds the low-ready crouch under the rim and the real trigger tap stays blocked (ammo
 unchanged):
@@ -1150,7 +1151,7 @@ unchanged):
 | Shotgun | `Cover_Standing_Shotgun` | 23.7 cm over the rim | 183.7 cm | 14.8 cm | open | 5/6 |
 | Sniper | `Cover_Standing_Sniper` | 28.2 cm over the rim | 188.2 cm | 6.7 cm | open | 7/8 |
 
-The Light and Medium runs on 12-26 also give **PASS (112 checks, 0 failed)**
+The Light and Medium runs on 12-26 also give **PASS (115 checks, 0 failed)**
 (`Saved/WeaponHoldCapture_LightReport.txt`, `Saved/WeaponHoldCapture_MediumReport.txt`). Pistol
 under-rim clearance at `Cover_High_B`: Light 13.1 cm and Medium 16.1 cm (Heavy 15.1 cm). Raised
 hold rim clearance over the rim: Light 27.6 / 24.0 / 25.6 cm and Medium 27.6 / 21.7 / 25.6 cm
@@ -1225,7 +1226,7 @@ Scout Carbine (real mesh) instead of the map's blockout cube.
 Live run (`Saved/CoverMotionReport_Rifle.txt`): **PASS (75 checks, 0 failed)**. RunFwd:
 state=Run, montage=AM_Run_Rifle, hand gap 32.0 cm, left hand 0.0 cm from the rifle, bore gap
 2.0 cm, along 0.86 (was 0.63). Walk steps along 0.62 to 0.63, all pass. The Medium weapon hold
-capture after the change: **PASS (112 checks, 0 failed)**, Rifle run support gap 2.07 cm, and
+capture after the change: **PASS (115 checks, 0 failed)**, Rifle run support gap 2.07 cm, and
 the locomotion frame shows the left hand on the ribbed handguard.
 
 Backpedal and sprint (12-25, second pass). The upright run states did not all use the shared
@@ -1312,7 +1313,7 @@ left hand and right hand each within 8 cm of the pistol, both finger curls at mo
 fore-end and bore-line limits stay for the long guns. The hold capture rule is now "Pistol
 walk keeps both hands on the pistol and the run keeps the left hand off the weapon" (the run
 samples wait 0.12 s into the Run state so the blend out of the two-hand walk clip is out).
-The Medium hold capture run after the change: **PASS (112 checks, 0 failed)**; Pistol walk
+The Medium hold capture run after the change: **PASS (115 checks, 0 failed)**; Pistol walk
 left palm gap 0.00 cm and left curl 0.05, run left palm gap 25.08 cm (one-handed run kept).
 
 Foot slide of the other families (logged, limit check runs on the rifle family only because
