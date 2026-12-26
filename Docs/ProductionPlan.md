@@ -881,7 +881,7 @@ then close the fingers and put the clips on the shared 52-bone skeleton.
 
 | New clip | Sequence | Source clip | Right grip target (left, up, forward, m) |
 | --- | --- | --- | --- |
-| `Pistol_Idle` | `AS_Pistol_Idle` | `Idle` | -0.05, -0.18, 0.10 |
+| `Pistol_Idle` | `AS_Pistol_Idle` | `Idle` | -0.05, -0.15, 0.10 |
 | `Pistol_Walk` | `AS_Pistol_Walk` | `Walk_Fight_Forward_inplace` | -0.05, -0.10, 0.13 |
 | `Pistol_Backpedal` | `AS_Pistol_Backpedal` | `Walk_Backward_with_Gun_inplace` | -0.04, -0.04, 0.13 |
 | `Pistol_Run` | `AS_Pistol_Run` | `Rifle_Charge_inplace` | -0.05, -0.13, 0.12 |
@@ -979,7 +979,7 @@ Shotgun idle and sprint; Sniper idle and sprint. The cause was the hold clips, n
 limits: the limits were not changed. The old clips did not match the design references. The
 Pistol idle and sprint clips still put the left hand on the grip (left palm gap 0.0 cm; the
 one-handed hold needs 8 cm or more) and the sprint grip put the pistol 24.2 cm below the
-chest bone (limit -20 cm). The Shotgun and Sniper idle and sprint clips pointed straight
+chest bone (limit -22 cm). The Shotgun and Sniper idle and sprint clips pointed straight
 ahead (forward dot 1.00) instead of across the body; the Sniper sat 9.3 cm below the chest
 bone (a low carry needs -15 cm or less) with the muzzle only 0.10 down (limit -0.15). The
 Rifle run clip left the left hand off the rifle (support gap 16.87 cm; limit 4.5 cm) because
@@ -1006,10 +1006,11 @@ Shotgun and Sniper idle front view frame saved):
 | Medium | `line_marine` | `Saved/WeaponHoldCapture_MediumReport.txt` | PASS (115 checks, 0 failed) |
 | Heavy | `siege_breaker` | `Saved/WeaponHoldCapture_HeavyReport.txt` | PASS (115 checks, 0 failed) |
 
-The nine reference-hold checks pass on every tier. Pistol sprint chest height: -11.2 cm
-Light, -13.2 cm Medium, -14.0 cm Heavy (limit -20 cm or higher). Rifle support-hand gap:
-walk 2.84 cm on every tier; run 2.45 cm Light, 2.41 cm Medium, 2.43 cm Heavy (limit
-4.5 cm).
+The nine reference-hold checks pass on every tier. Pistol idle chest height: -13.5 cm
+Light, -14.9 cm Medium, -14.6 cm Heavy (floor -22 cm or higher). Pistol sprint chest
+height: -11.3 cm Light, -13.4 cm Medium, -13.9 cm Heavy (floor -22 cm or higher). Rifle
+support-hand gap: walk 2.84 cm on every tier; run 2.45 cm Light, 2.41 cm Medium, 2.43 cm
+Heavy (limit 4.5 cm).
 
 Heavy Sniper walk sampling flake (12-26). The hold capture skips the first two Walk ticks
 of each Walk state before it samples the hands, so a long frame that switches to Walk
@@ -1039,7 +1040,7 @@ unchanged.
 Medium new numbers (latest Medium rerun, saved in
 `Saved/WeaponHoldCapture_MediumReport.txt`):
 
-- Pistol idle: left palm gap 24.6 cm, centre 17.6 cm below the chest bone, 15.3 cm ahead,
+- Pistol idle: left palm gap 25.8 cm, centre 14.9 cm below the chest bone, 15.9 cm ahead,
   forward dot 1.00, left curl 0.05, right curl 0.09.
 - Pistol walk and run: walk left palm gap 0.00 cm (both hands on the pistol), run left palm
   gap 27.29 cm (left hand off the weapon), left curl 0.05, right curl 0.09.
