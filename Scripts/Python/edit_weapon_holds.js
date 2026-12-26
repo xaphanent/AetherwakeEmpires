@@ -107,7 +107,10 @@ const PISTOL_HAND_L = qnorm([REF_HAND_R[0], -REF_HAND_R[1], -REF_HAND_R[2], REF_
 // in the chest band (>= -22 cm below spine_03) on every armor tier with margin.
 const PISTOL_FREE_LEFT = [0.20, -0.36, 0.06];
 const PISTOL_CLIPS = [
-  { name: 'Pistol_Idle', source: 'Idle', grip: [-0.05, -0.15, 0.10], leftFree: PISTOL_FREE_LEFT },
+  // Heavy chest and shoulder armor reaches far ahead of the chest bone: the idle grip
+  // sits 2 cm lower and 25 cm farther forward so the pistol and hand clear the armor
+  // and read in the side view on every tier while staying above the chest-height floor.
+  { name: 'Pistol_Idle', source: 'Idle', grip: [-0.05, -0.17, 0.35], leftFree: PISTOL_FREE_LEFT },
   // Pistol walk and backward walk: both hands on the pistol (the wrap above). The Backpedal
   // body state plays Pistol_Backpedal; the upright run and sprint keep the one-handed hold.
   { name: 'Pistol_Walk', source: 'Walk_Fight_Forward_inplace', grip: [-0.05, -0.10, 0.13] },
