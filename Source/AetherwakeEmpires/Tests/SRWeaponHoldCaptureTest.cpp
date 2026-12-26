@@ -14,6 +14,7 @@
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Dom/JsonObject.h"
 #include "Engine/SkeletalMesh.h"
 #include "Cover/SRCoverActor.h"
 #include "Cover/SRCoverComponent.h"
@@ -34,12 +35,15 @@
 #include "Materials/MaterialInterface.h"
 #include "Materials/Material.h"
 #include "Engine/Texture.h"
+#include "Misc/App.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Player/SRMarineCharacter.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "Rendering/SkinWeightVertexBuffer.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 #include "Game/SRShootTarget.h"
 #include "SRTunables.h"
 #include "Weapons/SRWeaponAnimComponent.h"
@@ -60,7 +64,11 @@ void ASRWeaponHoldCaptureTest::BeginPlay()
 {
 	Super::BeginPlay();
 	Results.Reset();
-	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[WeaponHoldCapture] starting live held-weapon pose capture."));
+	// Headless mode (-SRWeaponHoldHeadless, or no renderer at all): the checks run without
+	// screenshots. Screenshot requests never finish with the null RHI, so they are skipped.
+	bHeadless = FParse::Param(FCommandLine::Get(), TEXT("SRWeaponHoldHeadless")) || !FApp::CanEverRender();
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[WeaponHoldCapture] starting live held-weapon pose capture%s."),
+		bHeadless ? TEXT(" (headless, screenshots skipped)") : TEXT(""));
 }
 
 void ASRWeaponHoldCaptureTest::BeginPhase(EPhase NewPhase, float Duration, bool bResetBodyPose)
@@ -165,6 +173,12 @@ void ASRWeaponHoldCaptureTest::RequestShot(const FString& FileName)
 	bShotRequested = true;
 	ShotFile = FileName;
 	ShotRequestTime = TotalTime;
+	if (bHeadless)
+	{
+		// No renderer: skip the screenshot request so the wait phases complete at once.
+		bShotHasViewport = false;
+		return;
+	}
 	bShotHasViewport = GEngine && GEngine->GameViewport;
 	if (!bShotHasViewport)
 	{
@@ -189,6 +203,10 @@ bool ASRWeaponHoldCaptureTest::ShotFinished() const
 	if (!bShotRequested)
 	{
 		return false;
+	}
+	if (bHeadless)
+	{
+		return true;
 	}
 	if (bShotHasViewport && FScreenshotRequest::IsScreenshotRequested())
 	{
@@ -582,33 +600,66 @@ static const TCHAR* const GSourceFingerBonesNone = TEXT("");
 struct FEnemyRigSourceFingerRecord
 {
 	const TCHAR* RigName;
+	const TCHAR* StateId;
 	const TCHAR* SourceFingerBones;
 };
 
 static const FEnemyRigSourceFingerRecord GEnemyRigSourceFingerRecords[] = {
-	{ TEXT("SK_Chr_AlienRobot_Trooper"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_AlienRobot_Marksman"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_AlienRobot_Heavy"), GSourceFingerBonesNone },
-	{ TEXT("SK_Chr_AlienRobot_Miniboss"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_AlienRobot_Boss"), GSourceFingerBonesFourDigits },
-	{ TEXT("SK_Chr_Pirate_Raider"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_Pirate_Gunner"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_Pirate_Brute"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_Pirate_Captain"), GSourceFingerBonesFiveDigits }
+	{ TEXT("SK_Chr_AlienRobot_Trooper"), TEXT("alien_robot_trooper"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_AlienRobot_Marksman"), TEXT("alien_robot_marksman"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_AlienRobot_Heavy"), TEXT("alien_robot_heavy"), GSourceFingerBonesNone },
+	{ TEXT("SK_Chr_AlienRobot_Miniboss"), TEXT("alien_robot_miniboss"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_AlienRobot_Boss"), TEXT("alien_robot_boss"), GSourceFingerBonesFourDigits },
+	{ TEXT("SK_Chr_Pirate_Raider"), TEXT("pirate_raider"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_Pirate_Gunner"), TEXT("pirate_gunner"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_Pirate_Brute"), TEXT("pirate_brute"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_Pirate_Captain"), TEXT("pirate_captain"), GSourceFingerBonesFiveDigits }
 };
 
 // Returns the recorded source finger bone list of one enemy rig (space separated), or
 // nullptr when the rig has no record.
-static const TCHAR* FindEnemyRigSourceFingerBones(const FString& RigName)
+static const FEnemyRigSourceFingerRecord* FindEnemyRigSourceFingerRecord(const FString& RigName)
 {
 	for (const FEnemyRigSourceFingerRecord& Record : GEnemyRigSourceFingerRecords)
 	{
 		if (RigName == Record.RigName)
 		{
-			return Record.SourceFingerBones;
+			return &Record;
 		}
 	}
 	return nullptr;
+}
+
+// Reads the rig state file under Saved/AssetGen/enemy_rigs and returns its includeFingers
+// flag. Returns false when the state file is missing or unreadable, so a no-finger rig
+// cannot be accepted without a readable state that says includeFingers is false.
+static bool ReadEnemyRigIncludeFingers(const FString& StateId, bool& bOutIncludeFingers)
+{
+	bOutIncludeFingers = false;
+	const FString Path = FPaths::ProjectSavedDir() / TEXT("AssetGen/enemy_rigs") /
+		FString::Printf(TEXT("%s_state.json"), *StateId);
+	FString JsonText;
+	if (!FFileHelper::LoadFileToString(JsonText, *Path))
+	{
+		return false;
+	}
+	if (JsonText.Len() > 0 && JsonText[0] == 0xFEFF)
+	{
+		JsonText.RemoveAt(0);
+	}
+	TSharedPtr<FJsonObject> Root;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<TCHAR>::Create(JsonText), Root) || !Root.IsValid())
+	{
+		return false;
+	}
+	const TSharedPtr<FJsonObject>* RigObject = nullptr;
+	if (!Root->TryGetObjectField(TEXT("rig"), RigObject) || !RigObject || !RigObject->IsValid())
+	{
+		return false;
+	}
+	bOutIncludeFingers = (*RigObject)->HasTypedField<EJson::Boolean>(TEXT("includeFingers")) &&
+		(*RigObject)->GetBoolField(TEXT("includeFingers"));
+	return true;
 }
 
 // Finger weight audit rule. Each rig is checked against its recorded list of real source
@@ -618,12 +669,15 @@ static const TCHAR* FindEnemyRigSourceFingerBones(const FString& RigName)
 // - A rig must weight every recorded source finger bone. Five-digit rigs record 30 bones and
 //   need 30/30. The Boss records 24 bones (4-digit hands, no pinky bones) and needs 24/24;
 //   its 6 pinky placeholders are skipped.
+// - No placeholder finger bone may carry weight on any rig, including the Boss pinky
+//   placeholders. Any placeholder bone at or over the limit is a problem.
 // - The Heavy records no finger bones (gun arms). Its recorded list is empty, so it passes as
-//   a no-finger rig only when no shared finger bone carries weight (all finger weights stay
-//   under the limit). Any weighted finger bone on it is a problem. When it carries no finger
-//   weight, the audit lists it as a known exception and leaves it out of the finger tally.
-//   The check passes when every rig is either fully weighted or a clean no-finger rig and no
-//   problems remain.
+//   a no-finger rig only when its rig state says includeFingers is false and no shared finger
+//   bone carries weight (all finger weights stay under the limit). A state with
+//   includeFingers true, a missing or unreadable state, or any weighted finger bone is a
+//   problem. When it is a clean no-finger rig, the audit lists it as a known exception and
+//   leaves it out of the finger tally. The check passes when every rig is either fully
+//   weighted or a clean no-finger rig and no problems remain.
 FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
 {
 	bOutOk = false;
@@ -638,14 +692,14 @@ FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
 	for (const FEnemyRigMaterialPair& Pair : GEnemyRigMaterialPairs)
 	{
 		const FString RigName(Pair.RigName);
-		const TCHAR* SourceFingerList = FindEnemyRigSourceFingerBones(RigName);
-		if (!SourceFingerList)
+		const FEnemyRigSourceFingerRecord* SourceRecord = FindEnemyRigSourceFingerRecord(RigName);
+		if (!SourceRecord)
 		{
 			Recorded += FString::Printf(TEXT("%s=no-recorded-source-fingers "), *RigName);
 			Problems += FString::Printf(TEXT("%s=no-recorded-source-fingers "), *RigName);
 			continue;
 		}
-		FString SourceList(SourceFingerList);
+		FString SourceList(SourceRecord->SourceFingerBones);
 		TArray<FString> SourceBoneList;
 		SourceList.ParseIntoArray(SourceBoneList, TEXT(" "), true);
 		TSet<FString> SourceBones;
@@ -708,36 +762,65 @@ FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
 		Recorded += FString::Printf(TEXT("%s=%d/%d(%s) "), *RigName, WeightedSourceFingers, SourceFingers, *Shape);
 		if (SourceFingers == 0)
 		{
-			// The recorded source rig has no finger bones (gun arms): it passes as a no-finger
-			// rig only when no shared finger bone carries weight. A clean no-finger rig is a
-			// known exception and is not counted as a weighted rig in the finger tally.
-			FString WeightedFingers;
+			// The recorded source rig has no finger bones (gun arms): every shared finger bone
+			// is a placeholder on this rig. It passes as a no-finger rig only when its rig
+			// state does not ask for fingers and no placeholder finger bone carries weight
+			// (summed over the mesh vertices at the same limit as the Python import gate).
+			// A clean no-finger rig is a known exception and is not counted as a weighted rig
+			// in the finger tally.
+			FString WeightedPlaceholders;
 			for (int32 Index = 0; Index < FingerNames.Num(); ++Index)
 			{
-				if (BoneWeights[Index] >= MinWeightedFingerBoneWeight)
+				if (!SourceBones.Contains(FingerNames[Index]) && BoneWeights[Index] >= MinWeightedFingerBoneWeight)
 				{
-					WeightedFingers += FingerNames[Index] + TEXT(" ");
+					WeightedPlaceholders += FString::Printf(TEXT("%s(%.2f) "), *FingerNames[Index], BoneWeights[Index]);
 				}
 			}
-			if (!WeightedFingers.IsEmpty())
+			bool bIncludeFingers = false;
+			const bool bHasState = ReadEnemyRigIncludeFingers(SourceRecord->StateId, bIncludeFingers);
+			if (!bHasState)
 			{
-				Problems += FString::Printf(TEXT("%s=gun-arm rig carries weight on finger bones [%s] "),
-					*RigName, *WeightedFingers.TrimEnd());
+				Problems += FString::Printf(TEXT("%s=rig state missing or unreadable (cannot confirm includeFingers is false) "), *RigName);
 			}
-			else
+			else if (bIncludeFingers)
+			{
+				Problems += FString::Printf(TEXT("%s=rig state includeFingers is true but the source records no finger bones "), *RigName);
+			}
+			if (!WeightedPlaceholders.IsEmpty())
+			{
+				Problems += FString::Printf(TEXT("%s=gun-arm rig carries weight on placeholder finger bones [%s] "),
+					*RigName, *WeightedPlaceholders.TrimEnd());
+			}
+			if (bHasState && !bIncludeFingers && WeightedPlaceholders.IsEmpty())
 			{
 				Exceptions += FString::Printf(TEXT("%s=%d/%d(%s) "), *RigName, WeightedSourceFingers, SourceFingers, *Shape);
 				++KnownExceptions;
 			}
 		}
-		else if (!UnweightedSource.IsEmpty())
-		{
-			Problems += FString::Printf(TEXT("%s=%d/%d source finger bones weighted, unweighted [%s] "),
-				*RigName, WeightedSourceFingers, SourceFingers, *UnweightedSource.TrimEnd());
-		}
 		else
 		{
-			++RigsWithWeightedFingers;
+			FString WeightedPlaceholders;
+			for (int32 Index = 0; Index < FingerNames.Num(); ++Index)
+			{
+				if (!SourceBones.Contains(FingerNames[Index]) && BoneWeights[Index] >= MinWeightedFingerBoneWeight)
+				{
+					WeightedPlaceholders += FingerNames[Index] + TEXT(" ");
+				}
+			}
+			if (!UnweightedSource.IsEmpty())
+			{
+				Problems += FString::Printf(TEXT("%s=%d/%d source finger bones weighted, unweighted [%s] "),
+					*RigName, WeightedSourceFingers, SourceFingers, *UnweightedSource.TrimEnd());
+			}
+			if (!WeightedPlaceholders.IsEmpty())
+			{
+				Problems += FString::Printf(TEXT("%s carries weight on placeholder finger bones [%s] "),
+					*RigName, *WeightedPlaceholders.TrimEnd());
+			}
+			if (UnweightedSource.IsEmpty() && WeightedPlaceholders.IsEmpty())
+			{
+				++RigsWithWeightedFingers;
+			}
 		}
 	}
 	bOutOk = RigsWithWeightedFingers + KnownExceptions == RigTotal && Problems.IsEmpty();
@@ -1688,6 +1771,26 @@ void ASRWeaponHoldCaptureTest::StartTallCover()
 	BeginPhase(EPhase::TallApproach, 0.5f);
 }
 
+// Headless mode has no renderer, so skeletal meshes are never "recently rendered" and their
+// animation and bone transforms stop ticking. Force the pose refresh on every mesh.
+static void ForceHeadlessSkeletalTick(UWorld* World)
+{
+	if (!World)
+	{
+		return;
+	}
+	for (TActorIterator<AActor> ActorIt(World); ActorIt; ++ActorIt)
+	{
+		TInlineComponentArray<USkeletalMeshComponent*> Meshes;
+		ActorIt->GetComponents(Meshes);
+		for (USkeletalMeshComponent* Mesh : Meshes)
+		{
+			Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+			Mesh->bEnableUpdateRateOptimizations = false;
+		}
+	}
+}
+
 void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -1696,6 +1799,10 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		return;
 	}
 
+	if (bHeadless)
+	{
+		ForceHeadlessSkeletalTick(GetWorld());
+	}
 	ProcessTapReleases();
 	TotalTime += DeltaSeconds;
 	PhaseTime += DeltaSeconds;
@@ -1987,7 +2094,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		// direction, so the right-hand check keeps only the right hand grip and the pistol size.
 		const bool bReferenceHold = HasReferenceHold(Case.Family);
 		const FReferenceHoldMeasure IdleRef = MeasureReferenceHold(CurrentWeapon, IdleMesh, Marine.Get());
-		const bool bIdleFrame = ShotFileOnDisk(ShotFile);
+		const bool bIdleFrame = bHeadless || ShotFileOnDisk(ShotFile);
 		const bool bIdleHandOk = CurrentWeapon && CurrentWeapon->IsUsingRealWeaponMesh()
 			&& CurrentWeapon->IsWeaponHeldInHand() && CurrentWeapon->GetWeaponMountBone() == FName(TEXT("hand_r"))
 			&& CurrentWeapon->GetRootComponent() && CurrentWeapon->GetRootComponent()->GetAttachParent() == Marine->GetMesh()
@@ -2059,7 +2166,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			&& (bHandHeld || FVector::Dist(CurrentWeapon->GetRootComponent()->GetRelativeLocation(),
 				CurrentWeapon->GetMountLocation() + Anim->GetLastAppliedLocationOffset()) < 1.0f);
 		const bool bBob = !LocomotionOffsetA.Equals(LocomotionOffsetB, 0.01f);
-		const bool bFrame = IFileManager::Get().FileExists(*ShotPath(ShotFile));
+		const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(ShotFile));
 		const bool bRunBodyOk = IsBodyStateActive(TEXT("Run"));
 		const float RunPoseDelta = bBodyPoseSampled ? FVector::Dist(BodyPoseStart, BodyBoneSignature()) : 0.0f;
 		const bool bRunAimOk = bLocomotionAimSampled && LocomotionMinAimDot > 0.995f && LocomotionMaxAbsPitch < 3.0f;
@@ -2147,7 +2254,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		const bool bSprintBodyOk = IsBodyStateActive(TEXT("Sprint"));
 		const float SprintPoseDelta = bBodyPoseSampled ? FVector::Dist(BodyPoseStart, BodyBoneSignature()) : 0.0f;
 		const FString SprintDetail = BodyAnimationDetail(TEXT("Sprint"));
-		const bool bSprintFrame = ShotFileOnDisk(ShotFile);
+		const bool bSprintFrame = bHeadless || ShotFileOnDisk(ShotFile);
 		SetKey(EKeys::LeftShift, false);
 		HoldMove(FKey());
 		Check(bSprintBodySeen && bSprintBodyOk && SprintPoseDelta > 0.01f && bSprintFrame,
@@ -2290,7 +2397,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		const bool bHighFireOk = bPistolHold
 			? (Marine->IsTallCoverFiringBlocked() && CurrentWeapon && HighAmmoNow == HighTapAmmoBefore)
 			: (!Marine->IsTallCoverFiringBlocked() && CurrentWeapon && HighAmmoNow == HighTapAmmoBefore - 1);
-		const bool bFrame = IFileManager::Get().FileExists(*ShotPath(ShotFile));
+		const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(ShotFile));
 		const bool bHighBodyOk = IsBodyStateActive(HeldState);
 		const float HighPoseDelta = bBodyPoseSampled ? FVector::Dist(BodyPoseStart, BodyBoneSignature()) : 0.0f;
 		Check(bPoseOk && bCoverState && bClearanceOk && bHighWeaponOk && bHighFireOk && bFrame
@@ -2390,7 +2497,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			&& LowCover.IsValid() && Cover && Cover->GetCurrentCover() == LowCover.Get();
 		// The low-ready hold dips the weapon below the idle line.
 		const bool bDistinct = Anim && Anim->GetLastAppliedLocationOffset().Z < IdleOffset.Z - 3.0f;
-		const bool bFrame = IFileManager::Get().FileExists(*ShotPath(ShotFile));
+		const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(ShotFile));
 		const bool bCrouchBodyOk = IsBodyStateActive(TEXT("CoverCrouching"));
 		const float CrouchPoseDelta = bBodyPoseSampled ? FVector::Dist(BodyPoseStart, BodyBoneSignature()) : 0.0f;
 		const float CrouchPalmGap = LeftPalmAxisGap(CurrentWeapon, Marine->GetMesh());
@@ -2505,7 +2612,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		}
 		const bool bTallCoverBlocksFire = Marine->IsTallCoverFiringBlocked()
 			&& CurrentWeapon && CurrentWeapon->GetCurrentAmmo() == TallAmmoBefore;
-		const bool bFrame = IFileManager::Get().FileExists(*ShotPath(ShotFile));
+		const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(ShotFile));
 		const bool bTallBodyOk = IsBodyStateActive(TEXT("CoverCrouching"));
 		const float TallPoseDelta = bBodyPoseSampled ? FVector::Dist(BodyPoseStart, BodyBoneSignature()) : 0.0f;
 		Check(bPoseOk && bCoverState && bClearsFace && bTallWeaponOk && bTallCoverBlocksFire && bFrame && bTallBodyOk && TallPoseDelta > 0.01f,
@@ -2630,7 +2737,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		{
 			bool bGunmetalOk = false;
 			const FString Detail = FallbackGunmetalDetail(FallbackWeapon.Get(), bGunmetalOk);
-			const bool bFrame = IFileManager::Get().FileExists(*ShotPath(TEXT("WeaponFallback_NormalLight.png")));
+			const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(TEXT("WeaponFallback_NormalLight.png")));
 			Check(bGunmetalOk && bFrame, TEXT("fallback blockout weapon shows gunmetal tint in normal light"),
 				FString::Printf(TEXT("frame=%s %s | WeaponFallback_NormalLight.png"), bFrame ? TEXT("yes") : TEXT("no"), *Detail));
 			BeginPhase(EPhase::FallbackCover, 0.55f);
@@ -2669,7 +2776,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		{
 			bool bGunmetalOk = false;
 			const FString Detail = FallbackGunmetalDetail(FallbackWeapon.Get(), bGunmetalOk);
-			const bool bFrame = IFileManager::Get().FileExists(*ShotPath(TEXT("WeaponFallback_WhiteCover.png")));
+			const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(TEXT("WeaponFallback_WhiteCover.png")));
 			Check(bGunmetalOk && bFrame, TEXT("fallback blockout weapon gunmetal tint reads against white cover"),
 				FString::Printf(TEXT("frame=%s %s | WeaponFallback_WhiteCover.png"), bFrame ? TEXT("yes") : TEXT("no"), *Detail));
 			bEnemiesSpawned = false;
@@ -2775,7 +2882,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		if (PhaseTime >= 0.92f && !bPhaseActed && (!bShotRequested || ShotFinished()))
 		{
 			bPhaseActed = true;
-			const bool bFrame = IFileManager::Get().FileExists(*ShotPath(TEXT("EnemyHold_AlienRobot_Pirate.png")));
+			const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(TEXT("EnemyHold_AlienRobot_Pirate.png")));
 			for (int32 EnemyIndex = 0; EnemyIndex < RiggedEnemies.Num(); ++EnemyIndex)
 			{
 				const ASREnemyCharacter* E = RiggedEnemies[EnemyIndex].Get();
@@ -2922,7 +3029,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		}
 		else if (bShotRequested && ShotFinished())
 		{
-			const bool bFrame = IFileManager::Get().FileExists(*ShotPath(CurrentFile));
+			const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(CurrentFile));
 			Check(bFrame, FString::Printf(TEXT("%s %s closeup frame saved"), CloseupLabels[RigIndex], ViewIndex == 0 ? TEXT("front") : TEXT("side")), CurrentFile);
 			++EnemyCloseupIndex;
 			BeginPhase(EPhase::EnemyCloseups, 1.4f, false);
@@ -3062,7 +3169,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		}
 		else if (bShotRequested && ShotFinished())
 		{
-			const bool bFrame = IFileManager::Get().FileExists(*ShotPath(CurrentFile));
+			const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(CurrentFile));
 			const USkeletalMeshComponent* TargetMesh = Target ? Target->GetEnemySkeletalMesh() : nullptr;
 			const FString AnimName = Target ? Target->GetEnemyAnimationName() : TEXT("none");
 			const FString AnimState = Target ? Target->GetEnemyAnimationStateName() : TEXT("none");
@@ -3407,7 +3514,7 @@ void ASRWeaponHoldCaptureTest::TickClipShowcase(float DeltaSeconds)
 		const TCHAR* ShotClipKey = ClipShotGroup >= 4 ? HoldClipKeys[ClipShotLocal] : ClipKeys[ClipShotLocal];
 		const bool bHoldRig = ClipShotGroup >= 4;
 		const FString FileName = ClipShotLabel + TEXT(".png");
-		const bool bFrame = IFileManager::Get().FileExists(*ShotPath(FileName));
+		const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(FileName));
 		const float Moved = ClipShotGroup >= 2 ? FVector::Dist(SubjectActor->GetActorLocation(), ClipEnemyStarts[ClipShotGroup - 2]) : 0.0f;
 		const bool bStill = Moved < 1.0f;
 		// The Marine clips must match the idle hold limit (4.5 cm). Enemy clips are compared

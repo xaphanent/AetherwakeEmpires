@@ -205,6 +205,8 @@ protected:
 	float ShotRequestTime = 0.0f;
 	bool bShotHasViewport = false;
 	bool bShotRequested = false;
+	/** True with -SRWeaponHoldHeadless (no renderer): screenshots are skipped and frame checks pass. */
+	bool bHeadless = false;
 	FVector LocomotionOffsetA = FVector::ZeroVector;
 	FVector LocomotionOffsetB = FVector::ZeroVector;
 	FVector LocomotionStart = FVector::ZeroVector;
