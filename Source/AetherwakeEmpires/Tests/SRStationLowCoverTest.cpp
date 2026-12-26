@@ -292,7 +292,8 @@ void ASRStationLowCoverTest::SetupCaptureCamera(APlayerController* PC, int32 Sho
 	FVector CamPos;
 	float Fov = 42.0f;
 	float LightScale = 0.0007f;
-	FLinearColor LightColor = FLinearColor::White;
+	// The warm Play capture color keeps the rusty room wall and cover true to color.
+	FLinearColor LightColor = FLinearColor(1.0f, 0.8f, 0.62f);
 	if (ShotIndex == 0)
 	{
 		// Play-style third-person view: like the normal play camera behind the Marine's right
@@ -307,7 +308,6 @@ void ASRStationLowCoverTest::SetupCaptureCamera(APlayerController* PC, int32 Sho
 		// Softer warm light than the close views: the room wall stands just past the low cover
 		// and must keep its rusty color instead of washing out to pale grey.
 		LightScale = 0.00006f;
-		LightColor = FLinearColor(1.0f, 0.8f, 0.62f);
 		// Pull the camera in front of the room wall behind the Marine.
 		const float WantDist = FVector::Dist(Focus, CamPos);
 		if (WantDist < KINDA_SMALL_NUMBER)
@@ -333,8 +333,10 @@ void ASRStationLowCoverTest::SetupCaptureCamera(APlayerController* PC, int32 Sho
 	else if (ShotIndex == 1)
 	{
 		// Side view from the Marine's right: the crouch behind the low-cover piece and the
-		// low-ready rifle in profile.
+		// low-ready rifle in profile. The light is lower than the rear view so the close
+		// cover face and armor keep their detail.
 		CamPos = Focus + Marine->GetActorRightVector() * 200.0f - Marine->GetActorForwardVector() * 45.0f + FVector(0.0f, 0.0f, 62.0f);
+		LightScale = 0.00004f;
 	}
 	else
 	{
