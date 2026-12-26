@@ -1,6 +1,7 @@
 #include "Tests/SRWeaponHoldCaptureTest.h"
 
 #include "Tests/SRTestInput.h"
+#include "Tests/SRWeaponTorsoGap.h"
 
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -2950,6 +2951,13 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 						&& EW->GetWeaponAnim() && EW->GetWeaponAnim()->GetPoseUpdateCount() > 0
 						&& Gap < 8.0f && bHoldAlignOk;
 					Check(bHoldOk, FString::Printf(TEXT("%s holds a Meshy weapon in the right hand"), *Label), Detail);
+					if (Label == TEXT("Alien Robot Boss") || Label == TEXT("Alien Robot Miniboss"))
+					{
+						const SRWeaponTorsoGap::FWeaponTorsoGap TorsoGap = SRWeaponTorsoGap::Measure(E);
+						Check(TorsoGap.bValid && TorsoGap.GapCm > 0.0f,
+							FString::Printf(TEXT("%s weapon rear stays clear of the torso in the hold pose"), *Label),
+							SRWeaponTorsoGap::Text(TorsoGap));
+					}
 				}
 			}
 		}
@@ -3583,6 +3591,12 @@ void ASRWeaponHoldCaptureTest::TickClipShowcase(float DeltaSeconds)
 				&& Reach.ElbowBendR > 2.0f && Reach.ElbowBendL > 2.0f;
 			Check(bReachOk, FString::Printf(TEXT("%s reaches both hold points on %s"), GroupNames[ClipShotGroup], ShotClipKey),
 				HoldReachDetail(Reach, Ref) + FString::Printf(TEXT(" missLimit=%.1f | %s"), MissLimit, *FileName));
+			// The weapon rear stays ahead of the torso surface in every clip pose; the front
+			// clip camera hides the contact point, so measure the gap directly.
+			const SRWeaponTorsoGap::FWeaponTorsoGap TorsoGap = SRWeaponTorsoGap::Measure(EnemySubject);
+			Check(TorsoGap.bValid && TorsoGap.GapCm > 0.0f,
+				FString::Printf(TEXT("%s weapon rear stays clear of the torso on %s"), GroupNames[ClipShotGroup], ShotClipKey),
+				SRWeaponTorsoGap::Text(TorsoGap) + FString::Printf(TEXT(" | %s"), *FileName));
 		}
 		bClipShotEntered = false;
 		bShotRequested = false;
@@ -3645,6 +3659,9 @@ void ASRWeaponHoldCaptureTest::TickClipFiring(float DeltaSeconds)
 		{
 			Brain->bAutoEvaluate = false;
 			Brain->bAutoFindPlayerMarines = false;
+			// UpdateUtilityContext runs on the enemy tick, before this actor resets the ammo;
+			// set the ammo input here so the reload decision cannot win on the stale value.
+			Brain->Context.SelfAmmo = 1.0f;
 			Brain->TargetActors.Reset();
 			Brain->TargetSamples.Reset();
 			Brain->TargetActors.Add(ClipFireTarget.Get());

@@ -74,31 +74,32 @@ namespace SRWeaponMountHelper
     {
     case ESREnemyArchetype::AlienBoss:
     {
-      // Boss arm reach from the shoulder is about 62 cm and its chest front sits near the
-      // actor centre axis at weapon height, so the hands reach out to about 65/75 cm.
+      // Boss arm reach from the shoulder is about 62 cm, and the belly armour reaches to
+      // about 60 cm ahead of the actor axis. Keep the hands inside the reach limit in every
+      // clip (the crouched left shoulder sits about 3.7 cm back) and move the weapon forward
+      // on the grip so the 140 cm rifle rear clears the torso: at fraction 0.54 the rear sits
+      // about 5 cm ahead of the effective grip, so the rear is in front of the chest in the
+      // hold and in every clip pose.
       Hold.bValid = true;
       // The left hand sits 6 cm ahead of, 3 cm left of and 1 cm below the right hand, so the
       // hand line is 6.8 cm long and points along the facing (forward dot about 0.89); the
-      // hold capture needs the hand line over 6 cm and aligned with the weapon. The old
-      // 10 cm forward gap (X 52, right hand at X 42) put the left target out of reach in
-      // Crouch_and_Step_Back (3.66 cm short) because the crouched shoulders carry the left
-      // shoulder back, so both hands sit 3 cm closer to the body.
-      Hold.RightHandOffset = FVector(39.0f, 5.5f, 2.0f);
-      Hold.LeftHandOffset = FVector(45.0f, 2.5f, 1.0f);
-      Hold.GripBehindCenterFraction = 0.33f;
+      // hold capture needs the hand line over 6 cm and aligned with the weapon.
+      Hold.RightHandOffset = FVector(41.0f, 5.5f, 2.0f);
+      Hold.LeftHandOffset = FVector(47.0f, 2.5f, 1.0f);
+      Hold.GripBehindCenterFraction = 0.54f;
       break;
     }
     case ESREnemyArchetype::AlienMiniBoss:
     {
-      // Miniboss arm reach is about 66 cm; the belly armour reaches to about 30 cm.
+      // Miniboss arm reach is about 66 cm; the belly armour reaches to about 46 cm ahead
+      // of the actor axis. Keep the hands inside the reach limit and move the weapon forward
+      // on the grip so the 104 cm cannon rear clears the torso in the hold and all clips.
       Hold.bValid = true;
       // Same layout as the Boss: the left hand sits 6 cm ahead of, 3 cm left of and 1 cm
       // below the right hand, a 6.8 cm hand line along the facing (forward dot about 0.89).
-      // The old 10 cm forward gap (X 56, right hand at X 46) put the left target out of
-      // reach in Crouch_and_Step_Back (5.14 cm short), so both hands sit 4 cm closer.
-      Hold.RightHandOffset = FVector(42.0f, 6.5f, 6.0f);
-      Hold.LeftHandOffset = FVector(48.0f, 3.5f, 5.0f);
-      Hold.GripBehindCenterFraction = 0.25f;
+      Hold.RightHandOffset = FVector(43.0f, 6.5f, 6.0f);
+      Hold.LeftHandOffset = FVector(49.0f, 3.5f, 5.0f);
+      Hold.GripBehindCenterFraction = 0.45f;
       break;
     }
     case ESREnemyArchetype::PirateGunner:

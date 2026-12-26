@@ -1042,14 +1042,26 @@ Boss/MiniBoss torso-gap checks (12-26). The hold and clip captures now measure t
 rear against the torso surface for the Boss and MiniBoss rigs: 10 clip checks (five clips
 per rig) and 2 hold-pose checks. To clear the torso the Boss grip moved to 0.54 behind
 weapon centre with hand targets right 41 / left 47, and the MiniBoss grip moved to 0.45
-with hand targets right 43 / left 49. Latest Medium rerun (`Scripts/run_weapon_checks.ps1
--Tier Medium`): clip capture **PASS (98 checks, 0 failed)** and hold capture **PASS (117
-checks, 0 failed)**. The saved tier reports all pass the hold capture with **PASS (117
-checks, 0 failed)**: the current Light rerun and the Medium and Heavy reports in
-`Saved/WeaponHoldCapture_<Tier>Report.txt`. Worst clip gaps: Boss +4.4 cm and MiniBoss
-+4.3 cm on `Rifle_Charge_inplace`; hold-pose gaps: Boss +9.1 cm and MiniBoss +13.4 cm on
-every tier. Arm reach misses stay 0.00 and all other hold
-and clip checks pass.
+with hand targets right 43 / left 49. The sampling band in `SRWeaponTorsoGap.h` can hold
+no torso vertices when the rear point sits outside the torso there. `EnemyMiniBoss
+Crouch_and_Step_Back` hit that case on every tier (`bandVerts=0`, gap invalid). The check
+now uses the distance from the rear point to the nearest torso vertex when the band is
+empty, instead of returning invalid; that pose reports +18.5 cm. Visual inspection of the
+regenerated Boss and MiniBoss clip and hold frames (front and right side) shows no torso
+clipping: the rifle stock and cannon rear stay in front of the chest plate. Front views
+overlap in screen space only because the weapon is closer to the camera; the closest
+contact is the right hand and shoulder armor, which is not weighted to the trunk bones.
+The pass limit stays 0 cm: a negative gap means the rear face is behind the torso surface.
+The smallest passing gaps are Boss +4.4 cm (clip, `Rifle_Charge_inplace`), MiniBoss +4.5 cm
+(clip, `Rifle_Charge_inplace`) and Boss +5.2 cm (station side); hold gaps are +9.1 cm
+(Boss) and +13.7 cm (MiniBoss) on every tier, so no extra slack was added. The clip firing
+check also resets the brain's `SelfAmmo` context when it refills the Boss magazine, so a
+stale low-ammo value cannot choose `reload` and time out the firing check. A windowed
+clip capture and fresh headless runs of `Scripts/run_weapon_checks.ps1 -Tier <Tier>` for
+Light, Medium and Heavy each give clip capture **PASS (98 checks, 0 failed)** and hold
+capture **PASS (117 checks, 0 failed)**. Worst clip gaps in the windowed report: Boss
++4.4 cm and MiniBoss +4.5 cm on `Rifle_Charge_inplace`. Arm reach misses stay 0.00 and all
+other hold and clip checks pass.
 
 Medium new numbers (latest Medium rerun, saved in
 `Saved/WeaponHoldCapture_MediumReport.txt`):
@@ -1279,11 +1291,12 @@ weapon hold, closed finger grip and shared skeleton steps ran again on
 `AS_Walk_Forward_While_Shooting_inplace`).
 
 Enemy hand check (`Scripts/run_station_hand_check.ps1 -Enemies`,
-`Saved/StationEnemyHandReport.txt`): 27 checks, 2 failed, 20/20 frames saved. Both failures are
-the pre-existing `AlienRobot_Boss weapon rear stays clear of the torso` check (torso gap
--23.1 cm, front and side), not a hand check. The hand frames (`StationEnemyHand_*.png`) show
-the left hand palm up under the fore-end with the fingers along the barrel on the Trooper,
-Raider and Heavy; the right hand stays on the trigger grip.
+`Saved/StationEnemyHandReport.txt`): **PASS (27 checks, 0 failed)**, 20/20 frames saved. The
+former two `AlienRobot_Boss weapon rear stays clear of the torso` failures now pass: Boss
+torso gap +5.3 cm (front) and +5.2 cm (side), MiniBoss +55.1 cm (front) and +53.3 cm
+(side). The hand frames (`StationEnemyHand_*.png`) show the left hand palm up under the
+fore-end with the fingers along the barrel on the Trooper, Raider and Heavy; the right hand
+stays on the trigger grip.
 
 Walking fight weapon pose (12-25). The aimed forward step (`AimRun`, RMB+W) moves above the
 240 cm/s run threshold on a loadout with speed scale 1.0: with the map-start weapon it moves
