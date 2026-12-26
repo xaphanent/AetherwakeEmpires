@@ -6,8 +6,12 @@
 # sends both records to the client and steps the host Marine aside from the shared PlayerStart. The
 # client compares its copies of the derelict and the corporate cover pieces with the host records
 # in the same way (count, place and facing, size, mesh, tint material and tags) and checks the
-# corporate covers carry the corporate cover tint. It then walks its player to the Bridge
-# high cover with the real W key and presses Space. Saves:
+# corporate covers carry the corporate cover tint. It then walks its player to the
+# Bridge high cover with the real W key and presses Space, leaves it with Space, walks to a Bridge
+# low-cover piece with the real W key, presses Space and checks the low-ready crouch pose. The
+# Bridge wall (150 cm tall cover) uses the raised standing cover hold: the client checks the hold
+# and the tall stand-back gap on every sampled frame in the cover and the hold drop after the
+# leave, and the host checks the same hold and stand-back on its copy of the client pawn. Saves:
 #   Saved/StationCoverSyncHostReport.txt, Saved/StationCoverSyncClientReport.txt,
 #   Saved/StationCoverCheck.txt and the two logs.
 param(
@@ -36,8 +40,11 @@ $HostArgs = @(
     "`"$Project`"", "`"/Game/Maps/L_Station?listen`"", "-game", "-nullrhi", "-SRStationCoverNetTest",
     "-port=7777", "-log", "-abslog=`"$HostLog`""
 )
+# Cap the headless client frame rate: without the renderer it runs about 2000 frames a
+# second, which fills the engine's 96 saved-move limit and floods the log with
+# "CreateSavedMove: Hit limit of 96 saved moves" warnings.
 $ClientArgs = @(
-    "`"$Project`"", "127.0.0.1:7777", "-game", "-nullrhi", "-SRStationCoverNetObserver",
+    "`"$Project`"", "127.0.0.1:7777", "-game", "-nullrhi", "-ExecCmds=`"t.MaxFPS 30`"", "-SRStationCoverNetObserver",
     "-log", "-abslog=`"$ClientLog`""
 )
 
@@ -87,7 +94,11 @@ $HostSteps = @(
     "host corporate station cover pieces carry the corporate cover tint",
     "host Bridge high cover stands ahead of the PlayerStart",
     "host Marine steps aside so the client can walk to the Bridge high cover",
-    "host sees the client player enter the Bridge high cover")
+    "host sees the client player enter the Bridge high cover",
+    "host sees the client hold the raised standing cover hold at the Bridge wall",
+    "host sees the client stand back from the Bridge wall",
+    "host sees the client leave the Bridge wall and drop the raised standing hold",
+    "host sees the client player enter the Bridge low cover in the low-ready crouch")
 $ClientSteps = @(
     "client station cover actor count matches the host",
     "client sees every station cover piece at the host place",
@@ -106,7 +117,14 @@ $ClientSteps = @(
     "client corporate station cover signature equals the host",
     "client Bridge high cover matches the host piece",
     "client player walks to the Bridge high cover with the real W key",
-    "Space enters the Bridge high cover on the client")
+    "Space enters the Bridge high cover on the client",
+    "client Bridge high cover holds the raised standing hold",
+    "client stands back from the Bridge wall",
+    "client Bridge low cover matches the host piece",
+    "client player walks to the Bridge low cover with the real W key",
+    "Space enters the Bridge low cover on the client",
+    "client low cover plays the low-ready crouch pose",
+    "client leaves the Bridge wall and drops the raised standing hold")
 foreach ($Pair in @(@("host", $HostText, $HostSteps), @("client", $ClientText, $ClientSteps))) {
     $Side = $Pair[0]
     $Text = [string]$Pair[1]

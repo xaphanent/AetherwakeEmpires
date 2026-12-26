@@ -1,9 +1,14 @@
 #include "Tests/SRStationCoverNetObserver.h"
 
 #include "AetherwakeEmpires.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Cover/SRCoverActor.h"
 #include "Cover/SRCoverComponent.h"
 #include "Cover/SRCoverTypes.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -32,6 +37,12 @@ namespace
 	constexpr float CoverHostAwayWaitSeconds = 10.0f;
 	constexpr float CoverMatchPlaceCm = 5.0f;
 	constexpr float CoverMatchYawDeg = 5.0f;
+	constexpr float CoverHighExitWaitSeconds = 2.0f;
+	constexpr float CoverLowStandToleranceCm = 20.0f;
+	constexpr float CoverLowWalkSeconds = 10.0f;
+	constexpr float CoverLowFaceWalkSeconds = 2.5f;
+	// Tall-wall stand-back face gap tolerance at the Bridge wall (same 4 cm limit as Cover_Wall_D).
+	constexpr float CoverBridgeStandBackErrorCm = 4.0f;
 }
 
 ASRStationCoverNetObserver::ASRStationCoverNetObserver()
@@ -499,12 +510,148 @@ void ASRStationCoverNetObserver::RunCompare()
 	PhaseTime = 0.0f;
 	EnterTime = -1.0f;
 	bHostWalkStarted = false;
+	bCoverPressed = false;
+	bPhaseActed = false;
 	if (Phase == EPhase::Finished)
 	{
 		Check(false, TEXT("client player walks to the Bridge high cover with the real W key"), TEXT("no Bridge high cover or local Marine on the client"));
 		Check(false, TEXT("Space enters the Bridge high cover on the client"), TEXT("no Bridge high cover or local Marine on the client"));
+		Check(false, TEXT("client Bridge high cover holds the raised standing hold"), TEXT("no Bridge high cover or local Marine on the client"));
+		Check(false, TEXT("client stands back from the Bridge wall"), TEXT("no Bridge high cover or local Marine on the client"));
+		Check(false, TEXT("client leaves the Bridge wall and drops the raised standing hold"), TEXT("no Bridge high cover or local Marine on the client"));
+		Check(false, TEXT("client Bridge low cover matches the host piece"), TEXT("no Bridge high cover or local Marine on the client"));
+		Check(false, TEXT("client player walks to the Bridge low cover with the real W key"), TEXT("no Bridge high cover or local Marine on the client"));
+		Check(false, TEXT("Space enters the Bridge low cover on the client"), TEXT("no Bridge high cover or local Marine on the client"));
+		Check(false, TEXT("client low cover plays the low-ready crouch pose"), TEXT("no Bridge high cover or local Marine on the client"));
 		Finish();
 	}
+}
+
+bool ASRStationCoverNetObserver::PickBridgeLowCover()
+{
+	UWorld* World = GetWorld();
+	ASRStationGenerator* Gen = Generator.Get();
+	ASRMarineCharacter* M = LocalMarine.Get();
+	if (!World || !Gen || !M)
+	{
+		PickNote = TEXT("no generator, world or Marine");
+		return false;
+	}
+	const SRStation::FLayout Layout = SRStation::GenerateLayout(CoverObserverTestSeed);
+	const int32 BridgeIndex = Layout.FindRoom(SRStation::ERoomRole::Bridge);
+	if (!Layout.Rooms.IsValidIndex(BridgeIndex))
+	{
+		PickNote = TEXT("no Bridge room in the layout");
+		return false;
+	}
+	const SRStation::FRoom& Bridge = Layout.Rooms[BridgeIndex];
+	const FTransform Xf = Gen->GetActorTransform();
+	const FVector CornerA = Xf.TransformPosition(SRStation::WorldMin(Bridge.Cells));
+	const FVector CornerB = Xf.TransformPosition(SRStation::WorldMax(Bridge.Cells));
+	LowBridgeMinX = FMath::Min(CornerA.X, CornerB.X);
+	LowBridgeMaxX = FMath::Max(CornerA.X, CornerB.X);
+	LowBridgeMinY = FMath::Min(CornerA.Y, CornerB.Y);
+	LowBridgeMaxY = FMath::Max(CornerA.Y, CornerB.Y);
+
+	TArray<ASRCoverActor*> All;
+	SRStationCoverRecord::Collect(World, Gen, All);
+	TArray<ASRCoverActor*> Candidates;
+	for (ASRCoverActor* Cover : All)
+	{
+		if (!Cover || Cover->GetCoverType() != ESRCoverType::Low)
+		{
+			continue;
+		}
+		const FVector Origin = Cover->GetActorLocation();
+		if (Origin.X < LowBridgeMinX || Origin.X > LowBridgeMaxX || Origin.Y < LowBridgeMinY || Origin.Y > LowBridgeMaxY)
+		{
+			continue;
+		}
+		Candidates.Add(Cover);
+	}
+	const FVector StartLocation = M->GetActorLocation();
+	Candidates.Sort([&StartLocation](const ASRCoverActor& A, const ASRCoverActor& B)
+	{
+		return FVector::DistSquared2D(A.GetActorLocation(), StartLocation) < FVector::DistSquared2D(B.GetActorLocation(), StartLocation);
+	});
+	UE_LOG(LogAetherwakeEmpires, Warning,
+		TEXT("[StationCoverObserve] Bridge low cover pick: room x %.0f..%.0f y %.0f..%.0f, %d low pieces, from (%.0f,%.0f)."),
+		LowBridgeMinX, LowBridgeMaxX, LowBridgeMinY, LowBridgeMaxY, Candidates.Num(), StartLocation.X, StartLocation.Y);
+	if (Candidates.Num() == 0)
+	{
+		PickNote = TEXT("no low-cover piece inside the Bridge room");
+		return false;
+	}
+
+	const UCapsuleComponent* Capsule = M->GetCapsuleComponent();
+	const float Radius = Capsule ? Capsule->GetScaledCapsuleRadius() : 45.0f;
+	const float HalfHeight = Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 96.0f;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(SRStationCoverLowCoverPath), false, M);
+	auto MakeStand = [&StartLocation](const ASRCoverActor* Cover)
+	{
+		const FVector FaceCentre = Cover->GetCoverOrigin() + Cover->GetCoverNormal() * Cover->CoverDepth * 0.5f;
+		const FVector Stand = FaceCentre + Cover->GetCoverNormal() * CoverWalkStopGapCm;
+		return FVector(Stand.X, Stand.Y, StartLocation.Z);
+	};
+	// First choice: the nearest Bridge low-cover piece with an open straight floor path from
+	// where the Marine stands now to a point in front of its face.
+	for (ASRCoverActor* Cover : Candidates)
+	{
+		const FVector Stand = MakeStand(Cover);
+		FHitResult Hit;
+		const bool bBlocked = World->SweepSingleByChannel(Hit, StartLocation, Stand, FQuat::Identity, ECC_Pawn,
+			FCollisionShape::MakeCapsule(Radius, HalfHeight), Params);
+		if (bBlocked)
+		{
+			UE_LOG(LogAetherwakeEmpires, Warning,
+				TEXT("[StationCoverObserve] path to Bridge low cover %s at (%.0f,%.0f) is blocked by %s at (%.0f,%.0f)."),
+				*Cover->GetName(), Cover->GetActorLocation().X, Cover->GetActorLocation().Y,
+				Hit.GetActor() ? *Hit.GetActor()->GetName() : TEXT("none"), Hit.ImpactPoint.X, Hit.ImpactPoint.Y);
+			continue;
+		}
+		LowCover = Cover;
+		LowStandPoint = Stand;
+		PickNote = FString::Printf(TEXT("first clear straight path of %d Bridge low-cover pieces"), Candidates.Num());
+		return true;
+	}
+	LowCover = Candidates[0];
+	LowStandPoint = MakeStand(Candidates[0]);
+	PickNote = FString::Printf(TEXT("no clear straight path; using nearest of %d Bridge low-cover pieces"), Candidates.Num());
+	return true;
+}
+
+bool ASRStationCoverNetObserver::IsRaisedCoverBody() const
+{
+	const ASRMarineCharacter* M = LocalMarine.Get();
+	if (!M)
+	{
+		return false;
+	}
+	const USkeletalMeshComponent* Mesh = M->GetMesh();
+	const USkeletalMesh* SkinnedMesh = Mesh ? Mesh->GetSkeletalMeshAsset() : nullptr;
+	const UAnimMontage* Montage = M->GetActiveBodyAnimationMontage();
+	const UAnimSequence* Sequence = Montage ? Cast<UAnimSequence>(Montage->GetFirstAnimReference()) : nullptr;
+	const USkeleton* MeshSkeleton = SkinnedMesh ? SkinnedMesh->GetSkeleton() : nullptr;
+	return MeshSkeleton && Montage && Sequence && Montage->GetSkeleton() == MeshSkeleton
+		&& M->IsBodyAnimationPlaying() && M->GetBodyAnimationStateName() == TEXT("CoverStanding")
+		&& M->GetActiveBodyAnimationName().Contains(TEXT("CoverStanding"));
+}
+
+bool ASRStationCoverNetObserver::IsLowReadyCoverBody() const
+{
+	const ASRMarineCharacter* M = LocalMarine.Get();
+	if (!M)
+	{
+		return false;
+	}
+	const USkeletalMeshComponent* Mesh = M->GetMesh();
+	const USkeletalMesh* SkinnedMesh = Mesh ? Mesh->GetSkeletalMeshAsset() : nullptr;
+	const UAnimMontage* Montage = M->GetActiveBodyAnimationMontage();
+	const UAnimSequence* Sequence = Montage ? Cast<UAnimSequence>(Montage->GetFirstAnimReference()) : nullptr;
+	const USkeleton* MeshSkeleton = SkinnedMesh ? SkinnedMesh->GetSkeleton() : nullptr;
+	return MeshSkeleton && Montage && Sequence && Montage->GetSkeleton() == MeshSkeleton
+		&& M->IsBodyAnimationPlaying() && M->GetBodyAnimationStateName() == TEXT("CoverCrouching")
+		&& M->GetActiveBodyAnimationName().Contains(TEXT("CoverCrouching"));
 }
 
 void ASRStationCoverNetObserver::FinishEnter()
@@ -514,17 +661,123 @@ void ASRStationCoverNetObserver::FinishEnter()
 	const int32 SlotIndex = CoverComp ? CoverComp->GetCurrentSlot().Index : INDEX_NONE;
 	const bool bSlotOccupied = BridgeCover && SlotIndex != INDEX_NONE && BridgeCover->IsSlotOccupied(SlotIndex);
 	const bool bCrouch = LocalMarine && LocalMarine->IsCrouchingForCover();
+	const bool bRaised = LocalMarine && LocalMarine->IsRaisedCoverStanding();
+	const ASRWeaponBase* Weapon = LocalMarine ? LocalMarine->GetEquippedWeapon() : nullptr;
+	const USRWeaponAnimComponent* Anim = Weapon ? Weapon->GetWeaponAnim() : nullptr;
 
 	Check(bWalkReached && WalkTravel > 150.0f, TEXT("client player walks to the Bridge high cover with the real W key"),
 		FString::Printf(TEXT("walked=%.0f cm stopped %.0f cm from the cover face"), WalkTravel, WalkGap));
-	Check(bIn && bCrouch, TEXT("Space enters the Bridge high cover on the client"),
-		FString::Printf(TEXT("inCover=%d state=%d cover=%s type=%d height=%.0f slot=%d slotOccupied=%d crouching=%d loc=(%.0f,%.0f)"),
+	// The Bridge wall is tall cover within the raised limit (150 cm): the Marine stands in the
+	// raised standing cover hold at the wall, not in the low-ready crouch.
+	Check(bIn && bRaised && !bCrouch, TEXT("Space enters the Bridge high cover on the client"),
+		FString::Printf(TEXT("inCover=%d state=%d cover=%s type=%d height=%.0f slot=%d slotOccupied=%d crouching=%d raised=%d loc=(%.0f,%.0f)"),
 			CoverComp && CoverComp->IsInCover() ? 1 : 0,
 			CoverComp ? static_cast<int32>(CoverComp->GetCoverState()) : -1,
 			BridgeCover ? *BridgeCover->GetName() : TEXT("none"),
 			BridgeCover ? static_cast<int32>(BridgeCover->GetCoverType()) : -1,
 			BridgeCover ? BridgeCover->CoverHeight : 0.0f, SlotIndex, bSlotOccupied ? 1 : 0, bCrouch ? 1 : 0,
+			bRaised ? 1 : 0,
 			LocalMarine ? LocalMarine->GetActorLocation().X : 0.0f, LocalMarine ? LocalMarine->GetActorLocation().Y : 0.0f));
+	// Tall-wall hold and stand-back checks at the Bridge wall: the raised standing cover hold
+	// must hold on every sampled frame in the cover, and the Marine must stand back from the
+	// face by the tall stand-back gap.
+	Check(HighSettleFrames > 0 && bHighSettleOk && bIn, TEXT("client Bridge high cover holds the raised standing hold"),
+		FString::Printf(TEXT("frames=%d inCover=%d crouching=%d raised=%d bodyState=%s montage=%s playing=%d pose=%s okAll=%d%s"),
+			HighSettleFrames, bIn ? 1 : 0, bCrouch ? 1 : 0, bRaised ? 1 : 0,
+			LocalMarine ? *LocalMarine->GetBodyAnimationStateName() : TEXT("none"),
+			LocalMarine ? *LocalMarine->GetActiveBodyAnimationName() : TEXT("none"),
+			LocalMarine && LocalMarine->IsBodyAnimationPlaying() ? 1 : 0,
+			Anim ? *Anim->GetCurrentPoseName() : TEXT("none"),
+			bHighSettleOk ? 1 : 0,
+			FirstHighSettleIssue.IsEmpty() ? TEXT("") : *FString::Printf(TEXT("; first issue: %s"), *FirstHighSettleIssue)));
+	Check(HighSettleFrames > 0 && HighFaceErrorMax <= CoverBridgeStandBackErrorCm, TEXT("client stands back from the Bridge wall"),
+		FString::Printf(TEXT("%.1f cm from the face, expected %.1f cm (worst error %.1f cm, limit %.0f cm), frames=%d"),
+			HighFaceDistance, HighExpectedDistance, HighFaceErrorMax, CoverBridgeStandBackErrorCm, HighSettleFrames));
+
+	// Stay in the check: leave the high cover with Space again, then walk to a Bridge low-cover
+	// piece and enter it in the low-ready crouch pose.
+	Phase = EPhase::LeaveHighCover;
+	PhaseTime = 0.0f;
+	EnterTime = -1.0f;
+	bCoverPressed = false;
+	bPhaseActed = false;
+}
+
+void ASRStationCoverNetObserver::FinishLowEnter()
+{
+	USRCoverComponent* CoverComp = LocalMarine ? LocalMarine->GetCoverComponent() : nullptr;
+	const bool bIn = CoverComp && LowCover && CoverComp->IsInCover() && CoverComp->GetCurrentCover() == LowCover;
+	const int32 SlotIndex = CoverComp ? CoverComp->GetCurrentSlot().Index : INDEX_NONE;
+	const bool bSlotOccupied = LowCover && SlotIndex != INDEX_NONE && LowCover->IsSlotOccupied(SlotIndex);
+	const bool bCrouch = LocalMarine && LocalMarine->IsCrouchingForCover();
+
+	// The low cover must be one of the host's recorded pieces, inside the Bridge room.
+	FString LowLine;
+	bool bHostPiece = false;
+	bool bInBridge = false;
+	if (LowCover)
+	{
+		LowLine = SRStationCoverRecord::PieceLine(LowCover);
+		const FVector Origin = LowCover->GetActorLocation();
+		bInBridge = Origin.X >= LowBridgeMinX && Origin.X <= LowBridgeMaxX && Origin.Y >= LowBridgeMinY && Origin.Y <= LowBridgeMaxY;
+		const FString HostSig = HostTest ? HostTest->GetCoverSignature() : FString();
+		TArray<FString> HostLines;
+		HostSig.ParseIntoArrayLines(HostLines, false);
+		for (int32 Index = 1; Index < HostLines.Num(); ++Index)
+		{
+			if (HostLines[Index] == LowLine)
+			{
+				bHostPiece = true;
+				break;
+			}
+		}
+	}
+	if (LowCover)
+	{
+		const FVector Origin = LowCover->GetActorLocation();
+		Check(LowCover->GetCoverType() == ESRCoverType::Low && bInBridge && bHostPiece,
+			TEXT("client Bridge low cover matches the host piece"),
+			FString::Printf(TEXT("cover=%s pos=(%.0f,%.0f,%.0f) yaw=%.0f type=%d height=%.0f halfWidth=%.0f depth=%.0f bridgeRect=(%.0f..%.0f, %.0f..%.0f) hostPiece=%d pick=[%s]"),
+				*LowCover->GetName(), Origin.X, Origin.Y, Origin.Z, LowCover->GetActorRotation().Yaw,
+				static_cast<int32>(LowCover->GetCoverType()), LowCover->CoverHeight, LowCover->CoverHalfWidth, LowCover->CoverDepth,
+				LowBridgeMinX, LowBridgeMaxX, LowBridgeMinY, LowBridgeMaxY, bHostPiece ? 1 : 0, *PickNote));
+	}
+	else
+	{
+		Check(false, TEXT("client Bridge low cover matches the host piece"),
+			FString::Printf(TEXT("no usable Bridge low cover: %s"), *PickNote));
+	}
+
+	Check(bLowStandReached && bLowWalkReached && LowWalkTravel > 150.0f,
+		TEXT("client player walks to the Bridge low cover with the real W key"),
+		FString::Printf(TEXT("walked=%.0f cm stand=%.0f cm (reached=%d) stopped %.0f cm from the cover face (reached=%d)"),
+			LowWalkTravel, LowWalkStandDist, bLowStandReached ? 1 : 0, LowWalkGap, bLowWalkReached ? 1 : 0));
+
+	Check(bIn && bCrouch && LowCover && LowCover->GetCoverType() == ESRCoverType::Low,
+		TEXT("Space enters the Bridge low cover on the client"),
+		FString::Printf(TEXT("inCover=%d state=%d cover=%s type=%d height=%.0f slot=%d slotOccupied=%d crouching=%d loc=(%.0f,%.0f)"),
+			CoverComp && CoverComp->IsInCover() ? 1 : 0,
+			CoverComp ? static_cast<int32>(CoverComp->GetCoverState()) : -1,
+			LowCover ? *LowCover->GetName() : TEXT("none"),
+			LowCover ? static_cast<int32>(LowCover->GetCoverType()) : -1,
+			LowCover ? LowCover->CoverHeight : 0.0f, SlotIndex, bSlotOccupied ? 1 : 0, bCrouch ? 1 : 0,
+			LocalMarine ? LocalMarine->GetActorLocation().X : 0.0f, LocalMarine ? LocalMarine->GetActorLocation().Y : 0.0f));
+
+	const ASRWeaponBase* Weapon = LocalMarine ? LocalMarine->GetEquippedWeapon() : nullptr;
+	const USRWeaponAnimComponent* Anim = Weapon ? Weapon->GetWeaponAnim() : nullptr;
+	Check(LowSettleFrames > 0 && bLowSettleOk && bIn,
+		TEXT("client low cover plays the low-ready crouch pose"),
+		FString::Printf(TEXT("frames=%d inCover=%d crouching=%d bodyState=%s montage=%s playing=%d pose=%s okAll=%d%s"),
+			LowSettleFrames, bIn ? 1 : 0, bCrouch ? 1 : 0,
+			LocalMarine ? *LocalMarine->GetBodyAnimationStateName() : TEXT("none"),
+			LocalMarine ? *LocalMarine->GetActiveBodyAnimationName() : TEXT("none"),
+			LocalMarine && LocalMarine->IsBodyAnimationPlaying() ? 1 : 0,
+			Anim ? *Anim->GetCurrentPoseName() : TEXT("none"),
+			bLowSettleOk ? 1 : 0,
+			FirstLowSettleIssue.IsEmpty() ? TEXT("") : *FString::Printf(TEXT("; first issue: %s"), *FirstLowSettleIssue)));
+	Check(bHighLeftSeen && bHighStanceDropped, TEXT("client leaves the Bridge wall and drops the raised standing hold"),
+		FString::Printf(TEXT("left the Bridge wall: %s, raised standing hold off after leaving: %s"),
+			bHighLeftSeen ? TEXT("yes") : TEXT("no"), bHighStanceDropped ? TEXT("yes") : TEXT("no")));
 	Finish();
 }
 
@@ -678,6 +931,10 @@ void ASRStationCoverNetObserver::Tick(float DeltaSeconds)
 		{
 			Phase = EPhase::EnterSettle;
 			PhaseTime = 0.0f;
+			HighSettleFrames = 0;
+			bHighSettleOk = true;
+			FirstHighSettleIssue.Reset();
+			HighFaceErrorMax = 0.0f;
 		}
 		break;
 	}
@@ -690,12 +947,247 @@ void ASRStationCoverNetObserver::Tick(float DeltaSeconds)
 		{
 			EnterTime = TotalTime;
 		}
+		const float SinceEnter = EnterTime >= 0.0f ? (TotalTime - EnterTime) : 0.0f;
+		// Bridge tall-wall settle samples (from 0.20 s after entering): raised standing cover
+		// hold, raised standing body (CoverStanding) and weapon pose (Cover_Standing_<Family>),
+		// and the tall stand-back face gap, on every sampled frame.
+		if (bIn && SinceEnter >= 0.20f)
+		{
+			const bool bCrouch = LocalMarine->IsCrouchingForCover();
+			const bool bRaised = LocalMarine->IsRaisedCoverStanding();
+			const bool bStance = bRaised && !bCrouch;
+			const bool bBody = IsRaisedCoverBody();
+			const ASRWeaponBase* Weapon = LocalMarine->GetEquippedWeapon();
+			const USRWeaponAnimComponent* Anim = Weapon ? Weapon->GetWeaponAnim() : nullptr;
+			const bool bPose = Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverStanding;
+			++HighSettleFrames;
+			const bool bFrameOk = bStance && bBody && bPose;
+			bHighSettleOk = bHighSettleOk && bFrameOk;
+			if (!bFrameOk && FirstHighSettleIssue.IsEmpty())
+			{
+				FirstHighSettleIssue = FString::Printf(TEXT("t=%.2fs crouching=%d raised=%d body=%d bodyState=%s montage=%s pose=%s"),
+					SinceEnter, bCrouch ? 1 : 0, bRaised ? 1 : 0, bBody ? 1 : 0,
+					*LocalMarine->GetBodyAnimationStateName(), *LocalMarine->GetActiveBodyAnimationName(),
+					Anim ? *Anim->GetCurrentPoseName() : TEXT("none"));
+			}
+			const FVector FaceCentre = BridgeCover->GetCoverOrigin() + BridgeCover->GetCoverNormal() * (BridgeCover->CoverDepth * 0.5f);
+			const float FaceDistance = FVector::DotProduct(LocalMarine->GetActorLocation() - FaceCentre, BridgeCover->GetCoverNormal());
+			const UCapsuleComponent* Capsule = LocalMarine->GetCapsuleComponent();
+			const float Radius = Capsule ? Capsule->GetScaledCapsuleRadius() : 45.0f;
+			const USRTunables& Tune = USRTunables::Get();
+			const float Expected = Radius + Tune.CoverSnapOffset + Tune.TallCoverStandBack;
+			const float Error = FMath::Abs(FaceDistance - Expected);
+			HighFaceDistance = FaceDistance;
+			HighExpectedDistance = Expected;
+			HighFaceErrorMax = HighSettleFrames == 1 ? Error : FMath::Max(HighFaceErrorMax, Error);
+		}
 		const bool bReady = bIn && EnterTime >= 0.0f && (TotalTime - EnterTime) >= 0.6f;
 		if (!bReady && PhaseTime < 3.0f)
 		{
 			break;
 		}
 		FinishEnter();
+		break;
+	}
+
+	case EPhase::LeaveHighCover:
+	{
+		if (!LocalMarine || !BridgeCover)
+		{
+			PickNote = TEXT("no local Marine or Bridge high cover");
+			FinishLowEnter();
+			break;
+		}
+		USRCoverComponent* CoverComp = LocalMarine->GetCoverComponent();
+		const bool bInHigh = CoverComp && CoverComp->IsInCover() && CoverComp->GetCurrentCover() == BridgeCover;
+		// Bridge wall leave: once the local Marine has left the Bridge wall, its raised standing
+		// hold must drop too.
+		if (!bInHigh && HighSettleFrames > 0)
+		{
+			bHighLeftSeen = true;
+			if (!LocalMarine->IsRaisedCoverStanding() && !LocalMarine->IsCrouchingForCover())
+			{
+				bHighStanceDropped = true;
+			}
+		}
+		if (bInHigh && !bPhaseActed && PhaseTime >= 0.20f)
+		{
+			// The 150 cm wall is too high to vault, so Space leaves the cover.
+			bPhaseActed = true;
+			LogStep(TEXT("leave high cover"), FString::Printf(TEXT("keys=Space cover=%s"), *BridgeCover->GetName()));
+			SetLocalKey(EKeys::SpaceBar, true);
+			PendingReleaseKey = EKeys::SpaceBar;
+			PendingReleaseTime = World->GetTimeSeconds() + 0.08f;
+		}
+		if (bInHigh && PhaseTime >= CoverHighExitWaitSeconds)
+		{
+			PickNote = TEXT("still in the Bridge high cover after Space");
+			FinishLowEnter();
+			break;
+		}
+		if (!bInHigh && PhaseTime >= 0.35f)
+		{
+			if (PickBridgeLowCover())
+			{
+				LowStandStart = LocalMarine->GetActorLocation();
+				LogStep(TEXT("pick bridge low cover"), FString::Printf(TEXT("cover=%s pos=(%.0f,%.0f) stand=(%.0f,%.0f) from=(%.0f,%.0f) pick=[%s]"),
+					*LowCover->GetName(), LowCover->GetActorLocation().X, LowCover->GetActorLocation().Y,
+					LowStandPoint.X, LowStandPoint.Y, LowStandStart.X, LowStandStart.Y, *PickNote));
+				Phase = EPhase::WalkToLowStand;
+				PhaseTime = 0.0f;
+				bPhaseActed = false;
+			}
+			else
+			{
+				FinishLowEnter();
+			}
+		}
+		break;
+	}
+
+	case EPhase::WalkToLowStand:
+	{
+		if (!LowCover || !LocalMarine)
+		{
+			FinishLowEnter();
+			break;
+		}
+		APlayerController* MarinePC = Cast<APlayerController>(LocalMarine->GetController());
+		if (!MarinePC)
+		{
+			break;
+		}
+		if (!bPhaseActed)
+		{
+			bPhaseActed = true;
+			const FVector ToStand = (LowStandPoint - LocalMarine->GetActorLocation()).GetSafeNormal2D();
+			if (!ToStand.IsNearlyZero())
+			{
+				MarinePC->SetControlRotation(FRotator(0.0f, ToStand.Rotation().Yaw, 0.0f));
+			}
+			SetLocalKey(EKeys::W, true);
+			LogStep(TEXT("walk to low cover"), FString::Printf(TEXT("start=(%.0f,%.0f) cover=%s stand=(%.0f,%.0f)"),
+				LowStandStart.X, LowStandStart.Y, *LowCover->GetName(), LowStandPoint.X, LowStandPoint.Y));
+		}
+		const FVector Now = LocalMarine->GetActorLocation();
+		const FVector ToStand = (LowStandPoint - Now).GetSafeNormal2D();
+		if (!ToStand.IsNearlyZero())
+		{
+			MarinePC->SetControlRotation(FRotator(0.0f, ToStand.Rotation().Yaw, 0.0f));
+		}
+		LowWalkStandDist = FVector::Dist2D(Now, LowStandPoint);
+		if (LowWalkStandDist <= CoverLowStandToleranceCm || PhaseTime >= CoverLowWalkSeconds)
+		{
+			SetLocalKey(EKeys::W, false);
+			bLowStandReached = LowWalkStandDist <= CoverLowStandToleranceCm;
+			LogStep(TEXT("low cover stand"), FString::Printf(TEXT("stand left=%.0f cm reached=%d"), LowWalkStandDist, bLowStandReached ? 1 : 0));
+			Phase = EPhase::WalkToLowFace;
+			PhaseTime = 0.0f;
+			bPhaseActed = false;
+		}
+		break;
+	}
+
+	case EPhase::WalkToLowFace:
+	{
+		if (!LowCover || !LocalMarine)
+		{
+			FinishLowEnter();
+			break;
+		}
+		APlayerController* MarinePC = Cast<APlayerController>(LocalMarine->GetController());
+		if (!MarinePC)
+		{
+			break;
+		}
+		if (!bPhaseActed)
+		{
+			bPhaseActed = true;
+			MarinePC->SetControlRotation(FRotator(0.0f, (-LowCover->GetCoverNormal()).Rotation().Yaw, 0.0f));
+			SetLocalKey(EKeys::W, true);
+		}
+		const FVector FaceCentre = LowCover->GetCoverOrigin() + LowCover->GetCoverNormal() * LowCover->CoverDepth * 0.5f;
+		const float FaceGap = FVector::DotProduct(LocalMarine->GetActorLocation() - FaceCentre, LowCover->GetCoverNormal());
+		if (FaceGap <= CoverWalkStopGapCm || PhaseTime >= CoverLowFaceWalkSeconds)
+		{
+			SetLocalKey(EKeys::W, false);
+			LowWalkGap = FaceGap;
+			LowWalkTravel = FVector::Dist2D(LocalMarine->GetActorLocation(), LowStandStart);
+			bLowWalkReached = FaceGap <= CoverWalkStopGapCm + 0.5f;
+			LogStep(TEXT("low cover face"), FString::Printf(TEXT("walked=%.0f cm gap=%.0f cm reached=%d"),
+				LowWalkTravel, LowWalkGap, bLowWalkReached ? 1 : 0));
+			Phase = EPhase::PressLowCover;
+			PhaseTime = 0.0f;
+			bCoverPressed = false;
+		}
+		break;
+	}
+
+	case EPhase::PressLowCover:
+	{
+		if (!LowCover || !LocalMarine)
+		{
+			FinishLowEnter();
+			break;
+		}
+		APlayerController* MarinePC = Cast<APlayerController>(LocalMarine->GetController());
+		if (!bCoverPressed && PhaseTime >= 0.10f)
+		{
+			bCoverPressed = true;
+			if (MarinePC)
+			{
+				MarinePC->SetControlRotation(FRotator(0.0f, (-LowCover->GetCoverNormal()).Rotation().Yaw, 0.0f));
+			}
+			LogStep(TEXT("press low cover"), FString::Printf(TEXT("keys=Space gap=%.0f cm"), LowWalkGap));
+			SetLocalKey(EKeys::SpaceBar, true);
+			PendingReleaseKey = EKeys::SpaceBar;
+			PendingReleaseTime = World->GetTimeSeconds() + 0.08f;
+		}
+		if (PhaseTime >= 1.0f)
+		{
+			Phase = EPhase::EnterLowSettle;
+			PhaseTime = 0.0f;
+			EnterTime = -1.0f;
+			LowSettleFrames = 0;
+			bLowSettleOk = true;
+			FirstLowSettleIssue.Reset();
+		}
+		break;
+	}
+
+	case EPhase::EnterLowSettle:
+	{
+		USRCoverComponent* CoverComp = LocalMarine ? LocalMarine->GetCoverComponent() : nullptr;
+		const bool bIn = CoverComp && LowCover && CoverComp->IsInCover() && CoverComp->GetCurrentCover() == LowCover;
+		const bool bCrouch = LocalMarine && LocalMarine->IsCrouchingForCover();
+		const ASRWeaponBase* Weapon = LocalMarine ? LocalMarine->GetEquippedWeapon() : nullptr;
+		const USRWeaponAnimComponent* Anim = Weapon ? Weapon->GetWeaponAnim() : nullptr;
+		const bool bBody = IsLowReadyCoverBody();
+		const bool bPose = Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::CoverCrouching;
+		if (bIn && EnterTime < 0.0f)
+		{
+			EnterTime = TotalTime;
+		}
+		const float SinceEnter = EnterTime >= 0.0f ? (TotalTime - EnterTime) : 0.0f;
+		if (bIn && SinceEnter >= 0.20f)
+		{
+			++LowSettleFrames;
+			const bool bFrameOk = bIn && bCrouch && bBody && bPose;
+			bLowSettleOk = bLowSettleOk && bFrameOk;
+			if (!bFrameOk && FirstLowSettleIssue.IsEmpty())
+			{
+				FirstLowSettleIssue = FString::Printf(TEXT("t=%.2fs inCover=%d crouching=%d body=%d bodyState=%s montage=%s pose=%s"),
+					SinceEnter, bIn ? 1 : 0, bCrouch ? 1 : 0, bBody ? 1 : 0,
+					LocalMarine ? *LocalMarine->GetBodyAnimationStateName() : TEXT("none"),
+					LocalMarine ? *LocalMarine->GetActiveBodyAnimationName() : TEXT("none"),
+					Anim ? *Anim->GetCurrentPoseName() : TEXT("none"));
+			}
+		}
+		const bool bReady = bIn && SinceEnter >= 1.0f;
+		if (bReady || PhaseTime >= 3.5f)
+		{
+			FinishLowEnter();
+		}
 		break;
 	}
 

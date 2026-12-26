@@ -16,6 +16,7 @@
 #include "Player/SRMarineCharacter.h"
 #include "Station/SRStationGenerator.h"
 #include "Station/SRStationLayout.h"
+#include "SRTunables.h"
 #include "Tests/SRNetTestSwitch.h"
 #include "Tests/SRStationCoverRecord.h"
 
@@ -24,8 +25,12 @@ namespace
 	constexpr int32 CoverTestSeed = 100;
 	constexpr float CoverHostTimeoutSeconds = 130.0f;
 	constexpr float CoverRemoteEnterWaitSeconds = 75.0f;
+	constexpr float CoverRemoteLowWaitSeconds = 45.0f;
 	constexpr float CoverHostAsideSideCm = 200.0f;
 	constexpr float CoverHostAsideBackCm = 200.0f;
+	// Time the server copy must be sampled at the Bridge wall before the hold and stand-back
+	// checks are reported, or less when the copy leaves the wall first.
+	constexpr float CoverBridgeSettleSeconds = 0.30f;
 }
 
 ASRStationCoverNetTest::ASRStationCoverNetTest()
@@ -102,6 +107,25 @@ ASRStationGenerator* ASRStationCoverNetTest::FindMapGenerator() const
 		}
 	}
 	return nullptr;
+}
+
+bool ASRStationCoverNetTest::IsInBridgeRoom(const FVector& Location) const
+{
+	if (!Generator)
+	{
+		return false;
+	}
+	const SRStation::FLayout Layout = SRStation::GenerateLayout(CoverTestSeed);
+	const int32 BridgeIndex = Layout.FindRoom(SRStation::ERoomRole::Bridge);
+	if (!Layout.Rooms.IsValidIndex(BridgeIndex))
+	{
+		return false;
+	}
+	const FTransform Xf = Generator->GetActorTransform();
+	const FVector A = Xf.TransformPosition(SRStation::WorldMin(Layout.Rooms[BridgeIndex].Cells));
+	const FVector B = Xf.TransformPosition(SRStation::WorldMax(Layout.Rooms[BridgeIndex].Cells));
+	return Location.X >= FMath::Min(A.X, B.X) && Location.X <= FMath::Max(A.X, B.X)
+		&& Location.Y >= FMath::Min(A.Y, B.Y) && Location.Y <= FMath::Max(A.Y, B.Y);
 }
 
 bool ASRStationCoverNetTest::StepHostAside(ASRMarineCharacter* HostMarine, const FVector& CoverLocation, FString& OutDetail)
@@ -350,17 +374,62 @@ void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 		APlayerController* RemotePC = FindRemoteController();
 		ASRMarineCharacter* RemoteMarine = RemotePC ? Cast<ASRMarineCharacter>(RemotePC->GetPawn()) : nullptr;
 		USRCoverComponent* RemoteCover = RemoteMarine ? RemoteMarine->GetCoverComponent() : nullptr;
-		if (RemoteMarine && RemoteCover && BridgeCover && RemoteCover->IsInCover() && RemoteCover->GetCurrentCover() == BridgeCover)
+		const bool bInBridge = RemoteMarine && RemoteCover && BridgeCover && RemoteCover->IsInCover()
+			&& RemoteCover->GetCurrentCover() == BridgeCover;
+		if (!bSawBridge && bInBridge)
 		{
 			const int32 SlotIndex = RemoteCover->GetCurrentSlot().Index;
 			const bool bSlotOccupied = BridgeCover->IsSlotOccupied(SlotIndex);
-			bRemoteChecked = true;
+			bSawBridge = true;
+			BridgeHighTime = TotalTime;
 			Check(bSlotOccupied, TEXT("host sees the client player enter the Bridge high cover"),
-				FString::Printf(TEXT("remote=%s inCover=1 cover=%s height=%.0f slot=%d slotOccupied=%d crouching=%d remotePos=(%.0f,%.0f)"),
+				FString::Printf(TEXT("remote=%s inCover=1 cover=%s height=%.0f slot=%d slotOccupied=%d crouching=%d raised=%d remotePos=(%.0f,%.0f)"),
 					*RemoteMarine->GetName(), *BridgeCover->GetName(), BridgeCover->CoverHeight, SlotIndex,
 					bSlotOccupied ? 1 : 0, RemoteMarine->IsCrouchingForCover() ? 1 : 0,
+					RemoteMarine->IsRaisedCoverStanding() ? 1 : 0,
 					RemoteMarine->GetActorLocation().X, RemoteMarine->GetActorLocation().Y));
-			Finish();
+		}
+		if (bSawBridge)
+		{
+			// Bridge tall wall (150 cm): on every tick the server copy is in the Bridge high cover
+			// it must hold the raised standing cover hold and stand back from the face by the
+			// tall stand-back gap (the same tall-wall hold and stand-back checks as Cover_Wall_D).
+			if (bInBridge)
+			{
+				const FVector FaceCentre = BridgeCover->GetCoverOrigin() + BridgeCover->GetCoverNormal() * (BridgeCover->CoverDepth * 0.5f);
+				const FVector MarineLoc = RemoteMarine->GetActorLocation();
+				const float FaceDistance = FVector::DotProduct(MarineLoc - FaceCentre, BridgeCover->GetCoverNormal());
+				const UCapsuleComponent* RemoteCapsule = RemoteMarine->GetCapsuleComponent();
+				const float Radius = RemoteCapsule ? RemoteCapsule->GetScaledCapsuleRadius() : 45.0f;
+				const USRTunables& Tune = USRTunables::Get();
+				const float Expected = Radius + Tune.CoverSnapOffset + Tune.TallCoverStandBack;
+				const float Error = FMath::Abs(FaceDistance - Expected);
+				BridgeFaceDistance = FaceDistance;
+				BridgeExpectedFace = Expected;
+				BridgeFaceErrorMax = BridgeTicks == 0 ? Error : FMath::Max(BridgeFaceErrorMax, Error);
+				bBridgeLastRaised = RemoteMarine->IsRaisedCoverStanding();
+				bBridgeLastCrouch = RemoteMarine->IsCrouchingForCover();
+				++BridgeTicks;
+				if (!(bBridgeLastRaised && !bBridgeLastCrouch))
+				{
+					bBridgeHoldAll = false;
+				}
+			}
+			// Report once the copy has held the wall for the settle time, or after it left the wall.
+			const bool bBridgeSettled = !bInBridge || (TotalTime - BridgeHighTime) >= CoverBridgeSettleSeconds;
+			if (bBridgeSettled)
+			{
+				const USRTunables& Tune = USRTunables::Get();
+				bRemoteChecked = true;
+				RemoteHighTime = TotalTime;
+				Check(BridgeTicks >= 2 && bBridgeHoldAll, TEXT("host sees the client hold the raised standing cover hold at the Bridge wall"),
+					FString::Printf(TEXT("cover=%s height=%.0f ticks=%d raisedAll=%d lastRaised=%d lastCrouching=%d"),
+						*BridgeCover->GetName(), BridgeCover->CoverHeight, BridgeTicks, bBridgeHoldAll ? 1 : 0,
+						bBridgeLastRaised ? 1 : 0, bBridgeLastCrouch ? 1 : 0));
+				Check(BridgeTicks >= 1 && BridgeFaceErrorMax <= 4.0f, TEXT("host sees the client stand back from the Bridge wall"),
+					FString::Printf(TEXT("%.1f cm from the face, expected %.1f cm (45 capsule + %.0f snap gap + %.0f tall stand-back), worst error %.1f cm (limit 4 cm), ticks=%d"),
+						BridgeFaceDistance, BridgeExpectedFace, Tune.CoverSnapOffset, Tune.TallCoverStandBack, BridgeFaceErrorMax, BridgeTicks));
+			}
 			return;
 		}
 		if (TotalTime - SendTime > CoverRemoteEnterWaitSeconds)
@@ -371,6 +440,70 @@ void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 					RemoteMarine ? *RemoteMarine->GetName() : TEXT("none"),
 					RemoteCover && RemoteCover->IsInCover() ? 1 : 0,
 					RemoteCover && RemoteCover->GetCurrentCover() ? *RemoteCover->GetCurrentCover()->GetName() : TEXT("none")));
+			Check(false, TEXT("host sees the client hold the raised standing cover hold at the Bridge wall"),
+				TEXT("the client player did not reach the Bridge high cover"));
+			Check(false, TEXT("host sees the client stand back from the Bridge wall"),
+				TEXT("the client player did not reach the Bridge high cover"));
+			Check(false, TEXT("host sees the client leave the Bridge wall and drop the raised standing hold"),
+				TEXT("the client player did not reach the Bridge high cover"));
+			Check(false, TEXT("host sees the client player enter the Bridge low cover in the low-ready crouch"),
+				TEXT("the client player did not reach the Bridge high cover"));
+			Finish();
+		}
+		return;
+	}
+
+	// Second wait: the client leaves the high cover, walks to a Bridge low-cover piece and enters
+	// it in the low-ready crouch. Accept any Bridge low cover that the client picks.
+	if (!bRemoteLowChecked)
+	{
+		APlayerController* RemotePC = FindRemoteController();
+		ASRMarineCharacter* RemoteMarine = RemotePC ? Cast<ASRMarineCharacter>(RemotePC->GetPawn()) : nullptr;
+		USRCoverComponent* RemoteCover = RemoteMarine ? RemoteMarine->GetCoverComponent() : nullptr;
+		ASRCoverActor* RemoteActor = RemoteCover && RemoteCover->IsInCover() ? RemoteCover->GetCurrentCover() : nullptr;
+		const bool bInLow = RemoteMarine && RemoteCover && RemoteActor && RemoteActor != BridgeCover
+			&& RemoteActor->GetCoverType() == ESRCoverType::Low && IsInBridgeRoom(RemoteActor->GetActorLocation());
+		// Bridge wall leave: once the server copy has left the Bridge wall, its raised standing
+		// hold must drop too.
+		if (bSawBridge && RemoteMarine && RemoteCover
+			&& !(RemoteCover->IsInCover() && RemoteCover->GetCurrentCover() == BridgeCover))
+		{
+			bBridgeLeft = true;
+			if (!RemoteMarine->IsRaisedCoverStanding() && !RemoteMarine->IsCrouchingForCover())
+			{
+				bBridgeStanceDropped = true;
+			}
+		}
+		if (bInLow)
+		{
+			const int32 SlotIndex = RemoteCover->GetCurrentSlot().Index;
+			const bool bSlotOccupied = RemoteActor->IsSlotOccupied(SlotIndex);
+			const bool bCrouch = RemoteMarine->IsCrouchingForCover();
+			bRemoteLowChecked = true;
+			Check(bBridgeLeft && bBridgeStanceDropped, TEXT("host sees the client leave the Bridge wall and drop the raised standing hold"),
+				FString::Printf(TEXT("left the Bridge wall: %s, raised standing hold off after leaving: %s"),
+					bBridgeLeft ? TEXT("yes") : TEXT("no"), bBridgeStanceDropped ? TEXT("yes") : TEXT("no")));
+			Check(bSlotOccupied && bCrouch, TEXT("host sees the client player enter the Bridge low cover in the low-ready crouch"),
+				FString::Printf(TEXT("remote=%s inCover=1 cover=%s type=%d height=%.0f slot=%d slotOccupied=%d crouching=%d remotePos=(%.0f,%.0f)"),
+					*RemoteMarine->GetName(), *RemoteActor->GetName(), static_cast<int32>(RemoteActor->GetCoverType()),
+					RemoteActor->CoverHeight, SlotIndex, bSlotOccupied ? 1 : 0, bCrouch ? 1 : 0,
+					RemoteMarine->GetActorLocation().X, RemoteMarine->GetActorLocation().Y));
+			Finish();
+			return;
+		}
+		if (TotalTime - RemoteHighTime > CoverRemoteLowWaitSeconds)
+		{
+			bRemoteLowChecked = true;
+			Check(false, TEXT("host sees the client leave the Bridge wall and drop the raised standing hold"),
+				FString::Printf(TEXT("timeout after %.0f s; left the Bridge wall: %s, hold off after leaving: %s"),
+					TotalTime - RemoteHighTime, bBridgeLeft ? TEXT("yes") : TEXT("no"), bBridgeStanceDropped ? TEXT("yes") : TEXT("no")));
+			Check(false, TEXT("host sees the client player enter the Bridge low cover in the low-ready crouch"),
+				FString::Printf(TEXT("timeout after %.0f s in the high cover; remote pawn=%s inCover=%d cover=%s type=%d crouching=%d"),
+					TotalTime - RemoteHighTime, RemoteMarine ? *RemoteMarine->GetName() : TEXT("none"),
+					RemoteCover && RemoteCover->IsInCover() ? 1 : 0,
+					RemoteActor ? *RemoteActor->GetName() : TEXT("none"),
+					RemoteActor ? static_cast<int32>(RemoteActor->GetCoverType()) : -1,
+					RemoteMarine && RemoteMarine->IsCrouchingForCover() ? 1 : 0));
 			Finish();
 		}
 	}

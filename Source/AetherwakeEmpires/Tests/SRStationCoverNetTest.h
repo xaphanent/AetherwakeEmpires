@@ -13,9 +13,15 @@ class ASRStationGenerator;
  *
  * The station generator spawns every station cover piece as a runtime ASRCoverActor on the host.
  * The harness records every piece (place, facing, size, mesh scale, tint material and tags) and
- * replicates that record to the client. It also steps the host Marine aside from the shared
+ * replicates that record to the client. It also spawns a corporate station at the same seed and
+ * records its cover pieces, so the corporate cover tint (CorporateSurface / CorporateCover) is
+ * checked on the co-op client too. It also steps the host Marine aside from the shared
  * PlayerStart so the client player can walk to the Bridge high cover. It then waits for the
- * client player to enter that cover and confirms it on the server copy of the client pawn.
+ * client player to enter that cover and then a Bridge low cover, and confirms both on the
+ * server copy of the client pawn. At the Bridge wall (150 cm tall cover) it samples the server
+ * copy on every tick the copy is at the wall: the raised standing cover hold and the tall
+ * stand-back gap from the face, and that the hold drops after the copy leaves the wall. The
+ * low cover is confirmed with the low-ready crouch.
  * Writes Saved/StationCoverSyncHostReport.txt and stays up until the run script stops it.
  */
 UCLASS()
@@ -40,6 +46,7 @@ protected:
 	APlayerController* FindLocalController() const;
 	APlayerController* FindRemoteController() const;
 	ASRStationGenerator* FindMapGenerator() const;
+	bool IsInBridgeRoom(const FVector& Location) const;
 	bool StepHostAside(ASRMarineCharacter* HostMarine, const FVector& CoverLocation, FString& OutDetail);
 	bool BuildCorporateStation(FString& OutDetail);
 
@@ -70,5 +77,21 @@ protected:
 	int32 Failures = 0;
 	bool bSent = false;
 	bool bRemoteChecked = false;
+	bool bRemoteLowChecked = false;
 	bool bFinished = false;
+	float RemoteHighTime = 0.0f;
+
+	// Bridge wall (150 cm tall cover) over the link: slot, raised standing hold on every tick
+	// at the wall, worst stand-back face error, and the hold drop after the wall leave.
+	bool bSawBridge = false;
+	float BridgeHighTime = 0.0f;
+	int32 BridgeTicks = 0;
+	bool bBridgeHoldAll = true;
+	bool bBridgeLastRaised = false;
+	bool bBridgeLastCrouch = false;
+	float BridgeFaceDistance = 0.0f;
+	float BridgeExpectedFace = 0.0f;
+	float BridgeFaceErrorMax = 0.0f;
+	bool bBridgeLeft = false;
+	bool bBridgeStanceDropped = false;
 };
