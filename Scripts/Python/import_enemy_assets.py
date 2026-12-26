@@ -683,6 +683,31 @@ def normalize_glb(source, suffix="_shared"):
     return output
 
 
+def check_shared_level_holds(glb_path):
+    """Read-only level-hold guard on the final shared enemy GLB."""
+    if not HOLD_SCRIPT.is_file():
+        warn("missing weapon hold script: %s" % HOLD_SCRIPT)
+        return False
+    runtime = find_js_runtime()
+    if not runtime:
+        warn("no JavaScript runtime found for %s" % HOLD_SCRIPT)
+        return False
+    result = subprocess.run(
+        runtime + [str(HOLD_SCRIPT), str(glb_path), "--check"],
+        cwd=str(PROJECT_ROOT), capture_output=True, text=True)
+    for line in (result.stdout or "").splitlines():
+        log("level hold guard: " + line)
+    for line in (result.stderr or "").splitlines():
+        if line.strip():
+            log("level hold guard error: " + line)
+    if result.returncode != 0:
+        warn("shared level hold guard failed for %s (%d): %s" % (
+            glb_path.name, result.returncode, (result.stderr or result.stdout or "").strip()))
+        return False
+    log("shared level hold guard passed: %s" % glb_path)
+    return True
+
+
 def build_grip_clips():
     """Bake a closed weapon grip onto both hands for every enemy clip."""
     if not RAW_ANIM_GLB.is_file():
@@ -718,8 +743,6 @@ def build_grip_clips():
             result.returncode, (result.stderr or result.stdout or "").strip()))
         return False
     log("built finger grip clips: %s" % ANIM_GLB)
-    if not normalize_glb(ANIM_GLB, "_shared"):
-        return False
     return True
 
 
@@ -752,6 +775,8 @@ def import_animation_clips(shared_skeleton, action_keys):
         unreal.SoftObjectPath(pipeline.get_path_name()))
     normalized_anim = normalize_glb(ANIM_GLB, "_shared")
     if normalized_anim is None or not normalized_anim.is_file():
+        return False
+    if not check_shared_level_holds(normalized_anim):
         return False
     source_data = unreal.InterchangeManager.create_source_data(str(normalized_anim))
     manager = unreal.InterchangeManager.get_interchange_manager_scripted()

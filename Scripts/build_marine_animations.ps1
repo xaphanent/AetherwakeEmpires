@@ -128,6 +128,10 @@ finally {
     if (Test-Path -LiteralPath $KuboldTempGlb) { Remove-Item -LiteralPath $KuboldTempGlb -Force -ErrorAction SilentlyContinue }
 }
 
+# Guard the final shared GLB after every animation build step, so a later step cannot
+# change the arm line unguarded.
+Invoke-Js "shared level-hold guard" (Join-Path $ScriptRoot "edit_weapon_holds.js") @($SharedGlb, "--check")
+
 Write-Host "Marine animation GLBs are ready:"
 Write-Host "  $HoldsGlb"
 Write-Host "  $PistolGlb"
