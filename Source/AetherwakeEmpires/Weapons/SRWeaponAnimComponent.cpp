@@ -105,6 +105,15 @@ void USRWeaponAnimComponent::SamplePose(
 			-InProfile.CoverTiltDegrees * 0.85f - FMath::Sin(T * 1.0f) * 1.4f + LeanAmount * 12.0f);
 		break;
 	}
+	case ESRWeaponHeldPose::CoverStanding:
+	{
+		// Raised standing hold at tall cover: the weapon points level over the rim and only
+		// breathes a little with the stance. The offsets stay small so the rim clearance holds.
+		OutLocationOffset = FVector(3.0f, 2.0f - 3.0f * LeanAmount, Breathing * 0.5f);
+		OutRotationOffset = FRotator(FMath::Sin(T * 1.3f) * 0.5f, -2.0f,
+			-InProfile.CoverTiltDegrees * 0.25f - FMath::Sin(T * 1.0f) * 0.8f + LeanAmount * 10.0f);
+		break;
+	}
 	case ESRWeaponHeldPose::Reloading:
 	{
 		const float Alpha = FMath::Clamp(ReloadAlpha, 0.0f, 1.0f);
@@ -176,9 +185,9 @@ void USRWeaponAnimComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	}
 	else if (bInCover)
 	{
-		// Every cover piece, low cover or wall, is held in the low-ready crouch: a wall is
-		// never aimed or fired over the top.
-		NewPose = ESRWeaponHeldPose::CoverCrouching;
+		// Tall cover within the raised limit stands the Marine up in the raised standing hold
+		// and aims over the rim. Low cover and taller walls keep the low-ready crouch.
+		NewPose = Marine && Marine->IsRaisedCoverStanding() ? ESRWeaponHeldPose::CoverStanding : ESRWeaponHeldPose::CoverCrouching;
 	}
 	else if (bCrouched && Speed2D > 18.0f)
 	{
@@ -198,6 +207,15 @@ void USRWeaponAnimComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	else if (Speed2D > 560.0f)
 	{
 		NewPose = ESRWeaponHeldPose::LocomotionSprint;
+	}
+	else if (Marine && Marine->IsAiming() && !Marine->IsSprinting() && !Marine->IsSliding() && Speed2D > 240.0f)
+	{
+		// Aimed forward movement above the run threshold is a walking fight: the body plays
+		// the two-hand walk clip (State Walk, see ASRMarineCharacter::UpdateBodyAnimation),
+		// so the weapon keeps the walk pose too instead of the run carry. The run carry aims
+		// the rifle level along the facing; the walk pose points it through the left hand
+		// on the fore-end, the same hold the walk clip is built for.
+		NewPose = ESRWeaponHeldPose::LocomotionWalk;
 	}
 	else if (Speed2D > 240.0f)
 	{
