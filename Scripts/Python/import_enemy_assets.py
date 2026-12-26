@@ -357,14 +357,12 @@ def check_enemy_finger_weights(rig_glbs, include_fingers=None):
         placeholder_bones = [bone for bone in SHARED_FINGER_BONES if bone not in source_bones]
         weighted_placeholders = [bone for bone in placeholder_bones if bone in weighted]
         wants_fingers = include_fingers.get(asset_id) is True
-        if placeholders == 0:
-            shape = "5 digits"
-        elif source == 0:
+        if source == 0:
             shape = "gun arms, no finger geometry"
-        elif all(bone.startswith("pinky") for bone in placeholder_bones):
-            shape = "4-digit hands, %d pinky placeholders skipped" % placeholders
+        elif placeholders == 0:
+            shape = "5 digits"
         else:
-            shape = "%d digit bones, %d placeholders skipped" % (source, placeholders)
+            shape = "4-digit hands, %d pinky placeholders skipped" % placeholders
         recorded.append("%s=%d/%d(%s)" % (asset_id, weighted_count, source, shape))
         if source == 0:
             if wants_fingers:

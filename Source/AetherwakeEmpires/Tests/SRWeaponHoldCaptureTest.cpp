@@ -143,6 +143,14 @@ void ASRWeaponHoldCaptureTest::UpdateCamera()
 	{
 		return;
 	}
+	// Front view of the idle hold, so the across-body angle of the weapon reads clearly.
+	if (Phase == EPhase::IdleFrontShotWait)
+	{
+		const FVector Forward = Marine->GetActorForwardVector().GetSafeNormal2D();
+		const FVector Focus = Marine->GetActorLocation() + FVector(0.0f, 0.0f, -4.0f);
+		SetupCamera(Focus, Forward * 350.0f + FVector(0.0f, 0.0f, 48.0f), 55.0f);
+		return;
+	}
 	// Look at the right side of the Marine, where the weapon mounts. In cover the camera
 	// stays just west of the cover face so the cover does not hide the held weapon.
 	const bool bRimCameraPhase = Phase == EPhase::HighApproach || Phase == EPhase::HighSettle
@@ -719,16 +727,11 @@ FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
 		SumSharedFingerBoneWeights(Mesh, BoneWeights);
 		int32 SourceFingers = 0;
 		int32 WeightedSourceFingers = 0;
-		int32 PinkyPlaceholders = 0;
 		FString UnweightedSource;
 		for (int32 Index = 0; Index < FingerNames.Num(); ++Index)
 		{
 			if (!SourceBones.Contains(FingerNames[Index]))
 			{
-				if (FingerNames[Index].StartsWith(TEXT("pinky")))
-				{
-					++PinkyPlaceholders;
-				}
 				continue;
 			}
 			++SourceFingers;
@@ -743,21 +746,17 @@ FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
 		}
 		const int32 PlaceholderCount = FingerNames.Num() - SourceFingers;
 		FString Shape;
-		if (PlaceholderCount == 0)
-		{
-			Shape = TEXT("5 digits");
-		}
-		else if (SourceFingers == 0)
+		if (SourceFingers == 0)
 		{
 			Shape = TEXT("gun arms, no finger geometry");
 		}
-		else if (PinkyPlaceholders == PlaceholderCount)
+		else if (PlaceholderCount == 0)
 		{
-			Shape = FString::Printf(TEXT("4-digit hands, %d pinky placeholders skipped"), PlaceholderCount);
+			Shape = TEXT("5 digits");
 		}
 		else
 		{
-			Shape = FString::Printf(TEXT("%d digit bones, %d placeholders skipped"), SourceFingers, PlaceholderCount);
+			Shape = FString::Printf(TEXT("4-digit hands, %d pinky placeholders skipped"), PlaceholderCount);
 		}
 		Recorded += FString::Printf(TEXT("%s=%d/%d(%s) "), *RigName, WeightedSourceFingers, SourceFingers, *Shape);
 		if (SourceFingers == 0)
@@ -771,7 +770,7 @@ FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
 			FString WeightedPlaceholders;
 			for (int32 Index = 0; Index < FingerNames.Num(); ++Index)
 			{
-				if (!SourceBones.Contains(FingerNames[Index]) && BoneWeights[Index] >= MinWeightedFingerBoneWeight)
+				if (BoneWeights[Index] >= MinWeightedFingerBoneWeight)
 				{
 					WeightedPlaceholders += FString::Printf(TEXT("%s(%.2f) "), *FingerNames[Index], BoneWeights[Index]);
 				}
@@ -1232,7 +1231,11 @@ static FHoldReach MeasureHoldReach(const ASREnemyCharacter* Enemy)
 	M.UpperL = FVector::Dist(SL, EL);
 	M.ForeL = FVector::Dist(EL, WL);
 	M.RightMiss = FVector::Dist(WR, HoldTarget(Hold.RightHandOffset));
-	M.LeftMiss = FVector::Dist(WL, HoldTarget(Hold.LeftHandOffset));
+	// Use the same reach clamp as the hold override: a left target that is beyond reach is
+	// expected at the clamped point, not at the raw offset.
+	const FVector LeftTarget = SRWeaponMountHelper::ClampHoldTargetToArmReach(
+		SL, HoldTarget(Hold.LeftHandOffset), M.UpperL, M.ForeL);
+	M.LeftMiss = FVector::Dist(WL, LeftTarget);
 	M.ElbowBendR = BEndDeg(SR, WR, ER);
 	M.ElbowBendL = BEndDeg(SL, WL, EL);
 	M.bValid = true;
@@ -1329,11 +1332,8 @@ struct FReferenceHoldMeasure
 	float MuzzleDown = 0.0f;          // weapon forward Z in the world: negative points to the deck
 };
 
-static bool HasReferenceHold(ESRWeaponFamily Family)
-{
-	return Family == ESRWeaponFamily::Pistol || Family == ESRWeaponFamily::Shotgun || Family == ESRWeaponFamily::Sniper;
-}
-
+// Returns the reference-hold label of one family, or nullptr when it has no reference hold
+// (Rifle keeps the shared two-hand shoulder-line hold).
 static const TCHAR* ReferenceHoldLabel(ESRWeaponFamily Family)
 {
 	switch (Family)
@@ -1341,8 +1341,13 @@ static const TCHAR* ReferenceHoldLabel(ESRWeaponFamily Family)
 	case ESRWeaponFamily::Pistol: return TEXT("one-handed at chest height");
 	case ESRWeaponFamily::Shotgun: return TEXT("two-handed across the chest");
 	case ESRWeaponFamily::Sniper: return TEXT("low across the body");
-	default: return TEXT("two-hand shoulder line");
+	default: return nullptr;
 	}
+}
+
+static bool HasReferenceHold(ESRWeaponFamily Family)
+{
+	return ReferenceHoldLabel(Family) != nullptr;
 }
 
 static FReferenceHoldMeasure MeasureReferenceHold(const ASRWeaponBase* Weapon, const USkeletalMeshComponent* Mesh, const AActor* Holder)
@@ -1398,7 +1403,7 @@ static bool ReferenceHoldOk(ESRWeaponFamily Family, const FReferenceHoldMeasure&
 		return bTwoHands && M.CenterAboveChest <= -15.0f
 			&& FMath::Abs(M.ForwardDot) <= 0.7f && M.MuzzleDown <= -0.15f;
 	default:
-		return true;
+		return false;
 	}
 }
 
@@ -1887,9 +1892,9 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		return;
 	}
 
-	if (Phase == EPhase::IdleSettle || Phase == EPhase::IdleShotWait || Phase == EPhase::LocomotionMove
-		|| Phase == EPhase::LocomotionShotWait || Phase == EPhase::SprintMove || Phase == EPhase::SprintShotWait
-		|| UsesCoverCamera())
+	if (Phase == EPhase::IdleSettle || Phase == EPhase::IdleShotWait || Phase == EPhase::IdleFrontShotWait
+		|| Phase == EPhase::LocomotionMove || Phase == EPhase::LocomotionShotWait || Phase == EPhase::SprintMove
+		|| Phase == EPhase::SprintShotWait || UsesCoverCamera())
 	{
 		UpdateCamera();
 	}
@@ -2048,10 +2053,21 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		break;
 	}
 
+	case EPhase::IdleFrontShotWait:
 	case EPhase::IdleShotWait:
 	{
 		if (!ShotFinished() || PhaseTime < 0.12f)
 		{
+			break;
+		}
+		if (Phase == EPhase::IdleShotWait && HasReferenceHold(Case.Family))
+		{
+			// Pistol, Shotgun and Sniper: a second frame straight from the front shows the
+			// across-body angle of the idle hold.
+			BeginPhase(EPhase::IdleFrontShotWait, 0.25f, false);
+			// Set the front camera before the request: the engine takes the frame this tick.
+			UpdateCamera();
+			RequestShot(FString::Printf(TEXT("WeaponHold_%s_%s_IdleFront.png"), *ArmorTag, *FamilyName));
 			break;
 		}
 		const ESRWeaponHeldPose Expected = ESRWeaponHeldPose::Idle;
@@ -2093,8 +2109,8 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		// shoulder-line rule: the reference hold check below covers the left hand and the weapon
 		// direction, so the right-hand check keeps only the right hand grip and the pistol size.
 		const bool bReferenceHold = HasReferenceHold(Case.Family);
-		const FReferenceHoldMeasure IdleRef = MeasureReferenceHold(CurrentWeapon, IdleMesh, Marine.Get());
-		const bool bIdleFrame = bHeadless || ShotFileOnDisk(ShotFile);
+		const FString IdleFrame = FString::Printf(TEXT("WeaponHold_%s_%s_Idle.png"), *ArmorTag, *FamilyName);
+		const bool bIdleFrame = bHeadless || ShotFileOnDisk(IdleFrame);
 		const bool bIdleHandOk = CurrentWeapon && CurrentWeapon->IsUsingRealWeaponMesh()
 			&& CurrentWeapon->IsWeaponHeldInHand() && CurrentWeapon->GetWeaponMountBone() == FName(TEXT("hand_r"))
 			&& CurrentWeapon->GetRootComponent() && CurrentWeapon->GetRootComponent()->GetAttachParent() == Marine->GetMesh()
@@ -2107,11 +2123,18 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			IdleMount + FString::Printf(TEXT(" palmGap=%.2f leftCurl=%.2f rightCurl=%.2f handSep=%.2f handLocal=(%.1f,%.1f,%.1f) sizeOk=%d"), IdlePalmGap, IdleFingerCurl, IdleRightFingerCurl, IdleHandSep, IdleHandLocal.X, IdleHandLocal.Y, IdleHandLocal.Z, bPistolSizeOk ? 1 : 0));
 		if (bReferenceHold)
 		{
+			const FReferenceHoldMeasure IdleRef = MeasureReferenceHold(CurrentWeapon, IdleMesh, Marine.Get());
 			Check(ReferenceHoldOk(Case.Family, IdleRef),
 				FString::Printf(TEXT("%s idle hold matches the reference hold: %s"), *FamilyName, ReferenceHoldLabel(Case.Family)),
 				ReferenceHoldDetail(Case.Family, IdleRef) + TEXT(" ") + IdleMount);
 		}
-		Check(bIdleFrame, FString::Printf(TEXT("%s idle hold frame saved"), *FamilyName), ShotFile);
+		Check(bIdleFrame, FString::Printf(TEXT("%s idle hold frame saved"), *FamilyName), IdleFrame);
+		if (bReferenceHold)
+		{
+			const FString IdleFrontFrame = FString::Printf(TEXT("WeaponHold_%s_%s_IdleFront.png"), *ArmorTag, *FamilyName);
+			Check(bHeadless || ShotFileOnDisk(IdleFrontFrame),
+				FString::Printf(TEXT("%s idle front view frame saved"), *FamilyName), IdleFrontFrame);
+		}
 		IdleOffset = Anim ? Anim->GetLastAppliedLocationOffset() : FVector::ZeroVector;
 		LogStep(TEXT("idle settled"), SamplePoseDetail(TEXT("idle")) + TEXT(" ") + IdleMount);
 		LocomotionStart = Marine->GetActorLocation();
