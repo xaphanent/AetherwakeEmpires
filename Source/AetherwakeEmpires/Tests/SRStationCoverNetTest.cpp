@@ -15,6 +15,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Player/SRMarineCharacter.h"
 #include "Station/SRStationGenerator.h"
+#include "Station/SRStationLayout.h"
 #include "Tests/SRNetTestSwitch.h"
 #include "Tests/SRStationCoverRecord.h"
 
@@ -39,6 +40,7 @@ void ASRStationCoverNetTest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ASRStationCoverNetTest, CoverSignature);
+	DOREPLIFETIME(ASRStationCoverNetTest, CorporateCoverSignature);
 	DOREPLIFETIME(ASRStationCoverNetTest, HostPawnLocation);
 }
 
@@ -148,6 +150,79 @@ bool ASRStationCoverNetTest::StepHostAside(ASRMarineCharacter* HostMarine, const
 	return false;
 }
 
+bool ASRStationCoverNetTest::BuildCorporateStation(FString& OutDetail)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		OutDetail = TEXT("no world");
+		return false;
+	}
+	// Keep the corporate station 300 m from the map station: at the same place its clean
+	// panels and cover pieces would overlap the derelict station. Its cover pieces are made
+	// always relevant so they cross the link from that far away.
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	CorporateGenerator = World->SpawnActor<ASRStationGenerator>(ASRStationGenerator::StaticClass(),
+		FTransform(FRotator::ZeroRotator, FVector(0.0f, 30000.0f, 0.0f)), SpawnParams);
+	if (!CorporateGenerator)
+	{
+		OutDetail = TEXT("corporate station spawn failed");
+		return false;
+	}
+	CorporateGenerator->bCorporate = true;
+	CorporateGenerator->bBuildOnBeginPlay = false;
+	CorporateGenerator->BuildLayout(SRStation::GenerateLayout(CoverTestSeed));
+	for (ASRCoverActor* Cover : CorporateGenerator->GetCoverActors())
+	{
+		if (Cover)
+		{
+			Cover->bAlwaysRelevant = true;
+		}
+	}
+
+	int32 Valid = 0;
+	int32 LiveMesh = 0;
+	int32 Tinted = 0;
+	FString TintSample;
+	FString TintFailDetail;
+	for (ASRCoverActor* Cover : CorporateGenerator->GetCoverActors())
+	{
+		if (!IsValid(Cover))
+		{
+			continue;
+		}
+		++Valid;
+		const bool bMeshLive = Cover->GetRootComponent() && Cover->GetRootComponent()->IsRegistered()
+			&& Cover->CoverMesh && Cover->CoverMesh->IsRegistered() && !Cover->CoverMesh->IsBeingDestroyed();
+		LiveMesh += bMeshLive ? 1 : 0;
+		FString Detail;
+		if (SRStationCoverRecord::MatchesStationCoverTint(Cover, Detail, true))
+		{
+			++Tinted;
+			if (TintSample.IsEmpty())
+			{
+				TintSample = Detail;
+			}
+		}
+		else if (TintFailDetail.IsEmpty())
+		{
+			TintFailDetail = FString::Printf(TEXT("%s at (%.0f,%.0f): %s"), *Cover->GetName(),
+				Cover->GetActorLocation().X, Cover->GetActorLocation().Y, *Detail);
+		}
+	}
+	CorporatePieceCount = Valid;
+	CorporateCoverSignature = SRStationCoverRecord::BuildSignature(World, CorporateGenerator, nullptr);
+	UE_LOG(LogAetherwakeEmpires, Warning,
+		TEXT("[StationCoverHost] corporate station at (%.0f,%.0f): %d cover pieces, %d carry the corporate cover tint."),
+		CorporateGenerator->GetActorLocation().X, CorporateGenerator->GetActorLocation().Y, Valid, Tinted);
+	const bool bOk = Valid > 0 && LiveMesh == Valid && Tinted == Valid;
+	OutDetail = bOk
+		? FString::Printf(TEXT("covers=%d liveMesh=%d %d/%d pieces: %s"), Valid, LiveMesh, Tinted, Valid, *TintSample)
+		: FString::Printf(TEXT("covers=%d liveMesh=%d %d/%d tinted; first bad piece: %s"), Valid, LiveMesh, Tinted, Valid, *TintFailDetail);
+	return bOk;
+}
+
 void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -227,6 +302,12 @@ void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 				? FString::Printf(TEXT("%d/%d pieces: %s"), Tinted, Valid, *TintSample)
 				: FString::Printf(TEXT("%d/%d tinted; first bad piece: %s"), Tinted, Valid, *TintFailDetail));
 
+		// 1b) A corporate station at the same seed: every cover piece must carry the corporate
+		// cover tint (CorporateSurface and CorporateCover tags on the clean cover material).
+		FString CorporateDetail;
+		const bool bCorporateCovers = BuildCorporateStation(CorporateDetail);
+		Check(bCorporateCovers, TEXT("host corporate station cover pieces carry the corporate cover tint"), CorporateDetail);
+
 		// 2) The Bridge high cover stands ahead of the PlayerStart and faces it.
 		BridgeCover = SRStationCoverRecord::FindBridgeHighCover(GetWorld(), Generator, StartLocation);
 		if (BridgeCover)
@@ -253,14 +334,14 @@ void ASRStationCoverNetTest::Tick(float DeltaSeconds)
 		HostPawnLocation = HostMarine->GetActorLocation();
 		Check(bAside, TEXT("host Marine steps aside so the client can walk to the Bridge high cover"), AsideDetail);
 
-		// 4) Publish every cover piece to the client.
+		// 4) Publish every cover piece of the map station and the corporate station to the client.
 		CoverSignature = SRStationCoverRecord::BuildSignature(GetWorld(), Generator, BridgeCover);
 		ForceNetUpdate();
 		bSent = true;
 		SendTime = TotalTime;
 		UE_LOG(LogAetherwakeEmpires, Warning,
-			TEXT("[StationCoverHost] sent %d station cover pieces to the client at %.2f s; host Marine moved aside to (%.0f,%.0f)."),
-			PieceCount, TotalTime, HostPawnLocation.X, HostPawnLocation.Y);
+			TEXT("[StationCoverHost] sent %d map station and %d corporate station cover pieces to the client at %.2f s; host Marine moved aside to (%.0f,%.0f)."),
+			PieceCount, CorporatePieceCount, TotalTime, HostPawnLocation.X, HostPawnLocation.Y);
 		return;
 	}
 
@@ -326,6 +407,7 @@ void ASRStationCoverNetTest::Finish()
 	TArray<FString> Lines;
 	Lines.Add(SRBuildMarker());
 	Lines.Add(FString::Printf(TEXT("station cover pieces: %d"), PieceCount));
+	Lines.Add(FString::Printf(TEXT("corporate station cover pieces: %d"), CorporatePieceCount));
 	Lines.Append(Results);
 	const FString Path = FPaths::ProjectSavedDir() / TEXT("StationCoverSyncHostReport.txt");
 	FFileHelper::SaveStringToFile(FString::Join(Lines, TEXT("\n")) + TEXT("\n"), *Path);

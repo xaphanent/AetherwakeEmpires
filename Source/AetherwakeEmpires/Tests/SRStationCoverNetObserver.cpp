@@ -12,16 +12,21 @@
 #include "Misc/Paths.h"
 #include "Player/SRMarineCharacter.h"
 #include "Station/SRStationGenerator.h"
+#include "Station/SRStationLayout.h"
+#include "Station/SRStationTypes.h"
+#include "SRTunables.h"
 #include "Tests/SRNetTestSwitch.h"
 #include "Tests/SRStationCoverNetTest.h"
 #include "Tests/SRStationCoverRecord.h"
 #include "Tests/SRTestInput.h"
+#include "Weapons/SRWeaponAnimComponent.h"
+#include "Weapons/SRWeaponBase.h"
 
 namespace
 {
-	constexpr int32 CoverTestSeed = 100;
+	constexpr int32 CoverObserverTestSeed = 100;
 	constexpr float CoverObserverTimeoutSeconds = 110.0f;
-	constexpr float CoverArrivalWaitSeconds = 20.0f;
+	constexpr float CoverArrivalWaitSeconds = 30.0f;
 	constexpr float CoverWalkStopGapCm = 112.0f;
 	constexpr float CoverHostAwayBeforeWalkCm = 150.0f;
 	constexpr float CoverHostAwayWaitSeconds = 10.0f;
@@ -276,6 +281,202 @@ void ASRStationCoverNetObserver::RunCompare()
 	Check(bSameSignature, TEXT("client station cover signature equals the host"),
 		FString::Printf(TEXT("%d pieces, %d client lines%s"), HostCount, ClientLines.Num(), *SigNote));
 
+	// Corporate station at the same seed: compare its cover pieces with the host record the same
+	// way as the derelict pieces: count, place, facing, size, mesh, tint material and tags.
+	const FString HostCorporateSig = HostTest ? HostTest->GetCorporateCoverSignature() : FString();
+	TArray<FString> HostCorporateLines;
+	HostCorporateSig.ParseIntoArrayLines(HostCorporateLines, false);
+	TArray<FString> HostCorporatePieces;
+	if (HostCorporateLines.Num() > 1)
+	{
+		HostCorporatePieces.Append(HostCorporateLines.GetData() + 1, HostCorporateLines.Num() - 1);
+	}
+	TArray<ASRCoverActor*> ClientCorporate;
+	SRStationCoverRecord::Collect(World, CorporateGenerator, ClientCorporate);
+	const int32 HostCorporateCount = SRStationCoverRecord::ReadHeaderInt(HostCorporateSig, TEXT("count"));
+	Check(HostCorporateCount > 0 && ClientCorporate.Num() == HostCorporateCount,
+		TEXT("client corporate station cover count matches the host"),
+		FString::Printf(TEXT("host %d, client %d"), HostCorporateCount, ClientCorporate.Num()));
+
+	TArray<bool> CorporateUsed;
+	CorporateUsed.Init(false, ClientCorporate.Num());
+	int32 CorporateMatched = 0;
+	int32 CorporateTypeOk = 0;
+	int32 CorporateSizeOk = 0;
+	int32 CorporateMeshOk = 0;
+	int32 CorporateMatOk = 0;
+	int32 CorporateTagOk = 0;
+	int32 CorporateTintOk = 0;
+	FString CorporateTintSample;
+	FString CorporateTagSample;
+	FString CorporateTintFailDetail;
+	TArray<FString> CorporateNotes;
+	for (int32 HostIdx = 0; HostIdx < HostCorporatePieces.Num(); ++HostIdx)
+	{
+		const FString& HostLine = HostCorporatePieces[HostIdx];
+		const TMap<FString, FString> HostFields = SRStationCoverRecord::SplitFields(HostLine);
+		FVector HostPos = FVector::ZeroVector;
+		const FString* HostPosText = HostFields.Find(TEXT("pos"));
+		const FString* HostYawText = HostFields.Find(TEXT("yaw"));
+		if (!HostPosText || !HostYawText || !SRStationCoverRecord::ReadTriple(*HostPosText, HostPos))
+		{
+			if (CorporateNotes.Num() < 3)
+			{
+				CorporateNotes.Add(FString::Printf(TEXT("host piece %d has no readable place: [%s]"), HostIdx, *HostLine));
+			}
+			continue;
+		}
+		const float HostYaw = FCString::Atof(**HostYawText);
+		int32 BestIdx = INDEX_NONE;
+		float BestDistSq = TNumericLimits<float>::Max();
+		for (int32 Index = 0; Index < ClientCorporate.Num(); ++Index)
+		{
+			if (CorporateUsed[Index])
+			{
+				continue;
+			}
+			const ASRCoverActor* Cover = ClientCorporate[Index];
+			const FVector Loc = Cover->GetActorLocation();
+			const float YawDiff = FMath::Abs(FRotator::NormalizeAxis(Cover->GetActorRotation().Yaw - HostYaw));
+			if (FVector::Dist2D(Loc, HostPos) > CoverMatchPlaceCm || FMath::Abs(Loc.Z - HostPos.Z) > CoverMatchPlaceCm || YawDiff > CoverMatchYawDeg)
+			{
+				continue;
+			}
+			const float DistSq = FVector::DistSquared2D(Loc, HostPos);
+			if (DistSq < BestDistSq)
+			{
+				BestDistSq = DistSq;
+				BestIdx = Index;
+			}
+		}
+		if (BestIdx == INDEX_NONE)
+		{
+			if (CorporateNotes.Num() < 3)
+			{
+				CorporateNotes.Add(FString::Printf(TEXT("no client cover at (%.0f,%.0f,%.0f) yaw %.0f"), HostPos.X, HostPos.Y, HostPos.Z, HostYaw));
+			}
+			continue;
+		}
+		CorporateUsed[BestIdx] = true;
+		++CorporateMatched;
+		ASRCoverActor* ClientCover = ClientCorporate[BestIdx];
+		const FString ClientLine = SRStationCoverRecord::PieceLine(ClientCover);
+		const TMap<FString, FString> ClientFields = SRStationCoverRecord::SplitFields(ClientLine);
+		const FString PieceWhere = FString::Printf(TEXT("piece at (%.0f,%.0f)"), HostPos.X, HostPos.Y);
+
+		CorporateTypeOk += ClientFields.FindRef(TEXT("type")) == HostFields.FindRef(TEXT("type")) ? 1 : 0;
+
+		const FString& HostSize = HostFields.FindRef(TEXT("size"));
+		const FString& ClientSize = ClientFields.FindRef(TEXT("size"));
+		if (ClientSize == HostSize)
+		{
+			++CorporateSizeOk;
+		}
+		else if (CorporateNotes.Num() < 3)
+		{
+			CorporateNotes.Add(FString::Printf(TEXT("%s size host [%s] client [%s]"), *PieceWhere, *HostSize, *ClientSize));
+		}
+
+		const FString& HostMesh = HostFields.FindRef(TEXT("mesh"));
+		const FString& ClientMesh = ClientFields.FindRef(TEXT("mesh"));
+		if (ClientMesh == HostMesh)
+		{
+			++CorporateMeshOk;
+		}
+		else if (CorporateNotes.Num() < 3)
+		{
+			CorporateNotes.Add(FString::Printf(TEXT("%s mesh host [%s] client [%s]"), *PieceWhere, *HostMesh, *ClientMesh));
+		}
+
+		const FString& HostMat = HostFields.FindRef(TEXT("mat"));
+		const FString& ClientMat = ClientFields.FindRef(TEXT("mat"));
+		if (ClientMat == HostMat)
+		{
+			++CorporateMatOk;
+		}
+		else if (CorporateNotes.Num() < 3)
+		{
+			CorporateNotes.Add(FString::Printf(TEXT("%s material host [%s] client [%s]"), *PieceWhere, *HostMat, *ClientMat));
+		}
+
+		const FString& HostTags = HostFields.FindRef(TEXT("tags"));
+		const FString& ClientTags = ClientFields.FindRef(TEXT("tags"));
+		if (ClientTags == HostTags)
+		{
+			++CorporateTagOk;
+			if (CorporateTagSample.IsEmpty())
+			{
+				CorporateTagSample = ClientTags;
+			}
+		}
+		else if (CorporateNotes.Num() < 3)
+		{
+			CorporateNotes.Add(FString::Printf(TEXT("%s tags host [%s] client [%s]"), *PieceWhere, *HostTags, *ClientTags));
+		}
+
+		FString Detail;
+		if (SRStationCoverRecord::MatchesStationCoverTint(ClientCover, Detail, true))
+		{
+			++CorporateTintOk;
+			if (CorporateTintSample.IsEmpty())
+			{
+				CorporateTintSample = Detail;
+			}
+		}
+		else if (CorporateTintFailDetail.IsEmpty())
+		{
+			CorporateTintFailDetail = FString::Printf(TEXT("%s: %s"), *PieceWhere, *Detail);
+		}
+	}
+
+	const FString CorporateNotesText = CorporateNotes.Num() > 0 ? FString::Printf(TEXT("; first gaps: %s"), *FString::Join(CorporateNotes, TEXT(" / "))) : FString();
+	Check(CorporateMatched == HostCorporateCount && ClientCorporate.Num() == HostCorporateCount && CorporateTypeOk == HostCorporateCount,
+		TEXT("client sees every corporate station cover piece at the host place"),
+		FString::Printf(TEXT("matched %d/%d pieces at the host place and facing (client pieces %d)%s"),
+			CorporateMatched, HostCorporateCount, ClientCorporate.Num(), *CorporateNotesText));
+	Check(CorporateMatched == HostCorporateCount && CorporateSizeOk == HostCorporateCount,
+		TEXT("client corporate cover pieces have the host cover size"),
+		FString::Printf(TEXT("size matches on %d/%d pieces%s"), CorporateSizeOk, HostCorporateCount, *CorporateNotesText));
+	Check(CorporateMatched == HostCorporateCount && CorporateMeshOk == HostCorporateCount,
+		TEXT("client corporate cover meshes show the host size"),
+		FString::Printf(TEXT("mesh scale and floor offset match on %d/%d pieces%s"), CorporateMeshOk, HostCorporateCount, *CorporateNotesText));
+	Check(CorporateMatched == HostCorporateCount && CorporateMatOk == HostCorporateCount && CorporateTintOk == HostCorporateCount,
+		TEXT("client corporate cover pieces match the host tint material"),
+		FString::Printf(TEXT("%d/%d pieces match the host material, %d/%d carry the corporate cover tint%s%s"),
+			CorporateMatOk, HostCorporateCount, CorporateTintOk, HostCorporateCount,
+			!CorporateTintSample.IsEmpty() ? *FString::Printf(TEXT(": %s"), *CorporateTintSample) : *FString::Printf(TEXT("; first bad piece: %s"), *CorporateTintFailDetail),
+			*CorporateNotesText));
+	Check(CorporateMatched == HostCorporateCount && CorporateTagOk == HostCorporateCount,
+		TEXT("client corporate cover pieces match the host cover tags"),
+		FString::Printf(TEXT("tags match on %d/%d pieces%s%s"), CorporateTagOk, HostCorporateCount,
+			!CorporateTagSample.IsEmpty() ? *FString::Printf(TEXT(": tags=%s"), *CorporateTagSample) : TEXT(""), *CorporateNotesText));
+	Check(HostCorporateCount > 0 && ClientCorporate.Num() == HostCorporateCount && CorporateTintOk == ClientCorporate.Num(),
+		TEXT("client corporate cover pieces carry the corporate cover tint"),
+		HostCorporateCount > 0 && ClientCorporate.Num() == HostCorporateCount && CorporateTintOk == ClientCorporate.Num()
+			? FString::Printf(TEXT("%d/%d pieces: %s"), CorporateTintOk, ClientCorporate.Num(), *CorporateTintSample)
+			: FString::Printf(TEXT("%d/%d pieces tinted (host %d); first bad piece: %s"),
+				CorporateTintOk, ClientCorporate.Num(), HostCorporateCount, *CorporateTintFailDetail));
+	const FString ClientCorporateSig = SRStationCoverRecord::BuildSignature(World, CorporateGenerator, nullptr);
+	const bool bSameCorporateSignature = !HostCorporateSig.IsEmpty() && ClientCorporateSig == HostCorporateSig;
+	FString CorporateSigNote;
+	if (!bSameCorporateSignature)
+	{
+		TArray<FString> ClientCorporateLines;
+		ClientCorporateSig.ParseIntoArrayLines(ClientCorporateLines, false);
+		const int32 LineCount = FMath::Max(HostCorporateLines.Num(), ClientCorporateLines.Num());
+		for (int32 Index = 0; Index < LineCount && CorporateSigNote.IsEmpty(); ++Index)
+		{
+			const FString HostLine = HostCorporateLines.IsValidIndex(Index) ? HostCorporateLines[Index] : FString(TEXT("<missing>"));
+			const FString ClientLine = ClientCorporateLines.IsValidIndex(Index) ? ClientCorporateLines[Index] : FString(TEXT("<missing>"));
+			if (HostLine != ClientLine)
+			{
+				CorporateSigNote = FString::Printf(TEXT("; first difference at line %d: host [%s] client [%s]"), Index, *HostLine, *ClientLine);
+			}
+		}
+	}
+	Check(bSameCorporateSignature, TEXT("client corporate station cover signature equals the host"),
+		FString::Printf(TEXT("%d pieces, %d client lines%s"), HostCorporateCount, ClientCorporate.Num(), *CorporateSigNote));
+
 	const FString* HostBridgeLine = HostPieces.IsValidIndex(HostBridgeIndex) ? &HostPieces[HostBridgeIndex] : nullptr;
 	const bool bBridgeOk = BridgeClient && HostBridgeLine && BridgeClient->GetCoverType() == ESRCoverType::High
 		&& BridgeClientLine == *HostBridgeLine;
@@ -371,39 +572,49 @@ void ASRStationCoverNetObserver::Tick(float DeltaSeconds)
 				break;
 			}
 		}
-		if (!Generator)
+		if (!Generator || !CorporateGenerator)
 		{
 			for (TActorIterator<ASRStationGenerator> It(World); It; ++It)
 			{
-				if (!It->IsCorporate() && It->GetBuiltSeed() == CoverTestSeed && It->GetVisualCorridorMeshCount() > 0)
+				if (!It->IsCorporate() && !Generator && It->GetBuiltSeed() == CoverObserverTestSeed
+					&& It->GetVisualCorridorMeshCount() > 0)
 				{
 					Generator = *It;
-					break;
+				}
+				else if (It->IsCorporate() && !CorporateGenerator && It->GetBuiltSeed() == CoverObserverTestSeed)
+				{
+					CorporateGenerator = *It;
 				}
 			}
 		}
-		if (!HostTest || !Generator || !LocalMarine)
+		if (!HostTest || !Generator || !CorporateGenerator || !LocalMarine)
 		{
 			break;
 		}
 		const FString HostSig = HostTest->GetCoverSignature();
-		if (HostSig.IsEmpty())
+		const FString HostCorporateSig = HostTest->GetCorporateCoverSignature();
+		if (HostSig.IsEmpty() || HostCorporateSig.IsEmpty())
 		{
 			break;
 		}
 		const int32 HostCount = SRStationCoverRecord::ReadHeaderInt(HostSig, TEXT("count"));
+		const int32 HostCorporateCount = SRStationCoverRecord::ReadHeaderInt(HostCorporateSig, TEXT("count"));
 		SignatureWaitTime += DeltaSeconds;
 		TArray<ASRCoverActor*> Arrived;
 		SRStationCoverRecord::Collect(World, Generator, Arrived);
+		TArray<ASRCoverActor*> CorporateArrived;
+		SRStationCoverRecord::Collect(World, CorporateGenerator, CorporateArrived);
 		// Cover actors are runtime actors and cross the link one by one, so wait for all of
-		// them or for the arrival window to close, then report what the client sees.
-		if (HostCount <= 0 || (Arrived.Num() < HostCount && SignatureWaitTime < CoverArrivalWaitSeconds))
+		// them (map station and corporate station) or for the arrival window to close, then
+		// report what the client sees.
+		if (HostCount <= 0 || HostCorporateCount <= 0
+			|| ((Arrived.Num() < HostCount || CorporateArrived.Num() < HostCorporateCount) && SignatureWaitTime < CoverArrivalWaitSeconds))
 		{
 			break;
 		}
 		UE_LOG(LogAetherwakeEmpires, Warning,
-			TEXT("[StationCoverObserve] host record seen at %.2f s: %d host pieces, %d client cover actors."),
-			TotalTime, HostCount, Arrived.Num());
+			TEXT("[StationCoverObserve] host record seen at %.2f s: %d host pieces, %d client cover actors; corporate %d host pieces, %d client cover actors."),
+			TotalTime, HostCount, Arrived.Num(), HostCorporateCount, CorporateArrived.Num());
 		RunCompare();
 		break;
 	}

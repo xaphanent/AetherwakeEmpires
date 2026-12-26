@@ -31,6 +31,7 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	const FString& GetCoverSignature() const { return CoverSignature; }
+	const FString& GetCorporateCoverSignature() const { return CorporateCoverSignature; }
 	const FVector& GetHostPawnLocation() const { return HostPawnLocation; }
 
 protected:
@@ -40,9 +41,13 @@ protected:
 	APlayerController* FindRemoteController() const;
 	ASRStationGenerator* FindMapGenerator() const;
 	bool StepHostAside(ASRMarineCharacter* HostMarine, const FVector& CoverLocation, FString& OutDetail);
+	bool BuildCorporateStation(FString& OutDetail);
 
 	UPROPERTY()
 	TObjectPtr<ASRStationGenerator> Generator;
+
+	UPROPERTY()
+	TObjectPtr<ASRStationGenerator> CorporateGenerator;
 
 	UPROPERTY()
 	TObjectPtr<ASRCoverActor> BridgeCover;
@@ -51,12 +56,16 @@ protected:
 	FString CoverSignature;
 
 	UPROPERTY(Replicated)
+	FString CorporateCoverSignature;
+
+	UPROPERTY(Replicated)
 	FVector HostPawnLocation = FVector::ZeroVector;
 
 	TArray<FString> Results;
 	float TotalTime = 0.0f;
 	float SendTime = 0.0f;
 	int32 PieceCount = 0;
+	int32 CorporatePieceCount = 0;
 	int32 Checks = 0;
 	int32 Failures = 0;
 	bool bSent = false;

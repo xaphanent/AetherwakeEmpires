@@ -1,8 +1,12 @@
 # Live co-op check for the station cover pieces on L_Station.
-# Host runs L_Station?listen (derelict map station, seed 100). It records every station cover
-# piece the generator spawns (place, facing, size, mesh scale, tint material and tags), sends the
-# record to the client and steps the host Marine aside from the shared PlayerStart. The client
-# compares its copy of every cover piece with the host record, then walks its player to the Bridge
+# Host runs L_Station?listen (derelict map station, seed 100) and spawns a corporate station at the
+# same seed beside it. It records every station cover piece the generators spawn (place, facing,
+# size, mesh scale, tint material and tags), checks the derelict pieces carry the rusty cover tint
+# and the corporate pieces carry the corporate cover tint (CorporateSurface / CorporateCover),
+# sends both records to the client and steps the host Marine aside from the shared PlayerStart. The
+# client compares its copies of the derelict and the corporate cover pieces with the host records
+# in the same way (count, place and facing, size, mesh, tint material and tags) and checks the
+# corporate covers carry the corporate cover tint. It then walks its player to the Bridge
 # high cover with the real W key and presses Space. Saves:
 #   Saved/StationCoverSyncHostReport.txt, Saved/StationCoverSyncClientReport.txt,
 #   Saved/StationCoverCheck.txt and the two logs.
@@ -80,6 +84,7 @@ $Problems = New-Object System.Collections.Generic.List[string]
 $HostSteps = @(
     "host station cover count is positive and every piece is a live cover actor",
     "host station cover pieces carry the station cover tint",
+    "host corporate station cover pieces carry the corporate cover tint",
     "host Bridge high cover stands ahead of the PlayerStart",
     "host Marine steps aside so the client can walk to the Bridge high cover",
     "host sees the client player enter the Bridge high cover")
@@ -91,6 +96,14 @@ $ClientSteps = @(
     "client cover pieces match the host tint material",
     "client cover pieces match the host cover tags",
     "client station cover signature equals the host",
+    "client corporate station cover count matches the host",
+    "client sees every corporate station cover piece at the host place",
+    "client corporate cover pieces have the host cover size",
+    "client corporate cover meshes show the host size",
+    "client corporate cover pieces match the host tint material",
+    "client corporate cover pieces match the host cover tags",
+    "client corporate cover pieces carry the corporate cover tint",
+    "client corporate station cover signature equals the host",
     "client Bridge high cover matches the host piece",
     "client player walks to the Bridge high cover with the real W key",
     "Space enters the Bridge high cover on the client")
@@ -104,8 +117,14 @@ foreach ($Pair in @(@("host", $HostText, $HostSteps), @("client", $ClientText, $
     }
 }
 if ($HostLogText -notmatch "\[Station\] built seed 100") { $Problems.Add("host log has no station build line") }
+if ($HostLogText -notmatch "\[StationCoverHost\] corporate station at \(0,30000\): [1-9]\d* cover pieces, [1-9]\d* carry the corporate cover tint\.") {
+    $Problems.Add("host log has no corporate station cover build line")
+}
 if ($ClientLogText -notmatch "\[Station\] client rebuilt \d+ collision parts from replicated geometry \(seed 100,") {
     $Problems.Add("client log has no replicated station rebuild line")
+}
+if ([regex]::Matches($ClientLogText, "\[Station\] client rebuilt \d+ collision parts from replicated geometry \(seed 100,").Count -lt 2) {
+    $Problems.Add("client log has no replicated corporate station rebuild line")
 }
 
 $HostResult = if ($HostText -match "RESULT: [^\r\n]+") { $Matches[0] } else { "missing" }

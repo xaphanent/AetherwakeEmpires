@@ -52,6 +52,9 @@ protected:
 	TObjectPtr<ASRStationGenerator> Generator;
 
 	UPROPERTY()
+	TObjectPtr<ASRStationGenerator> CorporateGenerator;
+
+	UPROPERTY()
 	TObjectPtr<ASRCoverActor> BridgeCover;
 
 	UPROPERTY()

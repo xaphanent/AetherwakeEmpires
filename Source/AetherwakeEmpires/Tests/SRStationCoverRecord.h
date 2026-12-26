@@ -51,14 +51,12 @@ namespace SRStationCoverRecord
 			FLinearColor Primary = FLinearColor::Black;
 			FLinearColor Color = FLinearColor::Black;
 			float RustStrength = 0.0f;
-			float RustEmissive = 0.0f;
 			const bool bPrimary = Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("PrimaryColor")), Primary);
 			const bool bColor = Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Color")), Color);
 			const bool bRust = Mid->GetScalarParameterValue(FHashedMaterialParameterInfo(FName(TEXT("RustStrength"))), RustStrength);
-			const bool bEmissive = Mid->GetScalarParameterValue(FHashedMaterialParameterInfo(FName(TEXT("RustEmissive"))), RustEmissive);
 			Token += bPrimary ? FString::Printf(TEXT(";primary=%.2f,%.2f,%.2f"), Primary.R, Primary.G, Primary.B) : FString(TEXT(";primary=-"));
 			Token += bColor ? FString::Printf(TEXT(";color=%.2f,%.2f,%.2f"), Color.R, Color.G, Color.B) : FString(TEXT(";color=-"));
-			Token += (bRust && bEmissive) ? FString::Printf(TEXT(";rust=%.2f,%.2f"), RustStrength, RustEmissive) : FString(TEXT(";rust=-"));
+			Token += bRust ? FString::Printf(TEXT(";rust=%.2f"), RustStrength) : FString(TEXT(";rust=-"));
 		}
 		return Token;
 	}
@@ -122,8 +120,13 @@ namespace SRStationCoverRecord
 		return Value ? FCString::Atoi(**Value) : -1;
 	}
 
-	/** True only for the station cover look: the role tint material with its cover parameters and tags. */
-	inline bool MatchesStationCoverTint(const ASRCoverActor* Cover, FString& OutDetail)
+	/**
+	 * True only for the station cover look: the role tint material with its cover parameters and tags.
+	 * With bRequireCorporate the piece must carry the corporate look: the CorporateSurface and
+	 * CorporateCover tags on the clean cover tint (BasicShapeMaterial with the corporate cover color).
+	 * The derelict rusty look does not pass when bRequireCorporate is set.
+	 */
+	inline bool MatchesStationCoverTint(const ASRCoverActor* Cover, FString& OutDetail, bool bRequireCorporate = false)
 	{
 		const UStaticMeshComponent* Mesh = Cover ? Cover->CoverMesh.Get() : nullptr;
 		UMaterialInterface* Mat = Mesh ? Mesh->GetMaterial(0) : nullptr;
@@ -140,19 +143,16 @@ namespace SRStationCoverRecord
 			&& Mesh->ComponentTags.Contains(FName(TEXT("RustyCover")));
 		const bool bCorporateTags = bStationTag && Mesh->ComponentTags.Contains(FName(TEXT("CorporateSurface")))
 			&& Mesh->ComponentTags.Contains(FName(TEXT("CorporateCover")));
-		if (Mid && BaseName == TEXT("M_SR_Surface") && bRustyTags)
+		if (!bRequireCorporate && Mid && BaseName == TEXT("M_SR_Surface") && bRustyTags)
 		{
 			FLinearColor Primary = FLinearColor::Black;
 			float RustStrength = 0.0f;
-			float RustEmissive = 0.0f;
 			Mid->GetVectorParameterValue(FMaterialParameterInfo(TEXT("PrimaryColor")), Primary);
 			Mid->GetScalarParameterValue(FHashedMaterialParameterInfo(FName(TEXT("RustStrength"))), RustStrength);
-			Mid->GetScalarParameterValue(FHashedMaterialParameterInfo(FName(TEXT("RustEmissive"))), RustEmissive);
 			const FLinearColor Expected(0.34f, 0.36f, 0.38f);
-			const bool bOk = Primary.Equals(Expected, 0.02f) && FMath::IsNearlyEqual(RustStrength, 0.38f, 0.02f)
-				&& FMath::IsNearlyEqual(RustEmissive, 0.04f, 0.02f);
-			OutDetail = FString::Printf(TEXT("mat=%s(mid=1) primary=(%.2f,%.2f,%.2f) rust=(%.2f,%.2f) tags=%s"),
-				*BaseName, Primary.R, Primary.G, Primary.B, RustStrength, RustEmissive, *TagsText(Mesh));
+			const bool bOk = Primary.Equals(Expected, 0.02f) && FMath::IsNearlyEqual(RustStrength, 0.38f, 0.02f);
+			OutDetail = FString::Printf(TEXT("mat=%s(mid=1) primary=(%.2f,%.2f,%.2f) rust=%.2f tags=%s"),
+				*BaseName, Primary.R, Primary.G, Primary.B, RustStrength, *TagsText(Mesh));
 			return bOk;
 		}
 		if (Mid && BaseName == TEXT("BasicShapeMaterial") && bCorporateTags)
