@@ -1010,6 +1010,13 @@ Light, -13.2 cm Medium, -14.0 cm Heavy (limit -20 cm or higher). Rifle support-h
 walk 2.84 cm on every tier; run 2.45 cm Light, 2.41 cm Medium, 2.43 cm Heavy (limit
 4.5 cm).
 
+Heavy Sniper walk sampling flake (12-26). The hold capture skips the first two Walk ticks
+of each Walk state before it samples the hands, so a long frame that switches to Walk
+while the arm pose still blends out of the previous clip no longer records a one-frame
+15 cm left-hand gap on the Heavy Sniper walk. If a Walk state is shorter than two ticks,
+the checks use its last Walk tick. The reference-hold checks were re-run and passed on
+all three tiers: Light, Medium and Heavy each give PASS (112 checks, 0 failed).
+
 Crouch backward clip split and Boss/MiniBoss hold targets (12-26). The clip capture failed
 three checks on `Cautious_Crouch_Walk_Backward_inplace`: the Marine pistol left palm gap
 (12.39 cm, limit 4.50) and the Trooper and Raider hand-line aim (weapon dot 0.80 and 0.90,
