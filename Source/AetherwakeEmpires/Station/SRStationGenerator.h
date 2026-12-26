@@ -290,6 +290,8 @@ protected:
 	void OnRep_AirlockDoorAlphas();
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastPlayAirlockDoorCue(ESRStationSoundEvent Event);
+	/** Load the station kit, biome and prop meshes at runtime. The class constructor does not load them. */
+	void LoadStationMeshes();
 	void RebuildPartsFromGeometrySnapshot();
 	void RebuildLightsFromGeometrySnapshot();
 	void RebuildVisualPassesFromSeed();
@@ -402,6 +404,105 @@ protected:
 
 	UPROPERTY()
 	TObjectPtr<UStaticMesh> VisualDoorFrameMesh;
+
+	/**
+	 * Soft references to the station kit, biome and prop meshes. The constructor sets only these
+	 * paths; a soft path does not load the asset, so the class default object does not load or
+	 * lock the mesh packages when the editor starts. LoadStationMeshes loads them on demand into
+	 * the hard mesh members above.
+	 */
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftCorridorStraight;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftCorridorCorner;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftJunctionT;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftJunctionCross;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftAirlock;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftAirlockDoor;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftCargoBay;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftReactor;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftFloorPanel;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftCeilingPanel;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftWallBulkhead;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftWallDoorFrame;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropLocker;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropCrate;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropCargoContainer;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropTerminal;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropConsoleDesk;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropTable;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropChair;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropWorkbench;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropShelf;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropBunk;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropMedCabinet;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropGalleyCounter;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropServerRack;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropBarrel;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropAmmoCrate;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropMedkit;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropFloorLamp;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropPipeBundle;
+
+	UPROPERTY()
+	TSoftObjectPtr<UStaticMesh> SoftPropWallTerminal;
 
 	UPROPERTY()
 	TObjectPtr<UStaticMesh> SphereMesh;

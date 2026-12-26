@@ -169,55 +169,22 @@ def rebuild_master_material(name, marine):
         mel.connect_material_expressions(base_color_map, "RGB", base_final, "B")
         mel.connect_material_expressions(base_color_map_strength, "", base_final, "Alpha")
 
-        # Derelict surfaces and stains: the rust colour is textured with the kit
-        # atlas so the panel seams and embossed plates stay readable inside the
-        # rust, then laid over the base as world-space rust blotches. The rust
-        # noise keeps the blotches patchy so the lamp colour still shows on the
-        # bare base between them, the wear noise squares into sparse dark pits
-        # instead of darkening the whole wall, and a low warm rust glow keeps the
-        # orange hue without washing out the station lamps. RustStrength,
-        # WearStrength and RustEmissive all default to 0 so clean assets
-        # (weapons, corporate parts) keep the plain base.
-        rust_color = vec("RustColor", unreal.LinearColor(0.40, 0.09, 0.02, 1.0), -1100, -1000)
+        # Derelict surfaces and stains: a dull brown rust colour is laid over the
+        # base as world-space rust blotches. The rust noise keeps the blotches
+        # patchy so the lamp colour still shows on the bare base between them, and
+        # the wear noise only touches the highest patches with a slightly darker
+        # rust, so no dense black pits form. The rust is a plain mottled colour,
+        # not textured with the kit atlas, and it has no self-glow: it is lit only
+        # by the scene lamps. RustStrength and WearStrength both default to 0 so
+        # clean assets (weapons, corporate parts) keep the plain base.
+        rust_color = vec("RustColor", unreal.LinearColor(0.32, 0.17, 0.10, 1.0), -1100, -1000)
         rust_strength = scalar("RustStrength", 0.0, -1100, -1120)
         wear_strength = scalar("WearStrength", 0.0, -1100, -1260)
-        rust_emissive = scalar("RustEmissive", 0.0, -700, 760)
 
-        # Kit atlas detail: dark seams and panels stay darker and bright panels
-        # and hazard stripes stay brighter, so the rust sits on the panel artwork.
-        atlas_boost = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -1300, -900)
-        atlas_boost_level = mel.create_material_expression(mat, unreal.MaterialExpressionConstant, -1450, -760)
-        atlas_boost_level.set_editor_property("r", 2.6)
-        mel.connect_material_expressions(base_color_map, "RGB", atlas_boost, "A")
-        mel.connect_material_expressions(atlas_boost_level, "", atlas_boost, "B")
-        atlas_clamped = mel.create_material_expression(mat, unreal.MaterialExpressionSaturate, -1120, -900)
-        mel.connect_material_expressions(atlas_boost, "", atlas_clamped, "")
-        detail_low = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -1120, -1040)
-        detail_low.set_editor_property("constant", unreal.LinearColor(0.50, 0.50, 0.50, 1.0))
-        detail_high = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -1120, -960)
-        detail_high.set_editor_property("constant", unreal.LinearColor(1.30, 1.30, 1.30, 1.0))
-        atlas_detail = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -900, -980)
-        mel.connect_material_expressions(detail_low, "", atlas_detail, "A")
-        mel.connect_material_expressions(detail_high, "", atlas_detail, "B")
-        mel.connect_material_expressions(atlas_clamped, "", atlas_detail, "Alpha")
-        # RustDetailStrength scales the atlas artwork inside the rust. Clean
-        # panel art such as the tile checker floor can show through too much,
-        # so a floor uses 0 and gets plain mottled rust instead.
-        detail_strength = scalar("RustDetailStrength", 1.0, -1050, -1120)
-        detail_plain = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -1120, -1120)
-        detail_plain.set_editor_property("constant", unreal.LinearColor(1.0, 1.0, 1.0, 1.0))
-        atlas_detail_mix = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -980, -1040)
-        mel.connect_material_expressions(detail_plain, "", atlas_detail_mix, "A")
-        mel.connect_material_expressions(atlas_detail, "", atlas_detail_mix, "B")
-        mel.connect_material_expressions(detail_strength, "", atlas_detail_mix, "Alpha")
-        rust_textured = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -760, -1000)
-        mel.connect_material_expressions(rust_color, "", rust_textured, "A")
-        mel.connect_material_expressions(atlas_detail_mix, "", rust_textured, "B")
-
-        # Rust bloom: a second, smaller noise breaks the rust into bright orange
+        # Rust bloom: a second, smaller noise breaks the rust into lighter brown
         # bloom patches and dark brown areas, so the surface reads as mottled
-        # rust and dirt instead of one flat colour. Both the base colour and the
-        # glow use the bloomed rust, so dark areas stay dark under any lamp.
+        # rust and dirt instead of one flat colour. The base colour uses the
+        # bloomed rust, so dark areas stay dark under any lamp.
         rust_bloom_noise = mel.create_material_expression(mat, unreal.MaterialExpressionNoise, -1850, -900)
         for prop_name, prop_value in (("scale", 0.024), ("quality", 1), ("output_min", 0.0), ("output_max", 1.0),
                                       ("levels", 3), ("level_scale", 2.0), ("turbulence", True)):
@@ -234,7 +201,7 @@ def rebuild_master_material(name, marine):
         mel.connect_material_expressions(bloom_high, "", rust_bloom, "B")
         mel.connect_material_expressions(rust_bloom_noise, "", rust_bloom, "Alpha")
         rust_bloomed = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -640, -1000)
-        mel.connect_material_expressions(rust_textured, "", rust_bloomed, "A")
+        mel.connect_material_expressions(rust_color, "", rust_bloomed, "A")
         mel.connect_material_expressions(rust_bloom, "", rust_bloomed, "B")
 
         rust_noise = mel.create_material_expression(mat, unreal.MaterialExpressionNoise, -1450, -1000)
@@ -259,16 +226,18 @@ def rebuild_master_material(name, marine):
                 wear_noise.set_editor_property(prop_name, prop_value)
             except Exception as error:  # noqa: BLE001
                 warn("noise property %s failed: %s" % (prop_name, error))
-        # Bias and gain the wear noise so only the high patches become dark pits;
-        # the rest of the rust keeps its colour instead of darkening everywhere.
+        # The old dense black pits came from a low wear threshold and a near-black
+        # pit colour (0.86, gain 3.0, pit colour 0.28). The threshold is now high,
+        # the gain low and the pit colour a slightly darker rust (0.62), so only a
+        # few shallow patches remain and the rust keeps its brown colour.
         wear_bias = mel.create_material_expression(mat, unreal.MaterialExpressionSubtract, -1300, -1400)
         wear_bias_level = mel.create_material_expression(mat, unreal.MaterialExpressionConstant, -1450, -1280)
-        wear_bias_level.set_editor_property("r", 0.86)
+        wear_bias_level.set_editor_property("r", 0.90)
         mel.connect_material_expressions(wear_noise, "", wear_bias, "A")
         mel.connect_material_expressions(wear_bias_level, "", wear_bias, "B")
         wear_gain = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -1150, -1400)
         wear_gain_level = mel.create_material_expression(mat, unreal.MaterialExpressionConstant, -1300, -1280)
-        wear_gain_level.set_editor_property("r", 3.0)
+        wear_gain_level.set_editor_property("r", 2.5)
         mel.connect_material_expressions(wear_bias, "", wear_gain, "A")
         mel.connect_material_expressions(wear_gain_level, "", wear_gain, "B")
         wear_clamped = mel.create_material_expression(mat, unreal.MaterialExpressionSaturate, -1000, -1400)
@@ -279,7 +248,7 @@ def rebuild_master_material(name, marine):
         wear_dark = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -700, -560)
         mel.connect_material_expressions(rust_lerp, "", wear_dark, "A")
         wear_dark_level = mel.create_material_expression(mat, unreal.MaterialExpressionConstant, -900, -560)
-        wear_dark_level.set_editor_property("r", 0.28)
+        wear_dark_level.set_editor_property("r", 0.62)
         mel.connect_material_expressions(wear_dark_level, "", wear_dark, "B")
         wear_final = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -250, -320)
         mel.connect_material_expressions(rust_lerp, "", wear_final, "A")
@@ -287,24 +256,11 @@ def rebuild_master_material(name, marine):
         mel.connect_material_expressions(wear_amount, "", wear_final, "Alpha")
         mel.connect_material_property(wear_final, "", unreal.MaterialProperty.MP_BASE_COLOR)
 
-        rust_glow = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -900, 700)
-        mel.connect_material_expressions(rust_bloomed, "", rust_glow, "A")
-        mel.connect_material_expressions(rust_emissive, "", rust_glow, "B")
-        rust_glow_masked = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -700, 700)
-        mel.connect_material_expressions(rust_glow, "", rust_glow_masked, "A")
-        mel.connect_material_expressions(rust_amount, "", rust_glow_masked, "B")
-        glow_full = mel.create_material_expression(mat, unreal.MaterialExpressionConstant, -900, 900)
-        glow_full.set_editor_property("r", 1.0)
-        glow_pit = mel.create_material_expression(mat, unreal.MaterialExpressionConstant, -900, 980)
-        glow_pit.set_editor_property("r", 0.45)
-        glow_damp = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -700, 900)
-        mel.connect_material_expressions(glow_full, "", glow_damp, "A")
-        mel.connect_material_expressions(glow_pit, "", glow_damp, "B")
-        mel.connect_material_expressions(wear_amount, "", glow_damp, "Alpha")
-        emissive_final = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -450, 760)
-        mel.connect_material_expressions(rust_glow_masked, "", emissive_final, "A")
-        mel.connect_material_expressions(glow_damp, "", emissive_final, "B")
-        mel.connect_material_property(emissive_final, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        # Rust has no self-glow. It reads only where the scene lamps light it, so
+        # the emissive output is plain black.
+        emissive_zero = mel.create_material_expression(mat, unreal.MaterialExpressionConstant, -450, 760)
+        emissive_zero.set_editor_property("r", 0.0)
+        mel.connect_material_property(emissive_zero, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 
     # Both masters are used on skeletal, static and instanced static meshes. Rigged
     # enemies and weapons share M_SR_Surface, and without the skeletal-mesh usage flag
