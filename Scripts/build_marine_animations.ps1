@@ -4,9 +4,10 @@
 #   marine_animations_pistol.glb            pistol-only two-hand hold clips
 #   marine_animations_grip.glb              closed finger grip
 #   marine_animations_shared.glb            shared 52-bone skeleton
-#   kubold_rifle.glb                       Kubold rifle and cover clips on the shared skeleton (retarget_kubold_rifle.js)
-# There is no raised-aim cover clip: every cover piece uses the low-ready crouch, and a wall
-# is never aimed or fired over the top.
+#   kubold_rifle.glb                       Kubold rifle and cover clips on the shared skeleton (retarget_kubold_rifle.js), with the rifle hold and closed finger grip
+# Low cover and tall walls the raised hold cannot clear use the low-ready crouch. Tall cover
+# within the raised limit gets the raised standing hold (CoverStanding): the Marine stands at
+# the wall and aims over the rim.
 # Run this after Scripts/generate_marine_animations.ps1 and before the import.
 # Example:
 #   .\Scripts\build_marine_animations.ps1
@@ -107,6 +108,19 @@ Assert-Output $KuboldGlb
 $KuboldTempGlb = Join-Path $OutRoot "kubold_rifle.tmp.glb"
 try {
     Invoke-Js "Kubold rifle holds" (Join-Path $ScriptRoot "edit_weapon_holds.js") @($KuboldGlb, $KuboldTempGlb, "--kubold")
+    Assert-Output $KuboldTempGlb
+    Move-Item -LiteralPath $KuboldTempGlb -Destination $KuboldGlb -Force
+}
+finally {
+    if (Test-Path -LiteralPath $KuboldTempGlb) { Remove-Item -LiteralPath $KuboldTempGlb -Force -ErrorAction SilentlyContinue }
+}
+
+# The Kubold clips carry the retargeted Kubold finger pose, which leaves the fingers
+# straight or spread (bend 3-61 degrees instead of the closed 95-106). Close every finger
+# to the same solved grip as the Meshy clips, so both hands wrap the rifle in normal play.
+$KuboldTempGlb = Join-Path $OutRoot "kubold_rifle.tmp.glb"
+try {
+    Invoke-Js "Kubold closed finger grip" (Join-Path $ScriptRoot "close_hands_on_weapon.js") @($KuboldGlb, $KuboldTempGlb)
     Assert-Output $KuboldTempGlb
     Move-Item -LiteralPath $KuboldTempGlb -Destination $KuboldGlb -Force
 }

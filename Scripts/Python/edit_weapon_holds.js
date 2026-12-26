@@ -3,6 +3,8 @@
 // glTF axes for these clips: +X = character left, +Y = up, +Z = character forward.
 // Run with Bun:
 //   bun edit_weapon_holds.js <input.glb> <output.glb>
+// With --vault the vault clip gets the two-hand rifle hold across the chest; the body,
+// legs and head keep the clip's own vault motion.
 const fs = require('fs');
 
 const compSize = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4};
@@ -46,23 +48,80 @@ const DEFAULT_HOLD = { grip: [-0.05, -0.10, 0.12], d: 0.16 };
 const KUBOLD_HOLDS = {
   Kubold_Rifle_Idle: { grip: [-0.05, -0.18, 0.10], d: 0.16 },
   Kubold_Rifle_WalkFwdLoop: { grip: [-0.05, -0.10, 0.13], d: 0.16 },
-  Kubold_Rifle_RunFwdLoop: { grip: [-0.05, -0.20, 0.12], d: 0.16 },
+  // Run, backpedal run and sprint (upright locomotion): the support hand sits on the fore-end
+  // of the long rifle body. The 0.16 m hold put it on the magazine well in the run (see
+  // WeaponHold_Medium_Rifle_Locomotion.png), and the Kubold arm poses carry the rifle across
+  // the chest, 16 cm left of the facing: the left hand sat about 18 cm off the rifle centre
+  // line. 0.32 m puts the left wrist ahead of the magazine, on the handguard, straight along
+  // the clip forward axis (the default barrel direction along the facing).
+  Kubold_Rifle_RunFwdLoop: { grip: [-0.05, -0.20, 0.12], d: 0.32 },
+  Kubold_Rifle_RunBwdLoop: { grip: [-0.05, -0.20, 0.12], d: 0.32 },
+  // Sprint: the body leans forward and the shoulders sit lower and ahead, so the hold sits
+  // close to the chest (2 cm ahead of the shoulder midpoint) to keep the 0.32 m forward
+  // left-hand target within arm reach: the run grip left the left arm 8.7 cm short and the
+  // 6 cm grip left it 3.0 cm short.
+  Kubold_Rifle_SprintLoop: { grip: [-0.05, -0.18, 0.02], d: 0.32 },
 };
+
+// Raised standing hold at tall cover: the Marine stands at the wall and aims over the rim. The
+// trigger wrist sits raised above the shoulder midpoint, so the top of the weapon
+// clears the 160 cm cover rim by the 12 cm rim clearance rule (TallCoverRimClearance). The
+// weapon points straight ahead with no drop, so the whole weapon stays level over the rim.
+const COVER_STANDING_GRIP = [-0.05, 0.34, 0.12];
+
+// Kubold-raised standing cover clip: cloned from the Kubold rifle idle body, arms re-solved to
+// the raised hold.
+const KUBOLD_COVER_STANDING = { name: 'Kubold_CoverStanding', cloneFrom: 'Kubold_Rifle_Idle', grip: COVER_STANDING_GRIP, d: 0.16 };
 
 // Pistol two-hand hold: the left hand wraps the right hand at the grip instead of
 // supporting a long gun from below. The left wrist sits just ahead of, below and left
 // of the right wrist, and the left hand is the sagittal mirror of the right grip hand
-// so its palm faces the right hand and the fingers wrap around it.
+// so its palm faces the right hand and the fingers wrap around it. The walk, the
+// backward walk and the low cover clip keep the two-hand wrap.
 const PISTOL_LEFT_OFFSET = [0.010, -0.010, 0.020];
 const PISTOL_HAND_L = qnorm([REF_HAND_R[0], -REF_HAND_R[1], -REF_HAND_R[2], REF_HAND_R[3]]);
-// Pistol-only clips: the source clip supplies the body motion, the right-hand grip target
-// matches the clip's long-gun hold so the weapon stays where it was, and the left arm is
-// re-solved into the two-hand pistol wrap.
+// Pistol reference hold: one hand on the grip at chest height, left hand free. The pistol
+// clips leave the left arm down at the side (left wrist target from the shoulder midpoint)
+// instead of wrapping the grip. Pistol_Run is also the sprint clip: the sprint body leans
+// forward and the Heavy armor chest bone sits about 1.4 cm higher above the shoulder
+// midpoint than the Light one, so the grip sits 3 cm higher (up -0.13 instead of -0.16)
+// and the pistol stays in the chest band (>= -20 cm below spine_03) on every armor tier.
+const PISTOL_FREE_LEFT = [0.20, -0.36, 0.06];
 const PISTOL_CLIPS = [
-  { name: 'Pistol_Idle', source: 'Idle', grip: [-0.05, -0.18, 0.10] },
+  { name: 'Pistol_Idle', source: 'Idle', grip: [-0.05, -0.18, 0.10], leftFree: PISTOL_FREE_LEFT },
+  // Pistol walk and backward walk: both hands on the pistol (the wrap above). The Backpedal
+  // body state plays Pistol_Backpedal; the upright run and sprint keep the one-handed hold.
   { name: 'Pistol_Walk', source: 'Walk_Fight_Forward_inplace', grip: [-0.05, -0.10, 0.13] },
-  { name: 'Pistol_Run', source: 'Rifle_Charge_inplace', grip: [-0.05, -0.20, 0.12] },
-  { name: 'Pistol_CoverCrouching', source: 'Crouch_Walk_Left_with_Gun_inplace', grip: [-0.04, -0.04, 0.13] },
+  { name: 'Pistol_Backpedal', source: 'Walk_Backward_with_Gun_inplace', grip: [-0.04, -0.04, 0.13], d: 0.16 },
+  { name: 'Pistol_Run', source: 'Rifle_Charge_inplace', grip: [-0.05, -0.13, 0.12], leftFree: PISTOL_FREE_LEFT },
+  // Pistol low-ready cover: the pistol is too short for the raised standing hold at tall cover,
+  // so it keeps this crouch hold. The grip sits 8.5 cm below the shoulder midpoint (4.5 cm lower
+  // than before) so the top of the pistol stays at least 12 cm under the 160 cm cover rim on
+  // every armor tier with margin.
+  { name: 'Pistol_CoverCrouching', source: 'Crouch_Walk_Left_with_Gun_inplace', grip: [-0.04, -0.085, 0.13] },
+  { name: 'Pistol_CoverStanding', source: 'Combat_Stance', grip: COVER_STANDING_GRIP },
+];
+
+// Shotgun and Sniper reference holds. The weapon follows the line from the right hand to
+// the left hand, so `dir` is the weapon direction [left, up, forward] and the left wrist
+// sits d metres along it from the right wrist.
+// - Shotgun idle and sprint: both hands across the chest, barrel pointing up and to the
+//   left across the body.
+// - Sniper idle and sprint: both hands low across the body, left hand below the right so
+//   the muzzle points toward the deck.
+// Each clip is cloned from its source body clip (the arms are fully re-solved), so one
+// body clip can feed two family holds.
+const FAMILY_HOLD_CLIPS = [
+  { name: 'Shotgun_Idle', cloneFrom: 'Combat_Stance', grip: [-0.11, -0.05, 0.13], dir: [0.90, 0.28, 0.34], d: 0.20 },
+  { name: 'Shotgun_Sprint', cloneFrom: 'Rifle_Charge_inplace', grip: [-0.11, -0.05, 0.13], dir: [0.90, 0.28, 0.34], d: 0.20 },
+  { name: 'Sniper_Idle', cloneFrom: 'Combat_Stance', grip: [-0.12, -0.32, 0.09], dir: [0.82, -0.28, 0.50], d: 0.20 },
+  { name: 'Sniper_Sprint', cloneFrom: 'Rifle_Charge_inplace', grip: [-0.12, -0.32, 0.09], dir: [0.82, -0.28, 0.50], d: 0.20 },
+  // Raised standing hold at tall cover: standing Combat_Stance body, both hands on a level weapon.
+  { name: 'Shotgun_CoverStanding', cloneFrom: 'Combat_Stance', grip: COVER_STANDING_GRIP, d: 0.16 },
+  // The sniper is 120 cm long: the raised hold keeps it level, 2 cm higher and pulled 27 cm
+  // further back than the other holds, so the long forward body stays behind the cover face
+  // (never through the wall) while the top of the weapon clears the rim.
+  { name: 'Sniper_CoverStanding', cloneFrom: 'Combat_Stance', grip: [-0.05, 0.36, -0.15], d: 0.16 },
 ];
 
 function loadGlb(path) {
@@ -204,7 +263,8 @@ function makeHelpers(g) {
 // forward along the barrel. The fingers turn toward the forearm by the amount that keeps
 // the wrist bend at SUPPORT_MAX_WRIST_BEND_DEG or less, so the hand never kinks sideways
 // against the forearm whatever pose the arm solver finds.
-function makeSupportHand(helpers) {
+function makeSupportHand(helpers, barrelDir) {
+  const ideal = norm(barrelDir || [0, 0.10, 1]);
   const rest = helpers.world({}, 'hand_l');
   const fingerWorld = norm(sub(helpers.world({}, 'middle_01_l').pos, rest.pos));
   const knuckle = sub(helpers.world({}, 'index_01_l').pos, helpers.world({}, 'pinky_01_l').pos);
@@ -215,7 +275,6 @@ function makeSupportHand(helpers) {
   const maxBend = SUPPORT_MAX_WRIST_BEND_DEG * Math.PI / 180;
   return (newWrist, newElbow) => {
     const fore = norm(sub(newWrist, newElbow));
-    const ideal = norm([0, 0.10, 1]);
     let f = ideal;
     const bend = Math.acos(Math.max(-1, Math.min(1, dot(ideal, fore))));
     if (bend > maxBend) {
@@ -256,9 +315,20 @@ function sampleChannel(c, t) {
   return a.map((v, i) => v + (b[i] - v) * alpha);
 }
 
+// Vault clip: the Meshy arms leave the fists about 5 cm off the weapon line with the palms
+// up, so the closed fingers curl around air above the rifle. Re-solve both arms to the
+// two-hand rifle hold across the chest (the weapon grip sits at hand_r and the barrel
+// points along the right wrist to the left wrist), the same hold rule as the Shotgun
+// across-the-chest hold. The clip's own body, legs, head and pelvis motion stay; the
+// pelvis is not locked because the clip carries the vault turn.
+const VAULT_HOLD = { grip: [-0.11, -0.06, 0.14], dir: [0.90, -0.22, 0.25], d: 0.20 };
+
 function processAnimation(g, helpers, anim, hold, pistol, lockPelvis) {
   hold = hold || HOLDS[anim.name] || DEFAULT_HOLD;
-  const leftOffset = pistol ? PISTOL_LEFT_OFFSET : [0, -(hold.drop || 0), hold.d];
+  const barrelDir = norm(hold.dir || [0, 0, 1]);
+  const pistolWrap = pistol && !hold.leftFree;
+  const leftOffset = pistolWrap ? PISTOL_LEFT_OFFSET
+    : add(mul(barrelDir, hold.d === undefined ? 0.16 : hold.d), [0, -(hold.drop || 0), 0]);
   const channels = anim.channels.map(ch => {
     const sampler = anim.samplers[ch.sampler];
     return {
@@ -286,7 +356,7 @@ function processAnimation(g, helpers, anim, hold, pistol, lockPelvis) {
   }
   const pelvisIndex = helpers.nm('pelvis');
   const pelvisRestRotation = g.j.nodes[pelvisIndex].rotation || [0, 0, 0, 1];
-  const supportHand = makeSupportHand(helpers);
+  const supportHand = makeSupportHand(helpers, barrelDir);
   let maxShortfallR = 0, maxShortfallL = 0, maxSepError = 0;
   for (let f = 0; f < times.length; f++) {
     const t = times[f];
@@ -304,8 +374,9 @@ function processAnimation(g, helpers, anim, hold, pistol, lockPelvis) {
     const shoulderMid = mul(add(helpers.world(vals, 'upperarm_l').pos, helpers.world(vals, 'upperarm_r').pos), 0.5);
     const targetR = add(shoulderMid, hold.grip);
     const solvedR = helpers.solveArm(vals, 'r', targetR, [-0.45, -1.0, 0.15], REF_HAND_R);
-    const targetL = add(solvedR.wrist, leftOffset);
-    const solvedL = helpers.solveArm(vals, 'l', targetL, [0.45, -1.0, 0.15], pistol ? PISTOL_HAND_L : supportHand);
+    const targetL = hold.leftFree ? add(shoulderMid, hold.leftFree) : add(solvedR.wrist, leftOffset);
+    const solvedL = helpers.solveArm(vals, 'l', targetL, [0.45, -1.0, 0.15],
+      hold.leftFree ? null : (pistolWrap ? PISTOL_HAND_L : supportHand));
     maxShortfallR = Math.max(maxShortfallR, solvedR.shortfall);
     maxShortfallL = Math.max(maxShortfallL, solvedL.shortfall);
     const sep = sub(solvedL.wrist, solvedR.wrist);
@@ -341,12 +412,65 @@ function saveGlb(g, outPath) {
   console.log('wrote', outPath, fs.statSync(outPath).size);
 }
 
+// Deep-copies one clip so another family hold can reuse the same body motion with its own
+// arm solve. Only the six arm rotation outputs get new accessors and buffer space; every
+// other channel stays shared with the source clip.
+function cloneAnimation(g, sourceName) {
+  const j = g.j;
+  const src = (j.animations || []).find(a => a.name === sourceName);
+  if (!src) {
+    console.error('missing clip to clone:', sourceName);
+    process.exit(1);
+  }
+  const pad = (4 - (g.bin.length % 4)) % 4;
+  if (pad) g.bin = Buffer.concat([g.bin, Buffer.alloc(pad, 0)]);
+  const cloned = JSON.parse(JSON.stringify(src));
+  const armNames = new Set(['upperarm_l', 'lowerarm_l', 'hand_l', 'upperarm_r', 'lowerarm_r', 'hand_r']);
+  for (const ch of cloned.channels) {
+    if (ch.target.path !== 'rotation' || !armNames.has(j.nodes[ch.target.node].name)) continue;
+    const sampler = cloned.samplers[ch.sampler];
+    const outAcc = j.accessors[sampler.output];
+    const view = j.bufferViews[outAcc.bufferView];
+    const offset = view.byteOffset || 0;
+    const bytes = Buffer.from(g.bin.slice(offset, offset + view.byteLength));
+    j.bufferViews.push({ buffer: 0, byteOffset: g.bin.length, byteLength: view.byteLength });
+    g.bin = Buffer.concat([g.bin, bytes]);
+    const copy = { ...outAcc, bufferView: j.bufferViews.length - 1 };
+    delete copy.byteOffset;
+    j.accessors.push(copy);
+    sampler.output = j.accessors.length - 1;
+  }
+  j.buffers[0].byteLength = g.bin.length;
+  j.animations.push(cloned);
+  return cloned;
+}
+
 const inPath = process.argv[2], outPath = process.argv[3], third = process.argv[4];
 if (!inPath || !outPath) {
   console.error('usage: bun edit_weapon_holds.js <input.glb> <output.glb> [pistol_output.glb | --kubold]');
   process.exit(1);
 }
 const g = loadGlb(inPath);
+if (third === '--vault') {
+  // Vault clip: re-solve both arms to the vault rifle hold and keep the body motion.
+  const helpers = makeHelpers(g);
+  let edited = 0;
+  for (const anim of g.j.animations || []) {
+    if (!anim.channels.some(ch => ch.target.path === 'rotation'
+      && g.j.nodes[ch.target.node].name === 'hand_r')) {
+      console.error('clip has no hand_r rotation channel:', anim.name, 'in', inPath);
+      process.exit(1);
+    }
+    processAnimation(g, helpers, anim, VAULT_HOLD, false, false);
+    edited++;
+  }
+  if (!edited) {
+    console.error('no animation clips found in', inPath);
+    process.exit(1);
+  }
+  saveGlb(g, outPath);
+  process.exit(0);
+}
 if (third === '--kubold') {
   // Kubold rifle GLB: edit only the idle, walk and run clips and keep every other clip.
   const helpers = makeHelpers(g);
@@ -357,6 +481,11 @@ if (third === '--kubold') {
     processAnimation(g, helpers, anim, hold, false, false);
     edited++;
   }
+  // Raised standing cover hold: clone the Kubold rifle idle body and re-solve the arms.
+  const coverStanding = cloneAnimation(g, KUBOLD_COVER_STANDING.cloneFrom);
+  coverStanding.name = KUBOLD_COVER_STANDING.name;
+  processAnimation(g, helpers, coverStanding, KUBOLD_COVER_STANDING, false, false);
+  edited++;
   if (!edited) {
     console.error('no Kubold rifle hold clips found in', inPath);
     process.exit(1);
@@ -375,8 +504,14 @@ const pistolOutPath = third;
 if (pistolOutPath) {
   const pg = loadGlb(inPath);
   const ph = makeHelpers(pg);
-  console.log('building pistol clips ->', pistolOutPath);
+  console.log('building pistol and reference hold clips ->', pistolOutPath);
   const clips = [];
+  for (const c of FAMILY_HOLD_CLIPS) {
+    const src = cloneAnimation(pg, c.cloneFrom);
+    src.name = c.name;
+    processAnimation(pg, ph, src, c, false);
+    clips.push(src);
+  }
   for (const c of PISTOL_CLIPS) {
     const src = (pg.j.animations || []).find(a => a.name === c.source);
     if (!src) {
@@ -384,7 +519,7 @@ if (pistolOutPath) {
       process.exit(1);
     }
     src.name = c.name;
-    processAnimation(pg, ph, src, { grip: c.grip, d: 0.16 }, true);
+    processAnimation(pg, ph, src, c, true);
     clips.push(src);
   }
   pg.j.animations = clips;
