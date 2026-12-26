@@ -51,6 +51,7 @@
 #include "Tests/SRCoverMotionCheck.h"
 #include "Tests/SRCoverStanceCheck.h"
 #include "Tests/SRStationHandCheck.h"
+#include "Tests/SRStationVaultCheck.h"
 #include "Tests/SRWeaponSelfTest.h"
 #include "Tests/SRWeaponSwitchTest.h"
 #include "Tests/SRWeaponSystemTest.h"
@@ -82,6 +83,7 @@ namespace
 			TEXT("SRStationCoverTest"),
 			TEXT("SRStationLowCoverTest"),
 			TEXT("SRStationHandCheck"),
+			TEXT("SRStationVaultCheck"),
 			TEXT("SRCoverMotionCheck"),
 			TEXT("SRCoverStanceCheck"),
 			TEXT("SRWeaponSwitchTest"),
@@ -276,6 +278,10 @@ void USRTestSessionSubsystem::SpawnServerHarness(UWorld& World)
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRStationHandCheck")))
 	{
 		Spawn(ASRStationHandCheck::StaticClass(), TEXT("Station hand check harness spawned."));
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SRStationVaultCheck")))
+	{
+		Spawn(ASRStationVaultCheck::StaticClass(), TEXT("Station vault live check harness spawned."));
 	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRCoverMotionCheck")))
 	{
