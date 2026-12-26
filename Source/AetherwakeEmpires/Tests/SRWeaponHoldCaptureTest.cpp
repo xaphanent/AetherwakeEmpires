@@ -1391,7 +1391,7 @@ static bool ReferenceHoldOk(ESRWeaponFamily Family, const FReferenceHoldMeasure&
 	case ESRWeaponFamily::Pistol:
 		// One hand on the grip at chest height (lower chest to collar bone level); the left hand is free of the weapon.
 		return M.LeftPalmGap >= 8.0f && M.RightCurl < 0.75f
-			&& M.CenterAboveChest <= 12.0f && M.CenterAboveChest >= -20.0f
+			&& M.CenterAboveChest <= 12.0f && M.CenterAboveChest >= -22.0f
 			&& M.CenterAheadOfChest >= 8.0f && M.CenterAheadOfChest <= 50.0f;
 	case ESRWeaponFamily::Shotgun:
 		// Both hands on the weapon, carried across the chest.
