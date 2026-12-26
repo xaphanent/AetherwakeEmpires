@@ -272,16 +272,6 @@ void ASRStationLowCoverTest::SetupCaptureCamera(APlayerController* PC, int32 Sho
 	{
 		return;
 	}
-	if (ShotIndex == 0)
-	{
-		// Normal play camera on the Marine.
-		PC->SetViewTarget(Marine.Get());
-		if (CaptureLight)
-		{
-			CaptureLight->SetVisibility(false);
-		}
-		return;
-	}
 	if (!CaptureCamera)
 	{
 		FActorSpawnParameters Params;
@@ -292,6 +282,7 @@ void ASRStationLowCoverTest::SetupCaptureCamera(APlayerController* PC, int32 Sho
 	{
 		return;
 	}
+	// Focus on the low-ready rifle in the hands.
 	FVector Focus = Marine->GetActorLocation() + FVector(0.0f, 0.0f, 22.0f);
 	const FBox WeaponBounds = StationLowCoverWeaponBounds(Marine->GetEquippedWeapon());
 	if (WeaponBounds.IsValid)
@@ -299,7 +290,44 @@ void ASRStationLowCoverTest::SetupCaptureCamera(APlayerController* PC, int32 Sho
 		Focus = WeaponBounds.GetCenter();
 	}
 	FVector CamPos;
-	if (ShotIndex == 1)
+	float Fov = 42.0f;
+	float LightScale = 0.0007f;
+	if (ShotIndex == 0)
+	{
+		// Play-style third-person view: like the normal play camera behind the Marine's right
+		// shoulder, but raised and closer so the crouch, the low cover and the lit floor fill
+		// the frame instead of the room wall behind the Marine.
+		const FVector Anchor = Marine->GetActorLocation() + FVector(0.0f, 0.0f, 30.0f);
+		CamPos = Anchor - Marine->GetActorForwardVector() * 190.0f
+			+ Marine->GetActorRightVector() * 70.0f + FVector(0.0f, 0.0f, 90.0f);
+		const FVector CoverTop = LowCover->GetCoverOrigin() + FVector(0.0f, 0.0f, LowCover->CoverHeight);
+		Focus = FMath::Lerp(Focus, CoverTop, 0.25f);
+		Fov = 75.0f;
+		// Softer light than the close views: the room wall stands just past the low cover.
+		LightScale = 0.00015f;
+		// Pull the camera in front of the room wall behind the Marine.
+		const float WantDist = FVector::Dist(Focus, CamPos);
+		if (WantDist < KINDA_SMALL_NUMBER)
+		{
+			return;
+		}
+		const FVector CamDir = (CamPos - Focus) / WantDist;
+		const float MinDist = 45.0f;
+		float CamDist = WantDist;
+		FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(SRStationLowCoverCam), false, Marine.Get());
+		if (const ASRWeaponBase* Weapon = Marine->GetEquippedWeapon())
+		{
+			QueryParams.AddIgnoredActor(Weapon);
+		}
+		QueryParams.AddIgnoredActor(LowCover.Get());
+		FHitResult Hit;
+		if (GetWorld()->LineTraceSingleByChannel(Hit, Focus + CamDir * MinDist, CamPos, ECC_Visibility, QueryParams))
+		{
+			CamDist = FMath::Clamp(FVector::Dist(Focus, Hit.Location) * 0.85f, MinDist, WantDist);
+		}
+		CamPos = Focus + CamDir * CamDist;
+	}
+	else if (ShotIndex == 1)
 	{
 		// Side view from the Marine's right: the crouch behind the low-cover piece and the
 		// low-ready rifle in profile.
@@ -313,7 +341,7 @@ void ASRStationLowCoverTest::SetupCaptureCamera(APlayerController* PC, int32 Sho
 		CamPos = Focus - Marine->GetActorForwardVector() * 235.0f - Marine->GetActorRightVector() * 150.0f + FVector(0.0f, 0.0f, 150.0f);
 	}
 	CaptureCamera->SetActorLocationAndRotation(CamPos, (Focus - CamPos).Rotation());
-	CaptureCamera->GetCameraComponent()->SetFieldOfView(42.0f);
+	CaptureCamera->GetCameraComponent()->SetFieldOfView(Fov);
 	if (!CaptureLight)
 	{
 		CaptureLight = NewObject<UPointLightComponent>(this, TEXT("StationLowCoverCaptureLight"));
@@ -328,7 +356,7 @@ void ASRStationLowCoverTest::SetupCaptureCamera(APlayerController* PC, int32 Sho
 	{
 		const float Dist = FVector::Dist(Focus, CamPos);
 		CaptureLight->SetWorldLocation(CamPos + FVector(0.0f, 0.0f, 6.0f));
-		CaptureLight->SetIntensity(0.0007f * Dist * Dist);
+		CaptureLight->SetIntensity(LightScale * Dist * Dist);
 		CaptureLight->SetVisibility(true);
 	}
 	PC->SetViewTarget(CaptureCamera);

@@ -20,8 +20,8 @@ class UPointLightComponent;
  * rotation), presses the real cover key (Space) and checks that the Marine is in that low-cover
  * piece, crouched for cover, holds the low-ready crouch body animation and the low-ready weapon
  * pose in the right hand. In a windowed run it also saves frames of the crouch behind the low
- * cover: Saved/StationLowCover_Play.png (play camera), _Side.png (side view) and _Back.png
- * (three-quarter rear view from the room side). Writes Saved/StationLowCoverReport.txt.
+ * cover: Saved/StationLowCover_Play.png (play-style third-person view), _Side.png (side view)
+ * and _Back.png (three-quarter rear view from the room side). Writes Saved/StationLowCoverReport.txt.
  */
 UCLASS()
 class AETHERWAKEEMPIRES_API ASRStationLowCoverTest : public AActor
