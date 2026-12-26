@@ -1893,20 +1893,25 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetDerelictSurfaceTint(int32 Inde
 	// collision floor top shows through the seams between the floor panels; a brighter
 	// seam read as light tile grout lines that made the whole floor look like clean
 	// tiles, so the seam is the same dark dirty steel as the panels.
+	// The room wall collision boxes stand 1 cm in front of the 18 cm wall panels, so
+	// their face is the visible room wall. The wall row matches the wall and door-frame
+	// panels (GetGrimeKitMaterial role 2): warm dirty steel, matte, rust over most of
+	// the surface, so the room walls read dirty and not pale steel.
 	static const FLinearColor SurfaceColors[] = {
 		FLinearColor(0.06f, 0.057f, 0.055f),  // dark dirty steel floor
 		FLinearColor(0.36f, 0.38f, 0.41f),  // steel ceiling
-		FLinearColor(0.42f, 0.44f, 0.47f),  // steel wall
+		FLinearColor(0.13f, 0.115f, 0.095f), // dirty rusty wall
 		FLinearColor(0.34f, 0.36f, 0.38f)   // steel cover
 	};
-	// The floor, wall and ceiling rows follow the kit panels: less rust and fewer wear pits
-	// so the bare steel shows. The cover row (index 3) keeps its checked 0.38 rust value
-	// (SRStationCoverRecord.h MatchesStationCoverTint). Rust is a plain dull brown with no
-	// self-glow and no atlas detail.
-	static const float SurfaceRustStrength[] = { 0.42f, 0.26f, 0.24f, 0.38f };
-	static const float SurfaceWearStrength[] = { 0.70f, 0.45f, 0.40f, 1.0f };
-	static const float SurfaceMetallic[] = { 0.20f, 0.72f, 0.72f, 0.65f };
-	static const float SurfaceRoughness[] = { 0.78f, 0.50f, 0.50f, 0.55f };
+	// The floor row follows the floor panels. The wall row follows the wall panels.
+	// The ceiling keeps less rust and the brushed steel look. The cover row (index 3)
+	// keeps its checked 0.38 rust value (SRStationCoverRecord.h
+	// MatchesStationCoverTint). Rust is a plain dull brown with no self-glow and no
+	// atlas detail.
+	static const float SurfaceRustStrength[] = { 0.42f, 0.26f, 0.62f, 0.38f };
+	static const float SurfaceWearStrength[] = { 0.70f, 0.45f, 0.62f, 1.0f };
+	static const float SurfaceMetallic[] = { 0.20f, 0.72f, 0.22f, 0.65f };
+	static const float SurfaceRoughness[] = { 0.78f, 0.50f, 0.78f, 0.55f };
 	if (Index < 0 || Index >= UE_ARRAY_COUNT(SurfaceColors))
 	{
 		return nullptr;
@@ -2060,23 +2065,28 @@ UMaterialInstanceDynamic* ASRStationGenerator::GetGrimeKitMaterial(UMaterialInte
 	// atlas mix, matte (metallic 0.22, roughness 0.78), with rust over most of the surface
 	// (0.62 and 0.60) and shallow wear (0.62 and 0.60), so they read rusty and dirty like the
 	// floor. Corporate stations do not use this material; their kit keeps the clean surface.
+	// The 12-25 lighting capture then showed the room wall and door-frame panels (role 2) as
+	// pale posts and a pale back wall in the corridor and Cargo views. Those panels now join
+	// the matte rusty group: warm dirty steel base, no atlas mix, rust over most of the
+	// surface, shallow wear, matte finish, like the corridor kit and the room shells. The
+	// ceiling panels (role 1) keep the brushed steel look.
 	static const FLinearColor KitColors[] = {
 		FLinearColor(0.06f, 0.057f, 0.055f),  // dark dirty steel floor panels
 		FLinearColor(0.18f, 0.19f, 0.21f),  // steel ceiling panels
-		FLinearColor(0.21f, 0.22f, 0.24f),  // steel wall panels
+		FLinearColor(0.13f, 0.115f, 0.095f), // dirty rusty wall and door-frame panels
 		FLinearColor(0.11f, 0.09f, 0.07f),  // dirty rusty steel corridor kit
 		FLinearColor(0.14f, 0.115f, 0.09f)  // dirty rusty room shells and cargo bay
 	};
-	static const float KitTextureStrength[] = { 0.0f, 0.12f, 0.12f, 0.0f, 0.0f };
+	static const float KitTextureStrength[] = { 0.0f, 0.12f, 0.0f, 0.0f, 0.0f };
 	// The room floor takes the most direct light from the lamps, so it gets a dark
 	// matte dirty steel base and more rust than the other roles, which keep the
 	// brushed steel look. Rust spots and wear pits cover part of the walls so the
-	// bare steel shows between them. The corridor kit and the room shells and cargo
-	// bay sit in the same matte rusty group as the floor.
-	static const float KitRustStrength[] = { 0.42f, 0.26f, 0.24f, 0.62f, 0.60f };
-	static const float KitWearStrength[] = { 0.70f, 0.45f, 0.40f, 0.62f, 0.60f };
-	static const float KitMetallic[] = { 0.20f, 0.72f, 0.72f, 0.22f, 0.22f };
-	static const float KitRoughness[] = { 0.78f, 0.50f, 0.50f, 0.78f, 0.78f };
+	// bare steel shows between them. The wall panels, corridor kit and room shells
+	// and cargo bay sit in the same matte rusty group as the floor.
+	static const float KitRustStrength[] = { 0.42f, 0.26f, 0.62f, 0.62f, 0.60f };
+	static const float KitWearStrength[] = { 0.70f, 0.45f, 0.62f, 0.62f, 0.60f };
+	static const float KitMetallic[] = { 0.20f, 0.72f, 0.22f, 0.22f, 0.22f };
+	static const float KitRoughness[] = { 0.78f, 0.50f, 0.78f, 0.78f, 0.78f };
 	const int32 RoleIndex = FMath::Clamp(SurfaceRole, 0, 4);
 	// Steel brushed metal: moderately metallic and not mirror smooth, so the coloured
 	// lamps light the steel and the rust spots stay matte patches on top of it.
