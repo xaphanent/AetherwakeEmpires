@@ -995,8 +995,9 @@ wrist along `dir` for `d = 0.20` m (Shotgun `dir [0.90, 0.28, 0.34]`, Sniper
 with the muzzle toward the deck. The Kubold rifle run, backpedal and sprint clips use the
 0.32 m fore-end hold (`d = 0.32`). The clips were rebuilt and re-imported.
 
-A windowed rerun on 12-25 with the current code (`Scripts/run_weapon_hold_capture.ps1`,
-all three tiers) passed every tier, each with **PASS (112 checks, 0 failed)**:
+A windowed rerun on 12-26 with the current code (`Scripts/run_weapon_hold_capture.ps1`,
+all three tiers; Light rerun again at 03:41) passed every tier, each with **PASS (112
+checks, 0 failed)**:
 
 | Tier | Preset | Report | Result |
 | --- | --- | --- | --- |
@@ -1004,9 +1005,9 @@ all three tiers) passed every tier, each with **PASS (112 checks, 0 failed)**:
 | Medium | `line_marine` | `Saved/WeaponHoldCapture_MediumReport.txt` | PASS (112 checks, 0 failed) |
 | Heavy | `siege_breaker` | `Saved/WeaponHoldCapture_HeavyReport.txt` | PASS (112 checks, 0 failed) |
 
-The nine reference-hold checks pass on every tier. Pistol sprint chest height: -15.2 cm
-Light, -17.3 cm Medium, -18.0 cm Heavy (limit -20 cm or higher). Rifle support-hand gap:
-walk 2.84 cm on every tier; run 2.38 cm Light, 2.45 cm Medium, 2.43 cm Heavy (limit
+The nine reference-hold checks pass on every tier. Pistol sprint chest height: -11.2 cm
+Light, -13.2 cm Medium, -14.0 cm Heavy (limit -20 cm or higher). Rifle support-hand gap:
+walk 2.84 cm on every tier; run 2.45 cm Light, 2.41 cm Medium, 2.43 cm Heavy (limit
 4.5 cm).
 
 Crouch backward clip split and Boss/MiniBoss hold targets (12-26). The clip capture failed
@@ -1024,24 +1025,25 @@ about 0.89), and both hands sit 3 cm (Boss) and 4 cm (MiniBoss) closer to the bo
 arm reaches in `Crouch_and_Step_Back` (miss 0.00 both, bendL 39 and 34); the earlier 10 cm
 gap fell 3.66 and 5.14 cm short. Result: build Succeeded; clip capture PASS (88 checks, 0
 failed), pistol palm gap 1.38 cm, Trooper aim 1.00, Raider aim 0.98; weapon hold capture
-Medium PASS (112 checks, 0 failed), Sniper crouching cover checks unchanged.
+PASS on all three tiers (112 checks, 0 failed each), Sniper crouching cover checks
+unchanged.
 
 Medium new numbers (latest Medium rerun, saved in
 `Saved/WeaponHoldCapture_MediumReport.txt`):
 
-- Pistol idle: left palm gap 24.6 cm, centre 17.6 cm below the chest bone, 15.4 cm ahead,
+- Pistol idle: left palm gap 24.6 cm, centre 17.6 cm below the chest bone, 15.3 cm ahead,
   forward dot 1.00, left curl 0.05, right curl 0.09.
 - Pistol walk and run: walk left palm gap 0.00 cm (both hands on the pistol), run left palm
-  gap 25.08 cm (left hand off the weapon), left curl 0.05, right curl 0.09.
-- Pistol sprint: left palm gap 25.2 cm, centre 17.3 cm below the chest bone, 25.2 cm ahead,
+  gap 27.29 cm (left hand off the weapon), left curl 0.05, right curl 0.09.
+- Pistol sprint: left palm gap 27.4 cm, centre 13.2 cm below the chest bone, 25.6 cm ahead,
   forward dot 1.00.
-- Rifle: grip gap 0.01, palm gap 2.51 cm, hand separation 16.00 cm; walk support gap 2.84 cm,
-  run support gap 2.45 cm, left curl 0.05.
+- Rifle: grip gap 0.00, palm gap 2.51 cm, hand separation 16.00 cm; walk support gap 2.84 cm,
+  run support gap 2.41 cm, left curl 0.05.
 - Shotgun idle: left palm gap 0.0 cm, centre 6.8 cm below the chest bone, 18.3 cm ahead,
-  forward dot 0.37, muzzle down 0.24; sprint: 6.2 cm below, 23.7 cm ahead, forward dot 0.31,
+  forward dot 0.37, muzzle down 0.24; sprint: 6.1 cm below, 23.6 cm ahead, forward dot 0.31,
   muzzle down 0.25.
 - Sniper idle: left palm gap 0.0 cm, centre 48.9 cm below the chest bone, 23.0 cm ahead,
-  forward dot 0.47, muzzle down -0.33; sprint: 50.0 cm below, 27.7 cm ahead, forward dot
+  forward dot 0.47, muzzle down -0.33; sprint: 50.1 cm below, 27.7 cm ahead, forward dot
   0.42, muzzle down -0.37.
 
 Pistol hold numbers from the 78-check run:
@@ -1128,20 +1130,20 @@ The cover stance check (`Saved/CoverStanceReport.txt`): **PASS (39 checks, 0 fai
 - `Cover_Wall_D` (220 cm): unchanged low-ready crouch, label `LOW COVER`, weapon behind the face
   and below the rim, fire blocked at rest and with the aim key held.
 
-The weapon hold capture, Heavy tier (`Saved/WeaponHoldCapture_HeavyReport.txt`, 09:32 run on the
-current build): **PASS (112 checks, 0 failed)**. At `Cover_High_B` the three long guns hold the
+The weapon hold capture, Heavy tier (`Saved/WeaponHoldCapture_HeavyReport.txt`, 12-26 run on
+the current build): **PASS (112 checks, 0 failed)**. At `Cover_High_B` the three long guns hold the
 raised standing hold and a real trigger tap fires one round over the rim without a lean; the
 pistol holds the low-ready crouch under the rim and the real trigger tap stays blocked (ammo
 unchanged):
 
 | Family | Pose | Rim rule | Worst weapon top | Slab gap | Fire | Ammo |
 | --- | --- | --- | --- | --- | --- | --- |
-| Pistol | `Cover_Crouching_Pistol` | 15.1 cm under the rim | 144.9 cm | 58.5 cm | blocked | 15/15 |
+| Pistol | `Cover_Crouching_Pistol` | 15.1 cm under the rim | 144.8 cm | 58.5 cm | blocked | 15/15 |
 | Rifle | `Cover_Standing_Rifle` | 27.6 cm over the rim | 187.6 cm | 41.0 cm | open | 29/30 |
 | Shotgun | `Cover_Standing_Shotgun` | 23.7 cm over the rim | 183.7 cm | 14.8 cm | open | 5/6 |
 | Sniper | `Cover_Standing_Sniper` | 28.2 cm over the rim | 188.2 cm | 6.7 cm | open | 7/8 |
 
-The Light and Medium reruns on 12-25 also give **PASS (112 checks, 0 failed)**
+The Light and Medium runs on 12-26 also give **PASS (112 checks, 0 failed)**
 (`Saved/WeaponHoldCapture_LightReport.txt`, `Saved/WeaponHoldCapture_MediumReport.txt`). Pistol
 under-rim clearance at `Cover_High_B`: Light 13.1 cm and Medium 16.1 cm (Heavy 15.1 cm). Raised
 hold rim clearance over the rim: Light 27.6 / 24.0 / 25.6 cm and Medium 27.6 / 21.7 / 25.6 cm
