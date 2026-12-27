@@ -75,17 +75,16 @@ namespace SRWeaponMountHelper
     case ESREnemyArchetype::AlienBoss:
     {
       // Boss arm reach from the shoulder is about 62 cm, and the belly armour reaches to
-      // about 60 cm ahead of the actor axis. Keep the hands inside the reach limit in every
-      // clip (the crouched left shoulder sits about 3.7 cm back) and move the weapon forward
-      // on the grip so the 140 cm rifle rear clears the torso and shoulder armor: at fraction
-      // 0.56 the rear sits ahead of the effective grip, so the rear is in front of the chest
-      // and shoulder in the hold and in every clip pose.
+      // about 60 cm ahead of the actor axis. Keep the 0.56 grip fraction so the 140 cm rifle
+      // rear stays well ahead of the shoulder and arm armor in Crouch_and_Step_Back and the
+      // other clips. The hand targets sit forward and left so both arms reach the stock and
+      // the hands stay in contact with it under the +-10 cm shoulder/arm band.
       Hold.bValid = true;
       // The left hand sits 6 cm ahead of, 3 cm left of and 1 cm below the right hand, so the
       // hand line is 6.8 cm long and points along the facing (forward dot about 0.89); the
       // hold capture needs the hand line over 6 cm and aligned with the weapon.
-      Hold.RightHandOffset = FVector(41.0f, 5.5f, 2.0f);
-      Hold.LeftHandOffset = FVector(47.0f, 2.5f, 1.0f);
+      Hold.RightHandOffset = FVector(50.5f, 0.5f, 2.0f);
+      Hold.LeftHandOffset = FVector(56.0f, -2.5f, 1.0f);
       Hold.GripBehindCenterFraction = 0.56f;
       break;
     }
@@ -248,18 +247,17 @@ namespace SRWeaponMountHelper
     if (!bFacingAim && !LeftBone.IsNone() && Mesh->GetBoneIndex(LeftBone) != INDEX_NONE)
     {
       const FVector LeftHandWorld = Mesh->GetSocketLocation(LeftBone);
-      // The Pistol barrel always aims along the holder's level forward and never along the
-      // line to the left hand: the left hand is free in the idle and run holds, and wraps
-      // the right hand at the grip in the walk holds (Pistol_Walk, Pistol_Backpedal).
-      // Shotgun and Sniper keep their reference carry in a sprint too: the shotgun across
-      // the chest and the sniper low across the body with the muzzle toward the deck. Their
-      // barrel follows the hand line in the sprint pose instead of the level forward aim
-      // that the Rifle and the enemy rigs use.
+      // The Pistol always aims along the holder's level forward: both hands hold the grip
+      // in the Weaver stance, so there is no barrel support hand and the short hand line
+      // must not steer the barrel like a rifle. Shotgun and Sniper keep their reference
+      // carry in a sprint too: the shotgun across the chest and the sniper low across the
+      // body with the muzzle toward the deck. Their barrel follows the hand line in the
+      // sprint pose instead of the level forward aim that the Rifle and the enemy rigs use.
       const ESRWeaponFamily Family = Weapon->GetStats().WeaponFamily;
-      const bool bPistolOneHand = !EnemyHolder && Family == ESRWeaponFamily::Pistol;
+      const bool bPistolForwardAim = Family == ESRWeaponFamily::Pistol;
       const bool bHandLineSprint = !EnemyHolder && Pose == ESRWeaponHeldPose::LocomotionSprint
         && (Family == ESRWeaponFamily::Shotgun || Family == ESRWeaponFamily::Sniper);
-      const FVector AimLeftHand = bPistolOneHand
+      const FVector AimLeftHand = bPistolForwardAim
         ? ResolveAimLeftHand(ESRWeaponHeldPose::LocomotionRun, RightHandWorld, LeftHandWorld, HolderForward, Up)
         : (bHandLineSprint ? LeftHandWorld
           : ResolveAimLeftHand(Pose, RightHandWorld, LeftHandWorld, HolderForward, Up));

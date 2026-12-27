@@ -3,6 +3,7 @@
 #include "Tests/SRTestInput.h"
 #include "Tests/SRTestMarineCharacter.h"
 #include "Tests/SRWeaponTorsoGap.h"
+#include "Tests/SRWeaponHandContact.h"
 
 #include "AI/SREnemyCharacter.h"
 #include "AetherwakeEmpires.h"
@@ -565,6 +566,9 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 	{
 	case 0:
 	{
+		// Normal play while the T key spawns: no damage aid here. If the Marine dies
+		// during the spawn sequence, the T key stops spawning and the check below must
+		// report that honestly.
 		if (bEnemyKeyDown && TotalTime >= EnemyKeyReleaseTime)
 		{
 			SRTestInput::SendKey(PC, EKeys::T, false);
@@ -595,17 +599,50 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 			break;
 		}
 		Enemies.Reset();
+		TArray<int32> ArchetypeCounts;
+		ArchetypeCounts.Init(0, LabelCount);
 		for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
 		{
 			Enemies.Add(*It);
+			const int32 Archetype = static_cast<int32>(It->GetEnemyArchetype());
+			if (Archetype >= 0 && Archetype < LabelCount)
+			{
+				++ArchetypeCounts[Archetype];
+			}
 		}
 		Enemies.Sort([](const TWeakObjectPtr<ASREnemyCharacter>& A, const TWeakObjectPtr<ASREnemyCharacter>& B)
 		{
 			return A.IsValid() && B.IsValid()
 				&& static_cast<int32>(A->GetEnemyArchetype()) < static_cast<int32>(B->GetEnemyArchetype());
 		});
-		Check(Enemies.Num() == SpawnPresses, TEXT("T key spawns the station enemies in normal play"),
-			FString::Printf(TEXT("spawned=%d presses=%d"), Enemies.Num(), SpawnPresses));
+		int32 DistinctArchetypes = 0;
+		for (const int32 Count : ArchetypeCounts)
+		{
+			DistinctArchetypes += Count > 0 ? 1 : 0;
+		}
+		const int32 ExpectedArchetypes = FMath::Min(SpawnPresses, LabelCount);
+		const bool bBossSpawned = SpawnPresses < LabelCount
+			|| ArchetypeCounts[static_cast<int32>(ESREnemyArchetype::AlienBoss)] > 0;
+		const bool bMarineAlive = Marine.IsValid() && Marine->IsAlive();
+		Check(Enemies.Num() == SpawnPresses && DistinctArchetypes == ExpectedArchetypes && bBossSpawned,
+			TEXT("T key spawns the station enemies in normal play"),
+			FString::Printf(TEXT("spawned=%d presses=%d archetypes=%d/%d boss=%d marineAlive=%d marineHealth=%.0f"),
+				Enemies.Num(), SpawnPresses, DistinctArchetypes, ExpectedArchetypes,
+				ArchetypeCounts[static_cast<int32>(ESREnemyArchetype::AlienBoss)],
+				bMarineAlive ? 1 : 0, Marine.IsValid() ? Marine->GetHealth() : 0.0f));
+		// Capture aid starts after the spawn check: keep the Marine and the spawned enemies
+		// undamaged only while the hand frames are taken.
+		if (Marine.IsValid())
+		{
+			Marine->SetCanBeDamaged(false);
+		}
+		for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : Enemies)
+		{
+			if (ASREnemyCharacter* Enemy = EnemyPtr.Get())
+			{
+				Enemy->SetCanBeDamaged(false);
+			}
+		}
 		for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : Enemies)
 		{
 			if (const ASREnemyCharacter* Enemy = EnemyPtr.Get())
@@ -691,12 +728,16 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 		if (Enemy->GetEnemyArchetype() == ESREnemyArchetype::AlienBoss || Enemy->GetEnemyArchetype() == ESREnemyArchetype::AlienMiniBoss)
 		{
 			const SRWeaponTorsoGap::FWeaponTorsoGap TorsoGap = SRWeaponTorsoGap::Measure(Enemy);
-			Check(TorsoGap.Torso.bValid && TorsoGap.Torso.GapCm > 0.0f,
+			Check(SRWeaponTorsoGap::bClear(TorsoGap.Torso),
 				FString::Printf(TEXT("%s weapon rear stays clear of the torso (%s view)"), Label, EnemyView == 0 ? TEXT("front") : TEXT("side")),
 				SRWeaponTorsoGap::Text(TorsoGap));
-			Check(TorsoGap.ShoulderArm.bValid && TorsoGap.ShoulderArm.GapCm > 0.0f,
+			Check(SRWeaponTorsoGap::bClear(TorsoGap.ShoulderArm),
 				FString::Printf(TEXT("%s weapon rear stays clear of the shoulder and arm armor (%s view)"), Label, EnemyView == 0 ? TEXT("front") : TEXT("side")),
 				SRWeaponTorsoGap::TextShoulderArm(TorsoGap));
+			const SRWeaponHandContact::FContact HandContact = SRWeaponHandContact::Measure(Enemy);
+			Check(SRWeaponHandContact::bContact(HandContact),
+				FString::Printf(TEXT("%s hands stay in contact with the stock (%s view)"), Label, EnemyView == 0 ? TEXT("front") : TEXT("side")),
+				SRWeaponHandContact::Text(HandContact));
 			LogStep(TEXT("torso gap"), FString::Printf(TEXT("%s view=%s %s %s"), Label, EnemyView == 0 ? TEXT("front-right") : TEXT("right side"), *SRWeaponTorsoGap::Text(TorsoGap), *SRWeaponTorsoGap::TextShoulderArm(TorsoGap)));
 		}
 		EnemyShotFile = FString::Printf(TEXT("StationEnemyHand_%s_%s.png"), Label, EnemyView == 0 ? TEXT("Front") : TEXT("Side"));

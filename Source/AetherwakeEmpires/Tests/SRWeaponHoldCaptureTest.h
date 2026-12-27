@@ -60,14 +60,14 @@ struct FHoldReach
 /**
  * Live held-weapon pose capture for the four weapon families on the Marine armor tier that
  * the command line preset selects (Light, Medium or Heavy). Starts with -SRWeaponHoldCapture
- * on L_CoverTest. Moves the Marine on the open floor (walk, run, sprint), enters the high wall
- * Cover_High_B and low cover (low-ready crouch) and the tall wall Cover_Wall_D (low-ready crouch
- * stand-back), leans out of the tall wall with real aim and strafe input to check that the shot
+ * on L_CoverTest. Moves the Marine on the open floor (walk, run, sprint), enters the medium
+ * wall Cover_High_F and low cover (low-ready crouch) and the tall wall Cover_Wall_D (low-ready
+ * crouch stand-back), leans out of the tall wall with real aim and strafe input to check that the shot
  * fires past the edge, and saves six frames per family tagged with the tier:
  * Saved/WeaponHold_<Tier>_<Family>_Idle.png, _Locomotion.png, _Sprint.png, _HighCover.png,
  * _CoverCrouching.png and _TallCover.png, plus _IdleFront.png and _IdleSide.png for the
  * Pistol, Shotgun and Sniper. The standing hold of the Pistol, Shotgun and Sniper
- * families is checked against its reference hold (pistol one-handed at chest height, shotgun
+ * families is checked against its reference hold (pistol Weaver two-handed at chest height, shotgun
  * two-handed across the chest, sniper low across the body); the Rifle keeps the shared
  * two-hand shoulder-line hold. Then saves one line-up frame and two closeup frames
  * (front and right side) per enemy rig: Saved/EnemyHold_AlienRobot_Pirate.png,
@@ -168,6 +168,8 @@ protected:
 	void Check(bool bCondition, const FString& Step, const FString& Detail);
 	void LogStep(const FString& Step, const FString& Detail);
 	void Finish();
+	void CheckBulkyWeaponHold(const ASREnemyCharacter* Enemy, const FString& Label, const FString& Where, const FString& Suffix);
+	void CheckArmStructure(const USkeletalMeshComponent* Mesh, const FString& Label, const FString& Where);
 	void TickClipShowcase(float DeltaSeconds);
 	void TickClipFiring(float DeltaSeconds);
 	void FinishClipShowcase();
@@ -225,7 +227,7 @@ protected:
 	float RunSupportGap = 0.0f;
 	float RunFingerCurl = 0.0f;
 	float RunRightFingerCurl = 0.0f;
-	/** Smallest left-palm distance to the weapon box during walk and run (pistol one-hand check). */
+	/** Smallest left-palm distance to the weapon box during walk and run (pistol Weaver two-hand check). */
 	float WalkLeftOffMin = 1000.0f;
 	float RunLeftOffMin = 1000.0f;
 	/** Time the locomotion step has held the Run body state (run hold samples wait 0.12 s). */
@@ -240,6 +242,7 @@ protected:
 	bool bLocomotionAimReleased = false;
 	bool bWalkHandSampled = false;
 	bool bRunHandSampled = false;
+	bool bWalkArmChecked = false;
 	float SprintMinAimDot = 1.0f;
 	float SprintMaxAbsPitch = 0.0f;
 	bool bLocomotionAimSampled = false;

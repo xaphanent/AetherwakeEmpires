@@ -1,6 +1,7 @@
 #include "AI/SREnemyCharacter.h"
 
 #include "AI/SRUtilityBrainComponent.h"
+#include "Animation/SRArmIK.h"
 #include "AI/SRUtilityProfile.h"
 #include "AetherwakeEmpires.h"
 #include "Animation/AnimInstance.h"
@@ -32,143 +33,16 @@ void USREnemySkeletalMeshComponent::FinalizeBoneTransform()
 {
 	// The editable component-space buffer holds the freshly evaluated animation pose here and
 	// becomes the pose used for rendering, sockets and attachments when the super call flips it.
-	ApplyHoldOverrideToPose();
+	ApplyArmIKToPose();
 	Super::FinalizeBoneTransform();
 }
 
-void USREnemySkeletalMeshComponent::ApplyHoldOverrideToPose()
+void USREnemySkeletalMeshComponent::ApplyArmIKToPose()
 {
-	if (!HoldOverride.bValid || !GetOwner() || !GetSkeletalMeshAsset())
-	{
-		return;
-	}
-	static const FName UpperR(TEXT("upperarm_r"));
-	static const FName LowerR(TEXT("lowerarm_r"));
-	static const FName HandR(TEXT("hand_r"));
-	static const FName UpperL(TEXT("upperarm_l"));
-	static const FName LowerL(TEXT("lowerarm_l"));
-	static const FName HandL(TEXT("hand_l"));
-	const int32 UpperRIndex = GetBoneIndex(UpperR);
-	const int32 LowerRIndex = GetBoneIndex(LowerR);
-	const int32 HandRIndex = GetBoneIndex(HandR);
-	const int32 UpperLIndex = GetBoneIndex(UpperL);
-	const int32 LowerLIndex = GetBoneIndex(LowerL);
-	const int32 HandLIndex = GetBoneIndex(HandL);
-	if (UpperRIndex == INDEX_NONE || LowerRIndex == INDEX_NONE || HandRIndex == INDEX_NONE
-		|| UpperLIndex == INDEX_NONE || LowerLIndex == INDEX_NONE || HandLIndex == INDEX_NONE)
-	{
-		return;
-	}
-	TArray<FTransform>& BoneTransforms = GetEditableComponentSpaceTransforms();
-	const int32 NumBones = BoneTransforms.Num();
-	const int32 HighestIndex = FMath::Max(
-		FMath::Max(FMath::Max(UpperRIndex, LowerRIndex), FMath::Max(HandRIndex, UpperLIndex)),
-		FMath::Max(LowerLIndex, HandLIndex));
-	if (NumBones <= HighestIndex)
-	{
-		return;
-	}
-
-	const FTransform MeshToWorld = GetComponentTransform();
-	const FTransform MeshFromWorld = MeshToWorld.Inverse();
-	const FTransform ActorToWorld = GetOwner()->GetActorTransform();
-	const FVector Forward = ActorToWorld.GetUnitAxis(EAxis::X);
-	const FVector Right = ActorToWorld.GetUnitAxis(EAxis::Y);
-	const FVector Up = ActorToWorld.GetUnitAxis(EAxis::Z);
-	const FVector ShoulderR = MeshToWorld.TransformPosition(BoneTransforms[UpperRIndex].GetLocation());
-	const FVector ShoulderL = MeshToWorld.TransformPosition(BoneTransforms[UpperLIndex].GetLocation());
-	const FVector Mid = (ShoulderR + ShoulderL) * 0.5f;
-
-	auto InSubtree = [this](FName Bone, FName Root) -> bool
-	{
-		FName Cursor = Bone;
-		while (!Cursor.IsNone())
-		{
-			if (Cursor == Root)
-			{
-				return true;
-			}
-			Cursor = GetParentBone(Cursor);
-		}
-		return false;
-	};
-
-	auto PoseArm = [&](int32 UpperIndex, int32 LowerIndex, int32 HandIndex, FName UpperName, FName LowerName,
-		FName HandName, const FVector& TargetWorld, const FVector& PoleWorld)
-	{
-		const FVector Shoulder = BoneTransforms[UpperIndex].GetLocation();
-		const FVector ElbowStart = BoneTransforms[LowerIndex].GetLocation();
-		const FVector WristStart = BoneTransforms[HandIndex].GetLocation();
-		const FVector Target = MeshFromWorld.TransformPosition(TargetWorld);
-		const FVector UpperVec = ElbowStart - Shoulder;
-		const FVector LowerVec = WristStart - ElbowStart;
-		const float UpperLen = UpperVec.Size();
-		const float LowerLen = LowerVec.Size();
-		const FVector ToTarget = Target - Shoulder;
-		const float Reach = ToTarget.Size();
-		if (UpperLen < 1.0f || LowerLen < 1.0f || Reach < KINDA_SMALL_NUMBER)
-		{
-			return;
-		}
-		const FVector Direction = ToTarget / Reach;
-		const FVector Wrist = Shoulder + Direction * Reach;
-		const float Along = (UpperLen * UpperLen - LowerLen * LowerLen + Reach * Reach) / (2.0f * Reach);
-		const float Out = FMath::Sqrt(FMath::Max(0.0f, UpperLen * UpperLen - Along * Along));
-		const FVector Pole = MeshFromWorld.TransformVectorNoScale(PoleWorld).GetSafeNormal();
-		FVector Bend = Pole - Direction * FVector::DotProduct(Pole, Direction);
-		if (!Bend.Normalize())
-		{
-			Bend = FVector::CrossProduct(Direction, MeshFromWorld.TransformVectorNoScale(Right)).GetSafeNormal();
-			if (Bend.IsNearlyZero())
-			{
-				Bend = FVector(0.0f, 0.0f, -1.0f);
-			}
-		}
-		const FVector Elbow = Shoulder + Direction * Along + Bend * Out;
-		const FQuat UpperTurn = FQuat::FindBetweenNormals(UpperVec.GetSafeNormal(), (Elbow - Shoulder).GetSafeNormal());
-		// The forearm is turned relative to the already turned upper arm.
-		const FQuat LowerTurn = FQuat::FindBetweenNormals(
-			UpperTurn.RotateVector(LowerVec).GetSafeNormal(), (Wrist - Elbow).GetSafeNormal());
-		// The hand subtree keeps the animated grip orientation, so the closed fingers still
-		// wrap the weapon along the holder's forward axis.
-		const FQuat HandTurn = (LowerTurn * UpperTurn).Inverse();
-		auto TurnAbout = [](FTransform& Transform, const FVector& Pivot, const FQuat& Turn)
-		{
-			Transform.SetLocation(Pivot + Turn.RotateVector(Transform.GetLocation() - Pivot));
-			Transform.SetRotation(Turn * Transform.GetRotation());
-		};
-		for (int32 Index = 0; Index < NumBones; ++Index)
-		{
-			const FName BoneName = GetBoneName(Index);
-			if (InSubtree(BoneName, UpperName))
-			{
-				TurnAbout(BoneTransforms[Index], Shoulder, UpperTurn);
-			}
-			if (InSubtree(BoneName, LowerName))
-			{
-				TurnAbout(BoneTransforms[Index], Elbow, LowerTurn);
-			}
-			if (InSubtree(BoneName, HandName))
-			{
-				TurnAbout(BoneTransforms[Index], Wrist, HandTurn);
-			}
-		}
-	};
-
-	const FVector PoleRight = Forward * HoldOverride.ElbowPole.X + Right * HoldOverride.ElbowPole.Y + Up * HoldOverride.ElbowPole.Z;
-	const FVector PoleLeft = Forward * HoldOverride.ElbowPole.X - Right * HoldOverride.ElbowPole.Y + Up * HoldOverride.ElbowPole.Z;
-	const FVector RightTargetWorld = Mid + Forward * HoldOverride.RightHandOffset.X
-		+ Right * HoldOverride.RightHandOffset.Y + Up * HoldOverride.RightHandOffset.Z;
-	const FVector LeftTargetRaw = Mid + Forward * HoldOverride.LeftHandOffset.X
-		+ Right * HoldOverride.LeftHandOffset.Y + Up * HoldOverride.LeftHandOffset.Z;
-	const FVector LeftShoulderWorld = MeshToWorld.TransformPosition(BoneTransforms[UpperLIndex].GetLocation());
-	const FVector LeftElbowWorld = MeshToWorld.TransformPosition(BoneTransforms[LowerLIndex].GetLocation());
-	const FVector LeftWristWorld = MeshToWorld.TransformPosition(BoneTransforms[HandLIndex].GetLocation());
-	const FVector LeftTargetWorld = SRWeaponMountHelper::ClampHoldTargetToArmReach(
-		LeftShoulderWorld, LeftTargetRaw,
-		FVector::Dist(LeftShoulderWorld, LeftElbowWorld), FVector::Dist(LeftElbowWorld, LeftWristWorld));
-	PoseArm(UpperRIndex, LowerRIndex, HandRIndex, UpperR, LowerR, HandR, RightTargetWorld, PoleRight);
-	PoseArm(UpperLIndex, LowerLIndex, HandLIndex, UpperL, LowerL, HandL, LeftTargetWorld, PoleLeft);
+	// Every enemy arm gets the runtime two-bone solve. Hold-override rigs drive the wrists to
+	// the weapon hold targets; the other rigs keep their clip wrist points and only correct
+	// joint-limit and bone-length violations.
+	SRArmIK::ApplyToPose(this, HoldOverride.bValid ? &HoldOverride : nullptr);
 }
 
 namespace
@@ -700,6 +574,8 @@ ASREnemyCharacter::ASREnemyCharacter()
 	bReplicates = false;
 
 	GetCapsuleComponent()->InitCapsuleSize(42.0f, 96.0f);
+	// Pawn capsules ignore Visibility by default. Marine hitscan shots trace on Visibility.
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 
 	EnemyMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("EnemyMesh"));
 	EnemyMesh->SetupAttachment(GetCapsuleComponent());
@@ -773,6 +649,20 @@ void ASREnemyCharacter::Tick(float DeltaSeconds)
 	UpdateCombatState(DeltaSeconds);
 	UpdateUtilityContext();
 	UpdateEnemyAnimation(DeltaSeconds);
+}
+
+ESRFaction ASREnemyCharacter::GetFaction() const
+{
+	switch (EnemyArchetype)
+	{
+	case ESREnemyArchetype::PirateRaider:
+	case ESREnemyArchetype::PirateGunner:
+	case ESREnemyArchetype::PirateBrute:
+	case ESREnemyArchetype::PirateCaptain:
+		return ESRFaction::Pirates;
+	default:
+		return ESRFaction::Aliens;
+	}
 }
 
 void ASREnemyCharacter::SetEnemyArchetype(ESREnemyArchetype NewArchetype)
@@ -1080,7 +970,7 @@ void ASREnemyCharacter::ApplyDifficultyProfile(const FSRDifficultyProfile& Profi
 
 float ASREnemyCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
-	if (DamageAmount <= 0.0f || !IsAlive())
+	if (DamageAmount <= 0.0f || !IsAlive() || !CanBeDamaged())
 	{
 		return 0.0f;
 	}
@@ -1100,9 +990,23 @@ float ASREnemyCharacter::TakeDamage(float DamageAmount, const FDamageEvent& Dama
 	{
 		bInvestigatingNoise = false;
 		HeardNoiseLocation = FVector::ZeroVector;
+		CurrentTargetActor = nullptr;
+		CurrentActionId = TEXT("idle");
+		CurrentTargetId = NAME_None;
+		ReleaseCover();
+		ResetMovePath();
 		if (UtilityBrain)
 		{
 			UtilityBrain->SetComponentTickEnabled(false);
+		}
+		if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+			Movement->StopMovementImmediately();
+			Movement->DisableMovement();
+		}
+		if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+		{
+			Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		}
 		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[UtilityIntelligence] %s defeated"), *GetName());
 	}
@@ -1373,6 +1277,15 @@ AActor* ASREnemyCharacter::ResolveTargetActor(const FName& TargetId) const
 			if (IsValid(*It) && It->GetFName() == TargetId)
 			{
 				return *It;
+			}
+		}
+		for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
+		{
+			ASREnemyCharacter* Other = *It;
+			if (IsValid(Other) && Other != this && Other->IsAlive()
+				&& SRFactionsAreHostile(GetFaction(), Other->GetFaction()) && Other->GetFName() == TargetId)
+			{
+				return Other;
 			}
 		}
 	}
@@ -1875,29 +1788,49 @@ void ASREnemyCharacter::UpdateUtilityContext()
 	{
 		int32 NearbyEnemies = 0;
 		bool bVisibleThreat = false;
-		const bool bAutoTargetMarines = UtilityBrain && UtilityBrain->bAutoFindPlayerMarines;
-		for (TActorIterator<ASRMarineCharacter> It(World); It; ++It)
+		const bool bAutoTargetHostiles = UtilityBrain && UtilityBrain->bAutoFindPlayerMarines;
+		const ESRFaction MyFaction = GetFaction();
+		auto ConsiderHostile = [&](AActor* Candidate)
 		{
-			ASRMarineCharacter* Marine = *It;
-			if (!IsValid(Marine) || !Marine->IsAlive())
+			if (!IsValid(Candidate) || Candidate == this
+				|| FVector::Dist(GetActorLocation(), Candidate->GetActorLocation()) > Context.MaxRange)
 			{
-				continue;
-			}
-			if (FVector::Dist(GetActorLocation(), Marine->GetActorLocation()) > Context.MaxRange)
-			{
-				continue;
+				return;
 			}
 			++NearbyEnemies;
-			if (bAutoTargetMarines && !bVisibleThreat)
+			if (!bAutoTargetHostiles || bVisibleThreat)
 			{
-				FHitResult SightHit;
-				FCollisionQueryParams SightParams(SCENE_QUERY_STAT(SREnemySightCheck), false, this);
-				SightParams.AddIgnoredActor(Marine);
-				const FVector Eye = GetActorLocation() + FVector(0.0f, 0.0f, 50.0f);
-				const FVector TargetPoint = Marine->GetActorLocation() + FVector(0.0f, 0.0f, 50.0f);
-				if (!World->LineTraceSingleByChannel(SightHit, Eye, TargetPoint, ECC_Visibility, SightParams))
+				return;
+			}
+			FHitResult SightHit;
+			FCollisionQueryParams SightParams(SCENE_QUERY_STAT(SREnemySightCheck), false, this);
+			SightParams.AddIgnoredActor(Candidate);
+			const FVector Eye = GetActorLocation() + FVector(0.0f, 0.0f, 50.0f);
+			const FVector TargetPoint = Candidate->GetActorLocation() + FVector(0.0f, 0.0f, 50.0f);
+			if (!World->LineTraceSingleByChannel(SightHit, Eye, TargetPoint, ECC_Visibility, SightParams))
+			{
+				bVisibleThreat = true;
+			}
+		};
+		if (SRFactionsAreHostile(MyFaction, ESRFaction::Marines))
+		{
+			for (TActorIterator<ASRMarineCharacter> It(World); It; ++It)
+			{
+				if (IsValid(*It) && It->IsAlive())
 				{
-					bVisibleThreat = true;
+					ConsiderHostile(*It);
+				}
+			}
+		}
+		if (SRFactionsAreHostile(MyFaction, ESRFaction::Pirates) || SRFactionsAreHostile(MyFaction, ESRFaction::Aliens))
+		{
+			for (TActorIterator<ASREnemyCharacter> It(World); It; ++It)
+			{
+				ASREnemyCharacter* Other = *It;
+				if (IsValid(Other) && Other != this && Other->IsAlive()
+					&& SRFactionsAreHostile(MyFaction, Other->GetFaction()))
+				{
+					ConsiderHostile(Other);
 				}
 			}
 		}
