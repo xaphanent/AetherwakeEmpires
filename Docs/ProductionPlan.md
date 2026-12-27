@@ -895,17 +895,19 @@ the left hand at the side (`PISTOL_FREE_LEFT`). `AM_Backpedal_Pistol` now plays
 On 12-26 the `Pistol_Idle` grip moved from `[-0.05, -0.15, 0.10]` to
 `[-0.05, -0.17, 0.35]` m (2 cm lower and 25 cm farther forward) so the Heavy right hand
 and pistol clear the chest and shoulder armor. `AS_Pistol_Idle` and `AM_Idle_Pistol` were
-re-imported. The Heavy idle clearance check measures the chest armor front at 29.1 cm,
-the hand rear at 40.4 cm (gap 11.4 cm) and the pistol rear at 36.7 cm (gap 7.7 cm); both
-gaps must stay at least 3 cm. The visible pistol box holds 0 chest armor vertices and
-0 shoulder armor vertices, and the right-hand box also holds 0 chest armor vertices and
-0 shoulder armor vertices. The Heavy front idle capture camera is offset 30 degrees to the
+re-imported. The combined hand-and-weapon clearance check measures the chest armor front at
+29.2 cm, the hand rear at 37.5 cm (gap 8.2 cm) and the pistol rear at 37.1 cm (gap 7.8 cm);
+both gaps must stay at least 3 cm. The visible pistol box holds 0 chest and 0 shoulder armor
+vertices and 0 chest and 0 shoulder armor triangles, and the right-hand box holds 0 chest
+and 0 shoulder armor vertices. The Heavy front idle capture camera is offset 30 degrees to the
 weapon side so the right hand and pistol show from the front. The Heavy default idle
 camera is pulled back so the full helmet stays in the frame. Medium and Heavy windowed
 recaptures confirm the pistol grip stays on the right hand and the Heavy pistol and hand
-stay clear of the chest and shoulder armor. The current saved hold capture reports (Light,
-Medium and Heavy) each read **FAIL (124 checks, 2 failed)**: the 2 failures are the
-unrelated MiniBoss hand-closeup checks, and all pistol clearance checks pass.
+stay clear of the chest and shoulder armor. The Heavy run of the combined check reported
+**PASS (122 checks, 0 failed)**. Later hold capture runs added more checks, so the current
+saved hold capture reports (Light, Medium and Heavy) each read **FAIL (124 checks, 2
+failed)**: the 2 failures are the unrelated MiniBoss hand-closeup checks, and all pistol
+clearance checks pass.
 
 The body montages that play these clips are `AM_Idle_Pistol`, `AM_Run_Pistol`,
 `AM_Sprint_Pistol`, `AM_Walk_Pistol`, `AM_Backpedal_Pistol` and `AM_CoverCrouching_Pistol`.
