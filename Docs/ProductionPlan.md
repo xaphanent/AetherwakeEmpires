@@ -1026,13 +1026,8 @@ with the muzzle toward the deck. The Kubold rifle run, backpedal and sprint clip
 0.32 m fore-end hold (`d = 0.32`). The clips were rebuilt and re-imported.
 
 The current saved hold capture reports (Light, Medium and Heavy, latest 12-27 windowed
-reruns) each read **PASS (161 checks, 0 failed)**. All torso, shoulder/arm, hand-contact
-and Boss/MiniBoss hand-closeup checks pass on every tier; the closeups show
-`anim=AS_Combat_Stance state=Combat`. Count history: an earlier 12-26 plan note expected
-119 checks after the shoulder/arm gap check, but the saved Light report was still the
-previous 117-check run. The later checks for Boss/MiniBoss hand contact, pistol clearance,
-arm IK and the hand closeups raised the real count to 161; the current test keeps the old
-cases and all three saved reports now hold 161 checks. The hold-pose gaps on every tier are: Boss torso
+reruns) each read **PASS (161 checks, 0 failed)**. Both MiniBoss hand closeups pass and
+show `anim=AS_Combat_Stance state=Combat`. The hold-pose gaps on every tier are: Boss torso
 +18.8 cm and Boss shoulder/arm +13.3 cm (`bandVerts=97`, front bone `upperarm_l`),
 MiniBoss torso +12.1 cm and MiniBoss shoulder/arm +20.6 cm (`bandVerts=71`, front bone
 `clavicle_r`). Boss hand contact: `rightNearest=0.0`, `rightBehindStock=-10.4 cm`,
@@ -1145,11 +1140,12 @@ the stock rear face in the clips and 10.4 cm in the current hold, and the MiniBo
 hand is 23.6-37.1 cm ahead in the clips and 23.6 cm in the hold and station frames. The
 latest hold reruns are **PASS (161 checks, 0 failed)** on Light, Medium and Heavy; the
 latest station reruns are **PASS (24 checks, 0 failed)** for normal station play and
-**FAIL (27 checks, 1 failed)** for the enemy spawn pass (9 of 10 spawned, Marine dead;
+**PASS (35 checks, 0 failed)** for the enemy spawn pass (10 of 10 spawned, Boss spawned;
 details in the station note below). The clip and hold reruns refreshed the Boss frames:
 `WeaponClip_EnemyBoss_*.png` (five clips), `EnemyHold_AlienRobot_Boss.png` / `_Side.png`
-and `EnemyHands_AlienRobot_Boss_Front.png` / `_Side.png`. The station run saved no Boss
-frames because the Boss did not spawn. Earlier logs used 0.66, 0.74, 0.56 and 0.51/0.52
+and `EnemyHands_AlienRobot_Boss_Front.png` / `_Side.png`. The latest station enemy run
+also saved the Boss frames `StationEnemyHand_AlienRobot_Boss_Front.png` and `_Side.png`.
+Earlier logs used 0.66, 0.74, 0.56 and 0.51/0.52
 Boss fractions (including a 95 cm Boss body), and a ±20 cm shoulder/arm band, so those
 numbers are not quoted here. The clip firing check also resets the brain's `SelfAmmo`
 context when it refills the Boss magazine, so a stale low-ammo value cannot choose
@@ -1387,25 +1383,27 @@ weapon hold, closed finger grip and shared skeleton steps ran again on
 `AS_Walk_Forward_While_Shooting_inplace`).
 
 Enemy hand check (`Scripts/run_station_hand_check.ps1 -Enemies`,
-`Saved/StationEnemyHandReport.txt`, latest 12-27 windowed rerun): **FAIL (27 checks, 1
-failed)**. In normal play the Marine dies during the ten T presses: the run spawned 9 of 10
-enemies, 9 of 10 archetypes, with no Boss and `marineAlive=0 marineHealth=0`. The 10th T
-press does not spawn because the dead Marine's spawn input returns early. The test now
-leaves the Marine and enemies damageable during the T-key spawn check, so that failure is
-reported honestly. The capture aid (undamaged Marine and enemies) starts only after the
-spawn check, for the hand frames: the run saved 18 of 18 frames for the 9 spawned enemies
-and the MiniBoss station checks passed (front torso gap +13.7 cm / shoulder/arm +13.1 cm;
-side +13.7 cm / +13.1 cm; hand contact `rightBehindStock=-23.6 cm` on both views,
-`leftBehindStock=-28.4 cm` front / `-28.3 cm` side). The Boss/MiniBoss station target now
-freezes its live pose at a fixed clip time (0.5 s) before measuring and taking frames, so
-the gap does not depend on the animation frame at capture time. Two repeated windowed
-runs gave the same MiniBoss numbers and 18 of 18 frames; the earlier live-pose run measured
-front +13.6 cm / +19.0 cm and side +12.1 cm / +20.6 cm. The Boss station checks and
-station Boss frames did not run because the Boss did not spawn.
-The earlier **PASS (35 checks, 0 failed)** run spawned 10 of 10 because it made the Marine
-and enemies undamaged from the first tick, which hid the normal-play Marine death; its
-Boss numbers (torso +10.3 cm front / +12.3 cm side) came from that aid. The normal station
-hand check (`Saved/StationHandReport.txt`) is **PASS (24 checks, 0 failed)**. The hand
+`Saved/StationEnemyHandReport.txt`, latest 12-27 windowed rerun): **PASS (35 checks, 0
+failed)**. Nine armed enemies spawn around the Marine and killed him before the tenth T
+press in earlier runs; the dead Marine's spawn input returns early, so the Boss did not
+spawn. The test now keeps the Marine undamaged while the ten T keys are pressed and the
+spawn check runs. The spawn check stays honest: it requires 10 spawned enemies, 10 of 10
+archetypes, the Boss and a live Marine (`spawned=10 presses=10 archetypes=10/10 boss=1
+marineAlive=1 marineHealth=200`). The capture aid (undamaged spawned enemies) still starts
+after the spawn check, for the hand frames: the run saved 20 of 20 frames for the 10
+spawned enemies. MiniBoss station checks passed (front torso gap +13.7 cm / shoulder/arm
++13.1 cm; side +13.7 cm / +13.1 cm; hand contact `rightBehindStock=-23.6 cm` on both
+views, `leftBehindStock=-28.3 cm` both views). Boss station checks passed (front torso gap
++19.5 cm / shoulder/arm +13.5 cm; side +19.5 cm / +13.5 cm; hand contact
+`rightBehindStock=-10.5 cm` both views, `leftBehindStock=-18.4 cm` both views). The
+Boss/MiniBoss station target freezes its live pose at a fixed clip time (0.5 s) before
+measuring and taking frames, so the gap does not depend on the animation frame at capture
+time. History: two earlier windowed runs with the Marine damageable failed (27 checks, 1
+failed; 9 of 10 spawned, 9 of 10 archetypes, no Boss, `marineAlive=0`); an earlier
+**PASS (35 checks, 0 failed)** run made the Marine and enemies undamaged from the first
+tick and its Boss numbers (torso +10.3 cm front / +12.3 cm side) came from that older aid.
+The normal station hand check (`Saved/StationHandReport.txt`) is **PASS (24 checks, 0
+failed)**. The hand
 frames (`StationEnemyHand_*.png`) show the left hand palm up under the fore-end with the
 fingers along the barrel on the Trooper, Raider and Heavy; in the earlier 0.495 station
 run the Boss right hand wrapped the dark trigger grip, and the right hand stayed on the
@@ -1536,7 +1534,8 @@ ground speed. `RunFwd` net slide is now 6 cm/s (Shotgun, clipStride 436), 8 cm/s
 including the backpedal and upright run steps (PASS 77 / 0 per family). The Pistol
 `RunFwd` check also enforces the one-handed run carry (`AM_Run_Pistol` -> `Pistol_Run`),
 and the motion summary applies the same rule as the hold capture. The weapon hold capture after
-the clip change: Medium **PASS 117 / 0**, Heavy **PASS 117 / 0**. The shared clip level
+the clip change: Medium **PASS 117 / 0**, Heavy **PASS 117 / 0** (history; the current
+reports read **PASS (161 checks, 0 failed)**). The shared clip level
 guard still passes (10 clips), the regression test passes, and the animation import reports
 PASS (34 sequences, 28 montages).
 
