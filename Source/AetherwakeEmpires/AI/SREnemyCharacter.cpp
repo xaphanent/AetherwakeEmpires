@@ -697,6 +697,37 @@ float ASREnemyCharacter::GetEnemyAnimationPosition() const
 	return 0.0f;
 }
 
+bool ASREnemyCharacter::HoldCombatStanceForCapture(float TimeSeconds)
+{
+	if (!HasRiggedEnemyMesh() || !EnemySkeletalMesh)
+	{
+		return false;
+	}
+	USkeletalMesh* SkinnedMesh = EnemySkeletalMesh->GetSkeletalMeshAsset();
+	USkeleton* MeshSkeleton = SkinnedMesh ? SkinnedMesh->GetSkeleton() : nullptr;
+	UAnimSequence* Sequence = ResolveEnemyAnimation(FName(TEXT("Combat_Stance")));
+	if (!MeshSkeleton || !Sequence || Sequence->GetSkeleton() != MeshSkeleton)
+	{
+		return false;
+	}
+	EnemySkeletalMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+	EnemySkeletalMesh->PlayAnimation(Sequence, true);
+	if (UAnimInstance* AnimInstance = EnemySkeletalMesh->GetAnimInstance())
+	{
+		AnimInstance->SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
+	}
+	EnemySkeletalMesh->SetPlayRate(0.0f);
+	EnemySkeletalMesh->SetPosition(TimeSeconds, false);
+	EnemySkeletalMesh->TickAnimation(0.0f, false);
+	EnemySkeletalMesh->RefreshBoneTransforms();
+	ActiveEnemyAnimation = Sequence;
+	ActiveEnemyAnimationName = TEXT("AS_Combat_Stance");
+	EnemyAnimationStateName = TEXT("Combat");
+	LastEnemyAnimationChangeTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	++EnemyAnimationChangeCount;
+	return true;
+}
+
 void ASREnemyCharacter::ResolveEnemyMesh()
 {
 	const FEnemyVisualInfo Info = GetEnemyVisualInfo(EnemyArchetype);

@@ -279,6 +279,7 @@ protected:
 	bool bMarinePawnTraceIgnored = false;
 	int32 EnemyCloseupIndex = 0;
 	int32 EnemyHandCloseupIndex = 0;
+	TWeakObjectPtr<ASREnemyCharacter> HeldHandTarget;
 	FVector EnemyTowardCamera = FVector::ZeroVector;
 	FVector EnemyLineupFocus = FVector::ZeroVector;
 	TArray<FVector> RiggedEnemyBoneStarts;

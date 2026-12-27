@@ -215,6 +215,10 @@ public:
 
 	int32 GetEnemyAnimationChangeCount() const { return EnemyAnimationChangeCount; }
 
+	/** Holds AS_Combat_Stance at a fixed time for capture frames and reports Combat state. */
+	UFUNCTION(BlueprintCallable, Category = "Enemy|Visual")
+	bool HoldCombatStanceForCapture(float TimeSeconds);
+
 	// -------------------------------------------------------------- Hearing
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Hearing")
 	float HearingRange = 3500.0f;
