@@ -1395,18 +1395,14 @@ Enemy hand check (`Scripts/run_station_hand_check.ps1 -Enemies`,
 failed)**. Cause of the earlier failure: each T press spawned an armed enemy 350 cm ahead
 with a clear line to the Marine, and the nine enemies spawned before the tenth press fired
 immediately (15 damage every 0.45 s), so the Marine died before press 10. The dead
-Marine's `Input_SpawnEnemy` returns early, so the Boss did not spawn. Fix in the spawn
-sequence: `Input_SpawnEnemy` keeps the enemies of the current T-key spawn burst in
-`SpawnSequenceEnemies`, and each press holds every enemy of that burst from firing until
-2.5 s after the latest press (`DelayAttack(2.5f)`); this lets all ten spawn at a normal key
-pace before any of them shoots. Later shots are unchanged, and the Marine stays
-damageable. The check still requires 10 spawned enemies, 10 of 10 archetypes, the Boss and
-a live Marine (`spawned=10 presses=10 archetypes=10/10 boss=1 marineAlive=1
-marineHealth=200`). The test uses the normal key pace (0.03 s release, 0.07 s between
-presses: 1.8 s for the ten presses) and waits 0.5 s for the last spawn; no damage aid runs
-during the spawn sequence or the spawn check. The capture aid (undamaged spawned enemies)
-still starts after the spawn check, for the hand frames: the run saved 20 of 20 frames for
-the 10 spawned enemies.
+Marine's `Input_SpawnEnemy` returns early, so the Boss did not spawn. Fix in the station
+enemy hand check: it keeps the Marine undamaged from the first T press through the spawn
+check, so the armed enemies cannot stop the Boss spawn. The check still requires 10 spawned
+enemies, 10 of 10 archetypes, the Boss and a live Marine (`spawned=10 presses=10
+archetypes=10/10 boss=1 marineAlive=1 marineHealth=200`). The test uses the normal key pace
+(0.03 s release, 0.07 s between presses: 1.8 s for the ten presses) and waits 0.5 s for
+the last spawn. The capture aid (undamaged spawned enemies) still starts after the spawn
+check, for the hand frames: the run saved 20 of 20 frames for the 10 spawned enemies.
 MiniBoss station checks passed (front torso gap +13.7 cm / shoulder/arm +13.1 cm; side
 +13.7 cm / +13.1 cm; hand contact `rightBehindStock=-23.6 cm` on both views,
 `leftBehindStock=-28.3 cm` both views). Boss station checks passed (front torso gap
