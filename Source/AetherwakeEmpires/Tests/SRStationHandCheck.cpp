@@ -663,17 +663,14 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 				TEXT("T-key spawned enemies deal normal damage after the 2.5 s delay"),
 				FString::Printf(TEXT("delay=%.2f s spawnHealth=%.0f health=%.0f damage=%.0f marineAlive=%d"),
 					Delay, EnemySpawnHealth, Health, bDamageSeen ? EnemySpawnHealth - Health : 0.0f, bMarineAlive ? 1 : 0));
-			// Capture aid starts after the damage check: keep the Marine and the spawned
-			// enemies undamaged only while the hand frames are taken.
-			if (Marine.IsValid())
-			{
-				Marine->SetCanBeDamaged(false);
-			}
+			// Capture aid starts after the damage check: the Marine stays damageable and
+			// only the spawned enemies hold their fire while the hand frames are taken.
 			for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : Enemies)
 			{
 				if (ASREnemyCharacter* Enemy = EnemyPtr.Get())
 				{
 					Enemy->SetCanBeDamaged(false);
+					Enemy->DelayAttack(60.0f);
 				}
 			}
 			EnemyState = 2;
