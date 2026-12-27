@@ -1716,12 +1716,10 @@ void ASRWeaponHoldCaptureTest::StartWeaponCase()
 	WalkLeftOffMin = 1000.0f;
 	RunLeftOffMin = 1000.0f;
 	LocomotionRunStateTime = 0.0f;
+	LocomotionRunTicks = 0;
+	LocomotionWalkStateTime = 0.0f;
 	LocomotionWalkTicks = 0;
-	WalkLastGap = 0.0f;
-	WalkLastLeftOff = 1000.0f;
-	WalkLastCurl = 0.0f;
-	WalkLastRightCurl = 0.0f;
-	bWalkLastSampled = false;
+	bLocomotionAimReleased = false;
 	bWalkHandSampled = false;
 	bRunHandSampled = false;
 	BeginPhase(EPhase::IdleSettle, 0.65f);
@@ -1929,11 +1927,32 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	USRCoverComponent* Cover = Marine->GetCoverComponent();
 	const FWeaponCase& Case = Cases.IsValidIndex(CaseIndex) ? Cases[CaseIndex] : Cases[0];
 
+	// Track the Walk and Run states before the aim and hand samples, so both use the same
+	// tick count and elapsed-time settle window.
+	const bool bLocomotionPhase = Phase == EPhase::LocomotionMove || Phase == EPhase::LocomotionShotWait;
+	bool bLocomotionWalkTick = false;
+	bool bLocomotionRunTick = false;
+	if (bLocomotionPhase && Marine.IsValid())
+	{
+		const FString LocomotionState = Marine->GetBodyAnimationStateName();
+		bLocomotionWalkTick = LocomotionState == TEXT("Walk");
+		bLocomotionRunTick = LocomotionState == TEXT("Run");
+		LocomotionWalkTicks = bLocomotionWalkTick ? LocomotionWalkTicks + 1 : 0;
+		LocomotionRunTicks = bLocomotionRunTick ? LocomotionRunTicks + 1 : 0;
+		LocomotionWalkStateTime = bLocomotionWalkTick
+			? (LocomotionWalkTicks > 1 ? LocomotionWalkStateTime + DeltaSeconds : 0.0f) : 0.0f;
+		LocomotionRunStateTime = bLocomotionRunTick
+			? (LocomotionRunTicks > 1 ? LocomotionRunStateTime + DeltaSeconds : 0.0f) : 0.0f;
+	}
+	const bool bWalkSettled = LocomotionWalkTicks > 2 && LocomotionWalkStateTime >= 0.12f;
+	const bool bRunSettled = LocomotionRunTicks >= 2 && LocomotionRunStateTime >= 0.12f;
+
 	if (CurrentWeapon && Anim)
 	{
 		const ESRWeaponHeldPose Pose = Anim->GetCurrentPose();
-		const bool bRunAim = Pose == ESRWeaponHeldPose::LocomotionRun
-			&& (Phase == EPhase::LocomotionMove || Phase == EPhase::LocomotionShotWait);
+		// Sample the Run aim only after the Run pose has settled, on the same tick and time
+		// window as the Run hand sample. The first Run frames still show the walk pose.
+		const bool bRunAim = Pose == ESRWeaponHeldPose::LocomotionRun && bRunSettled && bLocomotionPhase;
 		const bool bSprintAim = Pose == ESRWeaponHeldPose::LocomotionSprint
 			&& (Phase == EPhase::SprintMove || Phase == EPhase::SprintShotWait);
 		if (bRunAim || bSprintAim)
@@ -2017,33 +2036,25 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		if (BodyState == TEXT("Run")) bRunBodySeen = true;
 		if (BodyState == TEXT("Sprint")) bSprintBodySeen = true;
 	}
-	if ((Phase == EPhase::LocomotionMove || Phase == EPhase::LocomotionShotWait) && CurrentWeapon && Marine.IsValid())
+	if (bLocomotionPhase && CurrentWeapon && Marine.IsValid())
 	{
-		const FString BodyState = Marine->GetBodyAnimationStateName();
 		const USkeletalMeshComponent* HoldMesh = Marine->GetMesh();
-		// Walk samples skip the first two Walk ticks: on a long frame the body state switches
-		// to Walk before the arm pose has blended out of the previous clip, which showed as a
-		// one-frame 15 cm left-hand gap on the Heavy Sniper walk. If the Walk state is shorter
-		// than that, the checks use the last Walk tick. The run samples wait 0.12 s into the
-		// Run state: the first Run frames still blend out of the two-hand walk clip, while the
-		// pistol run itself is one-handed.
-		const bool bWalkTick = BodyState == TEXT("Walk");
-		LocomotionWalkTicks = bWalkTick ? LocomotionWalkTicks + 1 : 0;
-		LocomotionRunStateTime = BodyState == TEXT("Run") ? LocomotionRunStateTime + DeltaSeconds : 0.0f;
-		if (HoldMesh && (bWalkTick || (BodyState == TEXT("Run") && LocomotionRunStateTime >= 0.12f)))
+		// Walk and Run samples skip the transition ticks and wait 0.12 s after the first
+		// settled tick. Locomotion holds aim while Walk starts, so the Walk body state and
+		// weapon walk pose stay active until the settled Walk samples are taken, then aim
+		// is released to reach Run. The Run hold waits out the blend from the two-hand walk
+		// clip, while the pistol run itself is one-handed. The first tick of each state
+		// starts the 0.12 s hold instead of adding one frame delta to it, so a long frame
+		// cannot sample the transition pose.
+		if (HoldMesh && (bLocomotionWalkTick || (bLocomotionRunTick && bRunSettled)))
 		{
 			const float Gap = LeftPalmAxisGap(CurrentWeapon, HoldMesh);
 			const float Curl = FingerCurlRatio(HoldMesh, TEXT("l"));
 			const float RightCurl = FingerCurlRatio(HoldMesh, TEXT("r"));
 			const float LeftOffGap = MeasureReferenceHold(CurrentWeapon, HoldMesh, Marine.Get()).LeftPalmGap;
-			if (bWalkTick)
+			if (bLocomotionWalkTick)
 			{
-				WalkLastGap = Gap;
-				WalkLastLeftOff = LeftOffGap;
-				WalkLastCurl = Curl;
-				WalkLastRightCurl = RightCurl;
-				bWalkLastSampled = true;
-				if (LocomotionWalkTicks > 2)
+				if (bWalkSettled)
 				{
 					WalkSupportGap = bWalkHandSampled ? FMath::Max(WalkSupportGap, Gap) : Gap;
 					WalkFingerCurl = bWalkHandSampled ? FMath::Max(WalkFingerCurl, Curl) : Curl;
@@ -2195,13 +2206,22 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		LogStep(TEXT("idle settled"), SamplePoseDetail(TEXT("idle")) + TEXT(" ") + IdleMount);
 		LocomotionStart = Marine->GetActorLocation();
 		LocomotionPoseChanges = Anim ? Anim->GetPoseChangeCount() : 0;
-		HoldMove(EKeys::W);
-		BeginPhase(EPhase::LocomotionMove, 0.55f);
+		// Hold aim through the start of movement: aimed movement keeps the Walk body state
+		// and the walk weapon pose active for the whole start, instead of the brief Walk
+		// step during un-aimed acceleration. LocomotionMove releases aim to reach Run.
+		SetKey(EKeys::RightMouseButton, true);
+		bLocomotionAimReleased = false;
+		BeginPhase(EPhase::LocomotionMove, 0.75f);
 		break;
 	}
 
 	case EPhase::LocomotionMove:
 	{
+		if (!bPhaseActed && PhaseTime >= 0.03f)
+		{
+			bPhaseActed = true;
+			HoldMove(EKeys::W);
+		}
 		if (Anim)
 		{
 			if (PhaseTime >= 0.20f && LocomotionOffsetA.IsNearlyZero())
@@ -2213,7 +2233,13 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				LocomotionOffsetB = Anim->GetLastAppliedLocationOffset();
 			}
 		}
-		if (PhaseTime >= PhaseDuration)
+		if (bPhaseActed && !bLocomotionAimReleased
+			&& (bWalkHandSampled || PhaseTime >= 0.90f))
+		{
+			bLocomotionAimReleased = true;
+			SetKey(EKeys::RightMouseButton, false);
+		}
+		if (PhaseTime >= PhaseDuration && ((bRunHandSampled && bLocomotionAimSampled) || PhaseTime >= 2.5f))
 		{
 			BeginPhase(EPhase::LocomotionShotWait, 0.25f, false);
 			RequestShot(FString::Printf(TEXT("WeaponHold_%s_%s_Locomotion.png"), *ArmorTag, *FamilyName));
@@ -2265,15 +2291,6 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			// reference carry with the left hand off the weapon (Pistol_Run).
 			// The left palm sits on the pistol box in the wrap (gap 0 cm); the long-gun palm axis
 			// gap does not apply to a pistol held at the grip.
-			// A Walk state shorter than the settle ticks falls back to its last tick.
-		if (!bWalkHandSampled && bWalkLastSampled)
-		{
-			WalkSupportGap = WalkLastGap;
-			WalkFingerCurl = WalkLastCurl;
-			WalkRightFingerCurl = WalkLastRightCurl;
-			WalkLeftOffMin = WalkLastLeftOff;
-			bWalkHandSampled = true;
-		}
 		const bool bWalkTwoHand = bWalkHandSampled && WalkLeftOffMin < 8.0f && WalkFingerCurl < 0.75f;
 			const bool bRunLeftFree = bRunHandSampled && RunLeftOffMin >= 8.0f;
 			Check(bWalkTwoHand && bRunLeftFree,
@@ -2295,6 +2312,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		Check(bWalkRightOk && bRunRightOk,
 			FString::Printf(TEXT("%s walk and run keep the closed right trigger hand on the grip"), *FamilyName),
 			FString::Printf(TEXT("walkRightCurl=%.2f runRightCurl=%.2f"), WalkRightFingerCurl, RunRightFingerCurl));
+		SetKey(EKeys::RightMouseButton, false);
 		HoldMove(FKey());
 		LogStep(TEXT("locomotion captured"), FString::Printf(TEXT("family=%s action changes %d -> %d"),
 			*FamilyName, LocomotionPoseChanges, Anim ? Anim->GetPoseChangeCount() : -1));

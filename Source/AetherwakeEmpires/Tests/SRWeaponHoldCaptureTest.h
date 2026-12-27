@@ -230,13 +230,14 @@ protected:
 	float RunLeftOffMin = 1000.0f;
 	/** Time the locomotion step has held the Run body state (run hold samples wait 0.12 s). */
 	float LocomotionRunStateTime = 0.0f;
+	/** Run ticks since the Run body state began: the first tick starts the 0.12 s hold. */
+	int32 LocomotionRunTicks = 0;
+	/** Time the locomotion step has held the Walk body state (walk samples wait 0.12 s). */
+	float LocomotionWalkStateTime = 0.0f;
 	/** Walk ticks since the Walk body state began: the first two ticks are not sampled. */
 	int32 LocomotionWalkTicks = 0;
-	float WalkLastGap = 0.0f;
-	float WalkLastLeftOff = 1000.0f;
-	float WalkLastCurl = 0.0f;
-	float WalkLastRightCurl = 0.0f;
-	bool bWalkLastSampled = false;
+	/** Set after aim is released to end the stable aimed walk hold. */
+	bool bLocomotionAimReleased = false;
 	bool bWalkHandSampled = false;
 	bool bRunHandSampled = false;
 	float SprintMinAimDot = 1.0f;
