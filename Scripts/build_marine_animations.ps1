@@ -37,6 +37,7 @@ $GripGlb = Join-Path $OutRoot "marine_animations_grip.glb"
 $SharedGlb = Join-Path $OutRoot "marine_animations_shared.glb"
 $KuboldGlb = Join-Path $OutRoot "kubold_rifle.glb"
 $CoverGlb = Join-Path $OutRoot "cover_shooter.glb"
+$GroundScript = Join-Path $ScriptRoot "ground_animations.js"
 
 function Find-JsRuntime {
     foreach ($Name in @("node", "bun")) {
@@ -67,6 +68,19 @@ function Assert-Output {
     Write-Host ("   wrote {0} ({1:N0} bytes)" -f $Item.Name, $Item.Length)
 }
 
+function Invoke-Grounded {
+    param([string]$Path)
+    $Temp = "$Path.ground.tmp.glb"
+    try {
+        Invoke-Js ("feet grounding " + [System.IO.Path]::GetFileName($Path)) $GroundScript @($Path, $Temp)
+        Assert-Output $Temp
+        Move-Item -LiteralPath $Temp -Destination $Path -Force
+    }
+    finally {
+        if (Test-Path -LiteralPath $Temp) { Remove-Item -LiteralPath $Temp -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 New-Item -ItemType Directory -Force -Path $OutRoot | Out-Null
 $JsRuntime = Find-JsRuntime
 
@@ -86,6 +100,7 @@ else {
     Assert-Output $GripGlb
     Invoke-Js "shared skeleton clips" (Join-Path $ScriptRoot "normalize_shared_skeleton.js") @($GripGlb, $SharedGlb)
     Assert-Output $SharedGlb
+    Invoke-Grounded $SharedGlb
     foreach ($Step in @(
         @("pistol closed finger grip", "close_hands_on_weapon.js"),
         @("pistol shared skeleton clips", "normalize_shared_skeleton.js"))) {
@@ -98,6 +113,7 @@ else {
             if (Test-Path -LiteralPath $PistolTempGlb) { Remove-Item -LiteralPath $PistolTempGlb -Force -ErrorAction SilentlyContinue }
         }
     }
+    Invoke-Grounded $PistolGlb
 }
 
 Invoke-Js "Kubold rifle clips" (Join-Path $ScriptRoot "retarget_kubold_rifle.js") @($SharedGlb, $KuboldGlb)
@@ -128,6 +144,7 @@ try {
 finally {
     if (Test-Path -LiteralPath $KuboldTempGlb) { Remove-Item -LiteralPath $KuboldTempGlb -Force -ErrorAction SilentlyContinue }
 }
+Invoke-Grounded $KuboldGlb
 
 # CoverShooter Unity walk and backward-run clips on the shared skeleton (retarget_cover_shooter.js),
 # followed by the shared long-gun hold, pistol wrap and closed finger grip.
@@ -145,11 +162,16 @@ try {
 finally {
     if (Test-Path -LiteralPath $CoverTempGlb) { Remove-Item -LiteralPath $CoverTempGlb -Force -ErrorAction SilentlyContinue }
 }
+Invoke-Grounded $CoverGlb
 
 # Guard the final shared GLB after every animation build step, so a later step cannot
 # change the arm line unguarded.
 Invoke-Js "shared level-hold guard" (Join-Path $ScriptRoot "edit_weapon_holds.js") @($SharedGlb, "--check")
 Invoke-Js "shared level-hold check regression" (Join-Path $ScriptRoot "test_edit_weapon_holds_check.js") @($SharedGlb)
+
+foreach ($GroundedGlb in @($SharedGlb, $PistolGlb, $KuboldGlb, $CoverGlb)) {
+    Invoke-Js ("feet grounding check " + [System.IO.Path]::GetFileName($GroundedGlb)) $GroundScript @("--check", $GroundedGlb)
+}
 
 Write-Host "Marine animation GLBs are ready:"
 Write-Host "  $HoldsGlb"

@@ -42,6 +42,7 @@ NORM_ANIM_GLB = ANIM_ROOT / "enemy_animations_shared.glb"
 HOLD_SCRIPT = PROJECT_ROOT / "Scripts" / "Python" / "edit_weapon_holds.js"
 GRIP_SCRIPT = PROJECT_ROOT / "Scripts" / "Python" / "close_hands_on_weapon.js"
 NORM_SCRIPT = PROJECT_ROOT / "Scripts" / "Python" / "normalize_shared_skeleton.js"
+GROUND_SCRIPT = PROJECT_ROOT / "Scripts" / "Python" / "ground_animations.js"
 ANIM_STATE = ANIM_ROOT / "state.json"
 REPORT_PATH = PROJECT_ROOT / "Saved" / "AssetImports" / "enemy_asset_import.txt"
 STAGE_MARKER = PROJECT_ROOT / "Saved" / "AssetImports" / "enemy_rigs_stage.ready"
@@ -683,6 +684,40 @@ def normalize_glb(source, suffix="_shared"):
     return output
 
 
+def ground_glb(glb_path):
+    """Shift pelvis height so feet touch the floor in every enemy clip."""
+    if not glb_path.is_file():
+        warn("missing GLB for feet grounding: %s" % glb_path)
+        return False
+    if not GROUND_SCRIPT.is_file():
+        warn("missing feet grounding script: %s" % GROUND_SCRIPT)
+        return False
+    runtime = find_js_runtime()
+    if not runtime:
+        warn("no JavaScript runtime found for %s" % GROUND_SCRIPT)
+        return False
+    temp = glb_path.with_name(glb_path.stem + ".ground.tmp.glb")
+    if temp.exists():
+        temp.unlink()
+    result = subprocess.run(
+        runtime + [str(GROUND_SCRIPT), str(glb_path), str(temp)],
+        cwd=str(PROJECT_ROOT), capture_output=True, text=True)
+    for line in (result.stdout or "").splitlines():
+        log("feet grounding: " + line)
+    for line in (result.stderr or "").splitlines():
+        if line.strip():
+            log("feet grounding error: " + line)
+    if result.returncode != 0 or not temp.is_file() or temp.stat().st_size == 0:
+        if temp.exists():
+            temp.unlink()
+        warn("feet grounding failed for %s (%d): %s" % (
+            glb_path.name, result.returncode, (result.stderr or result.stdout or "").strip()))
+        return False
+    temp.replace(glb_path)
+    log("feet grounding passed: %s" % glb_path.name)
+    return True
+
+
 def check_shared_level_holds(glb_path):
     """Read-only level-hold guard on the final shared enemy GLB."""
     if not HOLD_SCRIPT.is_file():
@@ -775,6 +810,8 @@ def import_animation_clips(shared_skeleton, action_keys):
         unreal.SoftObjectPath(pipeline.get_path_name()))
     normalized_anim = normalize_glb(ANIM_GLB, "_shared")
     if normalized_anim is None or not normalized_anim.is_file():
+        return False
+    if not ground_glb(normalized_anim):
         return False
     if not check_shared_level_holds(normalized_anim):
         return False
