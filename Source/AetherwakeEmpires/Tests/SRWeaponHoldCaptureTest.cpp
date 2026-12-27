@@ -1,5 +1,6 @@
 #include "Tests/SRWeaponHoldCaptureTest.h"
 
+#include "Tests/SRHeavyPistolClearance.h"
 #include "Tests/SRTestInput.h"
 #include "Tests/SRWeaponTorsoGap.h"
 
@@ -2157,6 +2158,25 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			Check(ReferenceHoldOk(Case.Family, IdleRef),
 				FString::Printf(TEXT("%s idle hold matches the reference hold: %s"), *FamilyName, ReferenceHoldLabel(Case.Family)),
 				ReferenceHoldDetail(Case.Family, IdleRef) + TEXT(" ") + IdleMount);
+		}
+		if (ArmorTag == TEXT("Heavy") && Case.Family == ESRWeaponFamily::Pistol)
+		{
+			const SRHeavyPistolGap::FClearance Clearance = SRHeavyPistolGap::Measure(CurrentWeapon, Marine->GetMesh(), Marine.Get());
+			Check(Clearance.bValid
+					&& Clearance.HandGapCm >= SRHeavyPistolGap::MinClearanceCm
+					&& Clearance.PistolGapCm >= SRHeavyPistolGap::MinClearanceCm,
+				TEXT("Heavy pistol right hand and pistol clear the chest armor at idle"),
+				SRHeavyPistolGap::ClearanceDetail(Clearance));
+			Check(Clearance.bValid && Clearance.ShoulderVerts > 0
+					&& Clearance.ChestBoxOverlapVerts == 0 && Clearance.ShoulderBoxOverlapVerts == 0,
+				TEXT("Heavy pistol idle weapon box does not overlap chest or shoulder armor"),
+				SRHeavyPistolGap::BoxOverlapDetail(Clearance));
+			Check(Clearance.bValid && Clearance.HandVerts > 0 && Clearance.ChestVerts > 0
+					&& Clearance.ShoulderVerts > 0 && Clearance.ChestHandBoxOverlapVerts == 0
+					&& Clearance.ShoulderHandBoxOverlapVerts == 0 && Clearance.ChestBoxOverlapVerts == 0
+					&& Clearance.ShoulderBoxOverlapVerts == 0,
+				TEXT("Heavy pistol idle weapon and right hand stay clear of chest and shoulder armor"),
+				SRHeavyPistolGap::HandBoxOverlapDetail(Clearance));
 		}
 		Check(bIdleFrame, FString::Printf(TEXT("%s idle hold frame saved"), *FamilyName), IdleFrame);
 		if (bReferenceHold)

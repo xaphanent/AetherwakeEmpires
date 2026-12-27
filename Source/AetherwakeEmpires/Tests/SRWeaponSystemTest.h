@@ -36,6 +36,7 @@ protected:
 		ShotgunFire,
 		PistolFire,
 		ReloadWait,
+		HeavyPistolIdle,
 		Finished
 	};
 
