@@ -536,9 +536,9 @@ float ASRMarineCharacter::ResolveBodyAnimationRate(const FString& State, const F
 	if (State == TEXT("Run"))
 	{
 		if (Family == TEXT("Rifle")) return 1.2f;
-		if (Family == TEXT("Shotgun")) return 1.06f;
-		if (Family == TEXT("Sniper")) return 0.9f;
-		if (Family == TEXT("Pistol")) return 1.1f;
+		if (Family == TEXT("Shotgun")) return 1.21f;
+		if (Family == TEXT("Sniper")) return 1.20f;
+		if (Family == TEXT("Pistol")) return 1.18f;
 		return 1.0f;
 	}
 	if (State == TEXT("Backpedal"))

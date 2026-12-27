@@ -465,6 +465,7 @@ void ASRCoverMotionCheck::EvaluateFootSlide(const FMoveStep& Step)
 	const bool bCrouchWalk = GroundCount > 0 && CrouchWalkFrames * 10 >= GroundCount * 9;
 	const bool bAimedWalk = GroundCount > 0 && AimedWalkFrames * 10 >= GroundCount * 9;
 	const bool bBackpedal = GroundCount > 0 && BackpedalFrames * 10 >= GroundCount * 9;
+	const bool bRun = GroundCount > 0 && RunFrames * 10 >= GroundCount * 9;
 	for (int32 Index = 1; Index < SlideFrames.Num(); ++Index)
 	{
 		const FFootSlideFrame& Prev = SlideFrames[Index - 1];
@@ -555,6 +556,11 @@ void ASRCoverMotionCheck::EvaluateFootSlide(const FMoveStep& Step)
 	{
 		Check(GroundSpeed >= 30.0f && StancePairs >= 20 && StrideSpeed > 0.0f && NetSlide <= NetSlideLimit,
 			FString::Printf(TEXT("backpedal planted foot does not slide in %s"), Step.Name), Detail);
+	}
+	if (bRun && !bRifleFamily)
+	{
+		Check(GroundSpeed >= 30.0f && StancePairs >= 20 && StrideSpeed > 0.0f && NetSlide <= NetSlideLimit,
+			FString::Printf(TEXT("upright run planted foot does not slide in %s"), Step.Name), Detail);
 	}
 	if (Step.bAim && Step.MoveDir > 0 && !bCrouchWalk)
 	{
