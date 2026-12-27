@@ -143,6 +143,8 @@ private:
 	bool bEnemyKeyDown = false;
 	float EnemyKeyReleaseTime = 0.0f;
 	float EnemyNextPressTime = 0.0f;
+	float EnemyLastPressTime = 0.0f;
+	float EnemySpawnHealth = 0.0f;
 	float EnemySettleTimer = 0.0f;
 	int32 EnemyIndex = 0;
 	int32 EnemyView = 0;
