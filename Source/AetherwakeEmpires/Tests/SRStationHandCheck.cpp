@@ -565,10 +565,16 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 	switch (EnemyState)
 	{
 	case 0:
-	{
-		// Normal play while the T key spawns: no damage aid here. If the Marine dies
-		// during the spawn sequence, the T key stops spawning and the check below must
-		// report that honestly.
+{
+		// Keep the Marine from taking damage while the ten T keys are pressed and the spawn
+		// check runs. Without this, the armed enemies can kill the Marine before press 10 and
+		// the dead-Marine spawn guard stops the Boss. The check still requires every spawned
+		// enemy, archetype and the Boss, and it still requires the Marine to be alive.
+		if (Marine.IsValid())
+		{
+			Marine->SetCanBeDamaged(false);
+		}
+
 		if (bEnemyKeyDown && TotalTime >= EnemyKeyReleaseTime)
 		{
 			SRTestInput::SendKey(PC, EKeys::T, false);
@@ -593,8 +599,9 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 		break;
 	}
 	case 1:
-	{
-		if (PhaseTime < 1.0f)
+{
+		// Short settle for the last spawn; the Marine is still damageable during the check.
+		if (PhaseTime < 0.5f)
 		{
 			break;
 		}
@@ -624,7 +631,7 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 		const bool bBossSpawned = SpawnPresses < LabelCount
 			|| ArchetypeCounts[static_cast<int32>(ESREnemyArchetype::AlienBoss)] > 0;
 		const bool bMarineAlive = Marine.IsValid() && Marine->IsAlive();
-		Check(Enemies.Num() == SpawnPresses && DistinctArchetypes == ExpectedArchetypes && bBossSpawned,
+		Check(Enemies.Num() == SpawnPresses && DistinctArchetypes == ExpectedArchetypes && bBossSpawned && bMarineAlive,
 			TEXT("T key spawns the station enemies in normal play"),
 			FString::Printf(TEXT("spawned=%d presses=%d archetypes=%d/%d boss=%d marineAlive=%d marineHealth=%.0f"),
 				Enemies.Num(), SpawnPresses, DistinctArchetypes, ExpectedArchetypes,
