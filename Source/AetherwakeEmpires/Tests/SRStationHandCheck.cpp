@@ -656,19 +656,13 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 		const float Health = Marine.IsValid() ? Marine->GetHealth() : 0.0f;
 		const float Delay = TotalTime - EnemyLastPressTime;
 		const bool bMarineAlive = Marine.IsValid() && Marine->IsAlive();
-		if (Health < EnemySpawnHealth || !bMarineAlive)
+		const bool bDamageSeen = Health < EnemySpawnHealth;
+		if (bDamageSeen || !bMarineAlive || Delay >= 5.0f)
 		{
-			Check(bMarineAlive && Delay >= 2.45f, TEXT("T-key spawned enemies deal normal damage after the 2.5 s delay"),
+			Check(bDamageSeen && bMarineAlive && Delay >= 2.45f,
+				TEXT("T-key spawned enemies deal normal damage after the 2.5 s delay"),
 				FString::Printf(TEXT("delay=%.2f s spawnHealth=%.0f health=%.0f damage=%.0f marineAlive=%d"),
-					Delay, EnemySpawnHealth, Health, EnemySpawnHealth - Health, bMarineAlive ? 1 : 0));
-		}
-		else if (Delay >= 5.0f)
-		{
-			Check(false, TEXT("T-key spawned enemies deal normal damage after the 2.5 s delay"),
-				FString::Printf(TEXT("delay=%.2f s spawnHealth=%.0f health=%.0f damage=0"), Delay, EnemySpawnHealth, Health));
-		}
-		if (Health < EnemySpawnHealth || !bMarineAlive || Delay >= 5.0f)
-		{
+					Delay, EnemySpawnHealth, Health, bDamageSeen ? EnemySpawnHealth - Health : 0.0f, bMarineAlive ? 1 : 0));
 			// Capture aid starts after the damage check: keep the Marine and the spawned
 			// enemies undamaged only while the hand frames are taken.
 			if (Marine.IsValid())
