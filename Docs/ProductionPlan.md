@@ -1025,8 +1025,8 @@ wrist along `dir` for `d = 0.20` m (Shotgun `dir [0.90, 0.28, 0.34]`, Sniper
 with the muzzle toward the deck. The Kubold rifle run, backpedal and sprint clips use the
 0.32 m fore-end hold (`d = 0.32`). The clips were rebuilt and re-imported.
 
-The current saved hold capture reports (Light, Medium and Heavy, latest 12-27 windowed
-reruns) each read **PASS (161 checks, 0 failed)**. Both MiniBoss hand closeups pass and
+All latest saved hold capture reports have 161 checks: Light, Medium and Heavy (12-27
+windowed reruns) each read **PASS (161 checks, 0 failed)**. Both MiniBoss hand closeups pass and
 show `anim=AS_Combat_Stance state=Combat`. The hold-pose gaps on every tier are: Boss torso
 +18.8 cm and Boss shoulder/arm +13.3 cm (`bandVerts=97`, front bone `upperarm_l`),
 MiniBoss torso +12.1 cm and MiniBoss shoulder/arm +20.6 cm (`bandVerts=71`, front bone
