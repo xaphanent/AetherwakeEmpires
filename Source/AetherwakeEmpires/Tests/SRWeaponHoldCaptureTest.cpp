@@ -3199,8 +3199,10 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 
 	case EPhase::EnemyHandCloseups:
 	{
-		// Tight closeups of the Boss and Miniboss hands on the weapon while the live
-		// AS_Combat_Stance loop plays: a front three-quarter view and a weapon-side view.
+		// Tight closeups of the Boss and Miniboss hands on the weapon in a held
+		// AS_Combat_Stance pose: a front three-quarter view and a weapon-side view.
+		// Hiding the other rigs can make the live enemy lose its target and drop to AS_Idle,
+		// so the capture holds Combat_Stance directly instead of sampling the live state.
 		static const TCHAR* HandLabels[] = { TEXT("Alien Robot Boss"), TEXT("Alien Robot Miniboss") };
 		static const TCHAR* HandFiles[][2] = {
 			{ TEXT("EnemyHands_AlienRobot_Boss_Front.png"), TEXT("EnemyHands_AlienRobot_Boss_Side.png") },
@@ -3212,6 +3214,15 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		static_assert(UE_ARRAY_COUNT(HandFiles) == HandRigCount, "One hand closeup file pair per rig");
 		if (EnemyHandCloseupIndex >= HandRigCount * HandViewCount)
 		{
+			if (ASREnemyCharacter* Held = HeldHandTarget.Get())
+			{
+				Held->SetActorTickEnabled(true);
+				if (USkeletalMeshComponent* HeldMesh = Held->GetEnemySkeletalMesh())
+				{
+					HeldMesh->SetPlayRate(1.0f);
+				}
+			}
+			HeldHandTarget = nullptr;
 			for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : RiggedEnemies)
 			{
 				if (ASREnemyCharacter* Restored = EnemyPtr.Get())
@@ -3235,6 +3246,18 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		if (!bPhaseActed)
 		{
 			bPhaseActed = true;
+			if (ASREnemyCharacter* PreviousHeld = HeldHandTarget.Get())
+			{
+				if (PreviousHeld != Target)
+				{
+					PreviousHeld->SetActorTickEnabled(true);
+					if (USkeletalMeshComponent* PreviousMesh = PreviousHeld->GetEnemySkeletalMesh())
+					{
+						PreviousMesh->SetPlayRate(1.0f);
+					}
+					HeldHandTarget = nullptr;
+				}
+			}
 			if (!Target)
 			{
 				Check(false, FString::Printf(TEXT("%s hand %s closeup shows AS_Combat_Stance fingers closed on the weapon"),
@@ -3256,6 +3279,9 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 					}
 				}
 			}
+			Target->SetActorTickEnabled(false);
+			Target->HoldCombatStanceForCapture(0.5f);
+			HeldHandTarget = Target;
 			const USkeletalMeshComponent* TargetMesh = Target->GetEnemySkeletalMesh();
 			const ASRWeaponBase* TargetWeapon = Target->GetEnemyWeapon();
 			FVector Focus = Target->GetActorLocation() + FVector(0.0f, 0.0f, 110.0f);
