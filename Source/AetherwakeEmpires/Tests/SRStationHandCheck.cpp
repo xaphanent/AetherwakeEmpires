@@ -565,16 +565,10 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 	switch (EnemyState)
 	{
 	case 0:
-{
-		// Keep the Marine from taking damage while the ten T keys are pressed and the spawn
-		// check runs. Without this, the armed enemies can kill the Marine before press 10 and
-		// the dead-Marine spawn guard stops the Boss. The check still requires every spawned
-		// enemy, archetype and the Boss, and it still requires the Marine to be alive.
-		if (Marine.IsValid())
-		{
-			Marine->SetCanBeDamaged(false);
-		}
-
+	{
+		// The Marine stays damageable while the ten T keys are pressed back to back. Each
+		// T-spawned enemy waits 2.5 s before its first shot, so the full set spawns and the
+		// Boss appears before any enemy fires.
 		if (bEnemyKeyDown && TotalTime >= EnemyKeyReleaseTime)
 		{
 			SRTestInput::SendKey(PC, EKeys::T, false);

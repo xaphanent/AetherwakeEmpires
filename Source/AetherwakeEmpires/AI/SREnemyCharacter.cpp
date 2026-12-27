@@ -1569,6 +1569,12 @@ bool ASREnemyCharacter::FollowMovePath(const FVector& Goal, float StopDistance, 
 	return false;
 }
 
+void ASREnemyCharacter::DelayAttack(float Seconds)
+{
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	NextShotTime = FMath::Max(NextShotTime, Now + FMath::Max(0.0f, Seconds));
+}
+
 void ASREnemyCharacter::StartReload()
 {
 	if (!IsAlive() || bReloading || CurrentAmmo >= MagazineSize)

@@ -222,6 +222,10 @@ public:
 	/** Lets the live AI animation update again after a capture hold. */
 	void ReleaseCaptureHold();
 
+	/** Keeps this enemy from firing for the given time, used after a spawn. */
+	UFUNCTION(BlueprintCallable, Category = "Enemy|Combat")
+	void DelayAttack(float Seconds);
+
 	// -------------------------------------------------------------- Hearing
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Hearing")
 	float HearingRange = 3500.0f;
