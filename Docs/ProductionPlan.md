@@ -1390,9 +1390,14 @@ press does not spawn because the dead Marine's spawn input returns early. The te
 leaves the Marine and enemies damageable during the T-key spawn check, so that failure is
 reported honestly. The capture aid (undamaged Marine and enemies) starts only after the
 spawn check, for the hand frames: the run saved 18 of 18 frames for the 9 spawned enemies
-and the MiniBoss station checks passed (front torso gap +13.6 cm / shoulder/arm +19.0 cm;
-side +12.1 cm / +20.6 cm; hand contact `rightBehindStock=-23.6 cm` on both views); the
-Boss station checks and station Boss frames did not run because the Boss did not spawn.
+and the MiniBoss station checks passed (front torso gap +13.7 cm / shoulder/arm +13.1 cm;
+side +13.7 cm / +13.1 cm; hand contact `rightBehindStock=-23.6 cm` on both views,
+`leftBehindStock=-28.4 cm` front / `-28.3 cm` side). The Boss/MiniBoss station target now
+freezes its live pose at a fixed clip time (0.5 s) before measuring and taking frames, so
+the gap does not depend on the animation frame at capture time. Two repeated windowed
+runs gave the same MiniBoss numbers and 18 of 18 frames; the earlier live-pose run measured
+front +13.6 cm / +19.0 cm and side +12.1 cm / +20.6 cm. The Boss station checks and
+station Boss frames did not run because the Boss did not spawn.
 The earlier **PASS (35 checks, 0 failed)** run spawned 10 of 10 because it made the Marine
 and enemies undamaged from the first tick, which hid the normal-play Marine death; its
 Boss numbers (torso +10.3 cm front / +12.3 cm side) came from that aid. The normal station

@@ -149,6 +149,7 @@ private:
 	int32 EnemyFrames = 0;
 	int32 EnemyFrameFailures = 0;
 	bool bEnemyShotPending = false;
+	bool bEnemyPoseFrozen = false;
 	float EnemyShotStart = 0.0f;
 	FString EnemyShotFile;
 	TArray<TWeakObjectPtr<ASREnemyCharacter>> Enemies;

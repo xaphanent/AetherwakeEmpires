@@ -654,6 +654,7 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 		EnemyView = 0;
 		EnemySettleTimer = 0.0f;
 		bEnemyShotPending = false;
+		bEnemyPoseFrozen = false;
 		EnemyState = Enemies.Num() > 0 ? 2 : 3;
 		PhaseTime = 0.0f;
 		break;
@@ -708,6 +709,11 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 				++EnemyView;
 				if (EnemyView >= 2)
 				{
+					if (bEnemyPoseFrozen)
+					{
+						Enemy->SetActorTickEnabled(true);
+						bEnemyPoseFrozen = false;
+					}
 					EnemyView = 0;
 					++EnemyIndex;
 				}
@@ -723,10 +729,23 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 		}
 		const int32 Archetype = static_cast<int32>(Enemy->GetEnemyArchetype());
 		const TCHAR* Label = (Archetype >= 0 && Archetype < LabelCount) ? ArchetypeLabels[Archetype] : TEXT("Enemy");
-		// The Boss and Miniboss hold-override rigs: the weapon rear must stay ahead of the
-		// torso surface, not pass through it.
+		// The Boss and Miniboss hold-override rigs: freeze the live pose at a fixed clip time
+		// before measuring and taking their frames, so the clearance result does not change
+		// with the animation frame at capture time.
 		if (Enemy->GetEnemyArchetype() == ESREnemyArchetype::AlienBoss || Enemy->GetEnemyArchetype() == ESREnemyArchetype::AlienMiniBoss)
 		{
+			if (!bEnemyPoseFrozen)
+			{
+				bEnemyPoseFrozen = true;
+				Enemy->SetActorTickEnabled(false);
+				if (USkeletalMeshComponent* Mesh = Enemy->GetEnemySkeletalMesh())
+				{
+					Mesh->SetPlayRate(0.0f);
+					Mesh->SetPosition(0.5f, false);
+					Mesh->TickAnimation(0.0f, false);
+					Mesh->RefreshBoneTransforms();
+				}
+			}
 			const SRWeaponTorsoGap::FWeaponTorsoGap TorsoGap = SRWeaponTorsoGap::Measure(Enemy);
 			Check(SRWeaponTorsoGap::bClear(TorsoGap.Torso),
 				FString::Printf(TEXT("%s weapon rear stays clear of the torso (%s view)"), Label, EnemyView == 0 ? TEXT("front") : TEXT("side")),
