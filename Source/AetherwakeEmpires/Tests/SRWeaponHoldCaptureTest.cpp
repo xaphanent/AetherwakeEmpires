@@ -1751,7 +1751,6 @@ void ASRWeaponHoldCaptureTest::StartWeaponCase()
 	LocomotionRunTicks = 0;
 	LocomotionWalkStateTime = 0.0f;
 	LocomotionWalkTicks = 0;
-	bLocomotionAimReleased = false;
 	bWalkHandSampled = false;
 	bRunHandSampled = false;
 	bWalkArmChecked = false;
@@ -1976,10 +1975,8 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		bLocomotionRunTick = LocomotionState == TEXT("Run");
 		LocomotionWalkTicks = bLocomotionWalkTick ? LocomotionWalkTicks + 1 : 0;
 		LocomotionRunTicks = bLocomotionRunTick ? LocomotionRunTicks + 1 : 0;
-		LocomotionWalkStateTime = bLocomotionWalkTick
-			? (LocomotionWalkTicks > 1 ? LocomotionWalkStateTime + DeltaSeconds : 0.0f) : 0.0f;
-		LocomotionRunStateTime = bLocomotionRunTick
-			? (LocomotionRunTicks > 1 ? LocomotionRunStateTime + DeltaSeconds : 0.0f) : 0.0f;
+		LocomotionWalkStateTime = LocomotionWalkTicks > 1 ? LocomotionWalkStateTime + DeltaSeconds : 0.0f;
+		LocomotionRunStateTime = LocomotionRunTicks > 1 ? LocomotionRunStateTime + DeltaSeconds : 0.0f;
 	}
 	const bool bWalkSettled = LocomotionWalkTicks > 2 && LocomotionWalkStateTime >= 0.12f;
 	const bool bRunSettled = LocomotionRunTicks >= 2 && LocomotionRunStateTime >= 0.12f;
@@ -2077,32 +2074,25 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	{
 		const USkeletalMeshComponent* HoldMesh = Marine->GetMesh();
 		// Walk and Run samples skip the transition ticks and wait 0.12 s after the first
-		// settled tick. Locomotion holds aim while Walk starts, so the Walk body state and
-		// weapon walk pose stay active until the settled Walk samples are taken, then aim
-		// is released to reach Run. The Run hold waits out the blend from the two-hand walk
-		// clip; the pistol run also keeps both hands on the grip in the Weaver hold. The first tick of each state
-		// starts the 0.12 s hold instead of adding one frame delta to it, so a long frame
-		// cannot sample the transition pose.
-		if (HoldMesh && (bLocomotionWalkTick || (bLocomotionRunTick && bRunSettled)))
+		// settled tick. Aim stays held while Walk starts, then releases so the body can
+		// reach Run. The Run hold waits out the blend from the two-hand walk clip.
+		if (HoldMesh && (bWalkSettled || (bLocomotionRunTick && bRunSettled)))
 		{
 			const float Gap = LeftPalmAxisGap(CurrentWeapon, HoldMesh);
 			const float Curl = FingerCurlRatio(HoldMesh, TEXT("l"));
 			const float RightCurl = FingerCurlRatio(HoldMesh, TEXT("r"));
 			const float LeftOffGap = MeasureReferenceHold(CurrentWeapon, HoldMesh, Marine.Get()).LeftPalmGap;
-			if (bLocomotionWalkTick)
+			if (bWalkSettled)
 			{
-				if (bWalkSettled)
+				WalkSupportGap = bWalkHandSampled ? FMath::Max(WalkSupportGap, Gap) : Gap;
+				WalkFingerCurl = bWalkHandSampled ? FMath::Max(WalkFingerCurl, Curl) : Curl;
+				WalkRightFingerCurl = bWalkHandSampled ? FMath::Max(WalkRightFingerCurl, RightCurl) : RightCurl;
+				WalkLeftOffMin = bWalkHandSampled ? FMath::Min(WalkLeftOffMin, LeftOffGap) : LeftOffGap;
+				bWalkHandSampled = true;
+				if (!bWalkArmChecked)
 				{
-					WalkSupportGap = bWalkHandSampled ? FMath::Max(WalkSupportGap, Gap) : Gap;
-					WalkFingerCurl = bWalkHandSampled ? FMath::Max(WalkFingerCurl, Curl) : Curl;
-					WalkRightFingerCurl = bWalkHandSampled ? FMath::Max(WalkRightFingerCurl, RightCurl) : RightCurl;
-					WalkLeftOffMin = bWalkHandSampled ? FMath::Min(WalkLeftOffMin, LeftOffGap) : LeftOffGap;
-					bWalkHandSampled = true;
-					if (!bWalkArmChecked)
-					{
-						bWalkArmChecked = true;
-						CheckArmStructure(HoldMesh, FamilyName, TEXT("walk view"));
-					}
+					bWalkArmChecked = true;
+					CheckArmStructure(HoldMesh, FamilyName, TEXT("walk view"));
 				}
 			}
 			else
@@ -2355,7 +2345,6 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			FString::Printf(TEXT("%s walk and run keep the closed right trigger hand on the grip"), *FamilyName),
 			FString::Printf(TEXT("walkRightCurl=%.2f runRightCurl=%.2f"), WalkRightFingerCurl, RunRightFingerCurl));
 		CheckArmStructure(Marine->GetMesh(), FamilyName, TEXT("run view"));
-		SetKey(EKeys::RightMouseButton, false);
 		HoldMove(FKey());
 		LogStep(TEXT("locomotion captured"), FString::Printf(TEXT("family=%s action changes %d -> %d"),
 			*FamilyName, LocomotionPoseChanges, Anim ? Anim->GetPoseChangeCount() : -1));

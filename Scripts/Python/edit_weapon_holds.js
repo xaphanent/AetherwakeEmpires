@@ -92,30 +92,26 @@ const COVER_STANDING_GRIP = [-0.05, 0.34, 0.12];
 // the raised hold.
 const KUBOLD_COVER_STANDING = { name: 'Kubold_CoverStanding', cloneFrom: 'Kubold_Rifle_Idle', grip: COVER_STANDING_GRIP, d: 0.16 };
 
-// Pistol two-hand hold: the left hand wraps the right hand at the grip instead of
-// supporting a long gun from below. The left wrist sits just ahead of, below and left
-// of the right wrist, and the left hand is the sagittal mirror of the right grip hand
-// so its palm faces the right hand and the fingers wrap around it. The walk, the
-// backward walk and the low cover clip keep the two-hand wrap.
+// Pistol Weaver hold: both hands wrap the grip at chest height instead of a long-gun
+// barrel support. The left wrist sits just ahead of, below and left of the right wrist,
+// and the left hand is the sagittal mirror of the right grip hand so its palm faces the
+// right hand and the fingers wrap around it. Every pistol clip uses this grip.
 const PISTOL_LEFT_OFFSET = [0.010, -0.010, 0.020];
 const PISTOL_HAND_L = qnorm([REF_HAND_R[0], -REF_HAND_R[1], -REF_HAND_R[2], REF_HAND_R[3]]);
-// Pistol reference hold: one hand on the grip at chest height, left hand free. The pistol
-// clips leave the left arm down at the side (left wrist target from the shoulder midpoint)
-// instead of wrapping the grip. Pistol_Run is also the sprint clip: the sprint body leans
-// forward and the Heavy armor chest bone sits higher above the shoulder midpoint than the
-// Light one, so the grip sits 4 cm higher (up -0.09 instead of -0.13) and the pistol stays
-// in the chest band (>= -22 cm below spine_03) on every armor tier with margin.
-const PISTOL_FREE_LEFT = [0.20, -0.36, 0.06];
+// Pistol_Run is also the sprint clip: the sprint body leans forward and the Heavy armor
+// chest bone sits higher above the shoulder midpoint than the Light one, so the grip sits
+// 4 cm higher (up -0.09 instead of -0.13) and the pistol stays in the chest band
+// (>= -22 cm below spine_03) on every armor tier with margin.
 const PISTOL_CLIPS = [
   // Heavy chest and shoulder armor reaches far ahead of the chest bone: the idle grip
-  // sits 2 cm lower and 25 cm farther forward so the pistol and hand clear the armor
+  // sits 2 cm lower and 21 cm farther forward so the pistol and hand clear the armor
   // and read in the side view on every tier while staying above the chest-height floor.
-  { name: 'Pistol_Idle', source: 'Idle', grip: [-0.05, -0.17, 0.35], leftFree: PISTOL_FREE_LEFT },
-  // Pistol walk and backward walk: both hands on the pistol (the wrap above). The Backpedal
-  // body state plays Pistol_Backpedal; the upright run and sprint keep the one-handed hold.
+  // Shift it 6 cm to the left so both arms reach the Weaver wrap through the idle torso sway.
+  { name: 'Pistol_Idle', source: 'Idle', grip: [0.06, -0.17, 0.31] },
+  // Walk, backward walk, run/sprint and cover all keep the Weaver two-hand grip.
   { name: 'Pistol_Walk', source: 'Walk_Fight_Forward_inplace', grip: [-0.05, -0.10, 0.13] },
   { name: 'Pistol_Backpedal', source: 'Walk_Backward_with_Gun_inplace', grip: [-0.04, -0.04, 0.13], d: 0.16 },
-  { name: 'Pistol_Run', source: 'Rifle_Charge_inplace', grip: [-0.05, -0.09, 0.12], leftFree: PISTOL_FREE_LEFT },
+  { name: 'Pistol_Run', source: 'Rifle_Charge_inplace', grip: [-0.05, -0.09, 0.12] },
   // Pistol low-ready cover: the pistol is too short for the raised standing hold at tall cover,
   // so it keeps this crouch hold. The grip sits 8.5 cm below the shoulder midpoint (4.5 cm lower
   // than before) so the top of the pistol stays at least 12 cm under the 160 cm cover rim on
@@ -444,7 +440,7 @@ function createLevelHoldMeasure(helpers) {
 function processAnimation(g, helpers, anim, hold, pistol, lockPelvis, requireLevelHold) {
   hold = hold || HOLDS[anim.name] || DEFAULT_HOLD;
   const barrelDir = norm(hold.dir || [0, 0, 1]);
-  const pistolWrap = pistol && !hold.leftFree;
+  const pistolWrap = !!pistol;
   const leftOffset = pistolWrap ? PISTOL_LEFT_OFFSET
     : add(mul(barrelDir, hold.d === undefined ? 0.16 : hold.d), [0, -(hold.drop || 0), 0]);
   const channels = collectChannels(g, anim);
@@ -459,9 +455,9 @@ function processAnimation(g, helpers, anim, hold, pistol, lockPelvis, requireLev
     const shoulderMid = mul(add(helpers.world(vals, 'upperarm_l').pos, helpers.world(vals, 'upperarm_r').pos), 0.5);
     const targetR = add(shoulderMid, hold.grip);
     const solvedR = helpers.solveArm(vals, 'r', targetR, [-0.45, -1.0, 0.15], REF_HAND_R);
-    const targetL = hold.leftFree ? add(shoulderMid, hold.leftFree) : add(solvedR.wrist, leftOffset);
+    const targetL = add(solvedR.wrist, leftOffset);
     const solvedL = helpers.solveArm(vals, 'l', targetL, [0.45, -1.0, 0.15],
-      hold.leftFree ? null : (pistolWrap ? PISTOL_HAND_L : supportHand));
+      pistolWrap ? PISTOL_HAND_L : supportHand);
     maxShortfallR = Math.max(maxShortfallR, solvedR.shortfall);
     maxShortfallL = Math.max(maxShortfallL, solvedL.shortfall);
     const sep = sub(solvedL.wrist, solvedR.wrist);

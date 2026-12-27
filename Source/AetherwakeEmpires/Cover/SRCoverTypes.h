@@ -61,8 +61,8 @@ struct AETHERWAKEEMPIRES_API FSRCoverMath
 		return WeaponTopZ - RimTopZ >= Clearance;
 	}
 
-	/** Tall cover up to RaisedMax height uses the raised standing hold: the Marine stands at the
-	 *  wall and aims over the rim. Taller walls keep the low-ready crouch. */
+	/** Medium cover up to RaisedMax height uses the raised standing hold: the Marine stands at
+	 *  the wall and aims over the rim. Taller walls keep the low-ready crouch and block fire. */
 	static bool UsesRaisedStandingCover(float CoverHeight, float LowMax, float RaisedMax)
 	{
 		return CoverHeight > LowMax && CoverHeight <= RaisedMax;

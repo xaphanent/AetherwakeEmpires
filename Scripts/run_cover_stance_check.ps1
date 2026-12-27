@@ -1,6 +1,8 @@
 # Live cover-stance check on the cover test map (L_CoverTest).
 # Runs the game windowed with the real Marine pawn, the real player camera and real keys:
-# walks in and takes Cover_High_B, waits, aims (RMB), leaves; then Cover_Wall_D the same way.
+# walks in and takes Cover_High_F (150 cm medium cover, fires over the rim), Cover_High_B
+# (160 cm tall cover, fire blocked), then Cover_Wall_D (220 cm wall, fire blocked), waits,
+# aims (RMB), and leaves at each cover.
 # Saves frames from the player view: Saved/CoverStance_*.png. Report: Saved/CoverStanceReport.txt.
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $Cmd = "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"

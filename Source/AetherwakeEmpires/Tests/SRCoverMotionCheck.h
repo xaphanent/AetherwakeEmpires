@@ -170,8 +170,8 @@ private:
 	float AllMinLAlongPct = 1000.0f;
 	float AllMaxLAlongPct = -1000.0f;
 	FString AllStates;
-	// Pistol samples split by carry rule: the walk/backpedal steps wrap both hands,
-	// while the upright run keeps the left hand off the pistol.
+	// Pistol samples cover every motion step, including the upright run, with both hands
+	// wrapped around the grip in the Weaver hold.
 	int32 PistolWrapFrames = 0;
 	float PistolWrapMinGap = 1000.0f;
 	float PistolWrapMaxGap = 0.0f;
@@ -179,11 +179,6 @@ private:
 	float PistolWrapMaxLWpn = 0.0f;
 	float PistolWrapMaxRCurl = 0.0f;
 	float PistolWrapMaxLCurl = 0.0f;
-	int32 PistolRunFrames = 0;
-	float PistolRunMinLWpn = 1000.0f;
-	float PistolRunMaxRWpn = 0.0f;
-	float PistolRunMaxRCurl = 0.0f;
-	float PistolRunMaxLCurl = 0.0f;
 
 	// Foot slide samples of a moving step: planted foot world speed against the floor.
 	TArray<FFootSlideFrame> SlideFrames;

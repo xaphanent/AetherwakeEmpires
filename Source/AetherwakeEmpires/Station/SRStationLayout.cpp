@@ -697,11 +697,10 @@ namespace SRStation
 				const float HalfWidth = 60.0f;
 				const float HalfHeight = 55.0f;
 
-				// One high-cover piece in every station: a 150 cm wall across the middle of the
-				// Bridge, a short walk ahead of the PlayerStart. It is placed before the random
-				// low pieces, which keep clear of it through their overlap check. It is a wall:
-				// the Marine crouches low-ready behind the face and leans out past the edge to
-				// fire, never over the rim.
+				// One high-cover piece in every station: a 150 cm medium wall across the middle of
+				// the Bridge, a short walk ahead of the PlayerStart. It is placed before the random
+				// low pieces, which keep clear of it through their overlap check. It is a medium
+				// wall, so the Marine stands and aims over the rim.
 				if (Room.Role == ERoomRole::Bridge)
 				{
 					const float HighHalfHeight = 75.0f;

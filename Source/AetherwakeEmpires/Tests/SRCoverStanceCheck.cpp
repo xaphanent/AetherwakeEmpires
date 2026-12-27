@@ -31,8 +31,8 @@
 
 namespace
 {
-	const TCHAR* const CoverTags[2] = { TEXT("HighB"), TEXT("WallD") };
-	const TCHAR* const CoverLabels[2] = { TEXT("Cover_High_B"), TEXT("Cover_Wall_D") };
+	const TCHAR* const CoverTags[3] = { TEXT("HighF"), TEXT("HighB"), TEXT("WallD") };
+	const TCHAR* const CoverLabels[3] = { TEXT("Cover_High_F"), TEXT("Cover_High_B"), TEXT("Cover_Wall_D") };
 
 	float SRCSHandGap(const USkeletalMeshComponent* Mesh)
 	{
@@ -330,7 +330,7 @@ void ASRCoverStanceCheck::StartCover()
 void ASRCoverStanceCheck::NextCover()
 {
 	++CoverIndex;
-	if (CoverIndex >= 2)
+	if (CoverIndex >= 3)
 	{
 		Finish();
 		return;
@@ -354,18 +354,18 @@ void ASRCoverStanceCheck::Evaluate(const TCHAR* WindowName, ASRCoverActor* Cover
 	LogStep(TEXT("result"), Detail);
 
 	const FString Prefix = FString::Printf(TEXT("%s %s"), *Tag, WindowName);
-	// Tall cover within the raised limit uses the raised standing hold: the Marine stands at
-	// the wall and aims over the rim. Taller walls keep the low-ready crouch.
+	// Medium cover within the raised limit uses the raised standing hold: the Marine stands at
+	// the wall and aims over the rim. Taller walls keep the low-ready crouch and block fire.
 	const bool bRaisedStanding = FSRCoverMath::UsesRaisedStandingCover(Cover->CoverHeight, Settings.LowCoverMaxHeight, Settings.TallCoverAimMaxHeight);
 	const bool bWeaponSampled = bAny && S.bWpnSampled;
 	if (bRaisedStanding)
 	{
 		Check(bAny && S.bCoverStanding && !S.bCoverCrouching && S.States == TEXT("CoverStanding"),
-			FString::Printf(TEXT("%s stance is the raised standing hold at tall cover"), *Prefix), Detail);
+			FString::Printf(TEXT("%s stance is the raised standing hold at medium cover"), *Prefix), Detail);
 	}
 	else
 	{
-		// Low cover and tall walls above the raised limit stay in the low-ready crouch.
+		// Low cover and tall walls above the medium limit stay in the low-ready crouch.
 		Check(bAny && S.bCoverCrouching && !S.bCoverStanding && S.States == TEXT("CoverCrouching"),
 			FString::Printf(TEXT("%s stance is the low-ready cover crouch"), *Prefix), Detail);
 	}
@@ -479,9 +479,11 @@ void ASRCoverStanceCheck::Tick(float DeltaSeconds)
 		Check(!Marine->IsA<ASRTestMarineCharacter>(), TEXT("Marine runs in normal play on the cover test map"),
 			FString::Printf(TEXT("pawn=%s weapon=%s cam=%s fov=%.0f"), *Marine->GetName(), *Marine->GetEquippedWeapon()->GetName(),
 				*Marine->GetCameraLocation().ToCompactString(), Marine->GetCameraFov()));
-		Covers[0] = FindCover(CoverLabels[0]);
-		Covers[1] = FindCover(CoverLabels[1]);
-		for (int32 Index = 0; Index < 2; ++Index)
+		for (int32 Index = 0; Index < 3; ++Index)
+		{
+			Covers[Index] = FindCover(CoverLabels[Index]);
+		}
+		for (int32 Index = 0; Index < 3; ++Index)
 		{
 			const ASRCoverActor* Cover = Covers[Index].Get();
 			Check(Cover != nullptr, FString::Printf(TEXT("%s exists on the map"), CoverLabels[Index]),
@@ -489,7 +491,7 @@ void ASRCoverStanceCheck::Tick(float DeltaSeconds)
 					Cover->GetCoverOrigin().Y, Cover->GetCoverOrigin().Z, Cover->CoverHeight, Cover->CoverHalfWidth, Cover->CoverDepth,
 					static_cast<int32>(Cover->GetCoverType()), Cover->GetCoverNormal().X, Cover->GetCoverNormal().Y) : TEXT("missing"));
 		}
-		if (!Covers[0].IsValid() || !Covers[1].IsValid())
+		if (!Covers[0].IsValid() || !Covers[1].IsValid() || !Covers[2].IsValid())
 		{
 			Finish();
 			return;

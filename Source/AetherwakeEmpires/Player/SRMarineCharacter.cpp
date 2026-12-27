@@ -2,6 +2,7 @@
 
 #include "AI/SRDifficulty.h"
 #include "Animation/AnimEnums.h"
+#include "Animation/SRArmIK.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
@@ -54,8 +55,17 @@
 #include "Weapons/SRWeaponCatalog.h"
 #include "Weapons/SRWeaponInventoryComponent.h"
 
+void USRMarineSkeletalMeshComponent::FinalizeBoneTransform()
+{
+	// Keep the arm bone lengths and joint angles natural after each body clip evaluation.
+	SRArmIK::ApplyToPose(this, nullptr);
+	Super::FinalizeBoneTransform();
+}
+
 ASRMarineCharacter::ASRMarineCharacter(const FObjectInitializer& ObjectInitializer)
-	: Super(ObjectInitializer.SetDefaultSubobjectClass<USRMarineMovementComponent>(ACharacter::CharacterMovementComponentName))
+	: Super(ObjectInitializer
+		.SetDefaultSubobjectClass<USRMarineMovementComponent>(ACharacter::CharacterMovementComponentName)
+		.SetDefaultSubobjectClass<USRMarineSkeletalMeshComponent>(ACharacter::MeshComponentName))
 {
 	PrimaryActorTick.bCanEverTick = true;
 	bReplicates = true;
@@ -608,8 +618,8 @@ void ASRMarineCharacter::UpdateBodyAnimation(float DeltaSeconds)
 	FString State = TEXT("Idle");
 	if (IsInCover())
 	{
-		// Tall cover within the raised limit stands the Marine up in the raised standing hold to
-		// aim over the rim. Low cover and taller walls keep the low-ready crouch.
+		// Medium cover within the raised limit stands the Marine up in the raised standing hold
+		// to aim over the rim. Low cover and taller walls keep the low-ready crouch.
 		State = IsRaisedCoverStanding() ? TEXT("CoverStanding") : TEXT("CoverCrouching");
 	}
 	else if (bIsCrouched && Speed2D > 18.0f)
@@ -2456,7 +2466,7 @@ bool ASRMarineCharacter::IsTallCoverFiringBlocked() const
 	{
 		return false;
 	}
-	// The raised standing hold at tall cover aims over the rim: the weapon clears the rim by
+	// The raised standing hold at medium cover aims over the rim: the weapon clears the rim by
 	// the rim clearance rule, so fire is open without a lean.
 	if (IsRaisedCoverStanding())
 	{

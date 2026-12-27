@@ -242,7 +242,7 @@ const TCHAR* ASRHUD::GetCoverLabel(ESRCoverState State, bool bRaisedStanding)
 	switch (State)
 	{
 	case ESRCoverState::InCover:
-		// Tall cover within the raised limit stands the Marine up in the raised standing hold
+		// Medium cover within the raised limit stands the Marine up in the raised standing hold
 		// and aims over the rim. Low cover and taller walls keep the low-ready crouch behind
 		// the face, so the label names the stance the Marine holds.
 		return bRaisedStanding ? TEXT("HIGH COVER") : TEXT("LOW COVER");

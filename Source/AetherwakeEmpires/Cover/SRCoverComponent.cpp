@@ -494,8 +494,8 @@ void USRCoverComponent::SnapToCover(ASRCoverActor* CoverActor, int32 SlotIndex)
 	SetCoverState(ESRCoverState::InCover);
 	ApplyCoverPlacement();
 
-	// Low cover and tall walls the raised hold cannot clear use the low-ready crouch. Tall cover
-	// within the raised limit stands the Marine up and holds the weapon over the rim. The pistol
+	// Low cover and tall walls the raised hold cannot clear use the low-ready crouch. Medium
+	// cover within the raised limit stands the Marine up and holds the weapon over the rim. The pistol
 	// is too short for the raised hold, so it keeps the low-ready crouch at every cover and stays
 	// below the rim.
 	const ASRWeaponBase* HeldWeapon = Marine->GetEquippedWeapon();

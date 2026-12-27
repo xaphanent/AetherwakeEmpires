@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "SRTypes.h"
 #include "SRMarineCharacter.generated.h"
 
@@ -34,6 +35,16 @@ struct FSRStationNoticeState
 
 	UPROPERTY()
 	float Duration = 4.0f;
+};
+
+/** Rigged Marine body mesh that applies the runtime two-bone arm IK before the pose is finalized. */
+UCLASS()
+class AETHERWAKEEMPIRES_API USRMarineSkeletalMeshComponent : public USkeletalMeshComponent
+{
+	GENERATED_BODY()
+
+public:
+	virtual void FinalizeBoneTransform() override;
 };
 
 /**
@@ -106,7 +117,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Marine")
 	bool IsCrouchingForCover() const { return bCoverCrouching; }
 
-	/** True in tall cover within the raised limit: the Marine stands at the wall and aims over the rim. */
+	/** True in medium cover within the raised limit: the Marine stands at the wall and aims over the rim. */
 	UFUNCTION(BlueprintPure, Category = "Marine")
 	bool IsRaisedCoverStanding() const { return bCoverStanding; }
 

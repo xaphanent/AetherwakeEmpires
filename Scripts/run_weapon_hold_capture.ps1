@@ -4,7 +4,7 @@
 #   Saved/WeaponHold_<Tier>_<Family>_Idle.png, _Locomotion.png, _Sprint.png, _HighCover.png,
 #   _CoverCrouching.png, _TallCover.png, plus _IdleFront.png and _IdleSide.png (front and
 #   right-side views of the idle hold) for Pistol, Shotgun and Sniper.
-# The standing and sprint holds of Pistol (one-handed at chest height), Shotgun
+# The standing and sprint holds of Pistol (Weaver two-handed grip at chest height), Shotgun
 # (two-handed across the chest) and Sniper (low across the body) are checked against
 # their reference holds; the Rifle keeps the shared two-hand shoulder-line hold.
 #   Saved/WeaponHoldCapture_<Tier>Report.txt

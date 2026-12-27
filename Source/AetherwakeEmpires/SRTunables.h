@@ -81,10 +81,11 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Cover")
 	float TallCoverStandBack = 60.0f;
 
-	/** Tall cover up to this height uses the raised standing hold: the Marine stands at the wall
-	 *  and aims over the rim. Taller walls keep the low-ready crouch behind the face. */
+	/** Medium cover up to this height uses the raised standing hold: the Marine stands at the
+	 *  wall and aims over the rim. Taller walls keep the low-ready crouch behind the face and
+	 *  cannot fire over the top. */
 	UPROPERTY(Config, EditAnywhere, Category = "Cover")
-	float TallCoverAimMaxHeight = 170.0f;
+	float TallCoverAimMaxHeight = 150.0f;
 
 	/** Rim clearance rule for the raised standing hold: the top of the weapon box must sit at
 	 *  least this far above the cover rim. The live stance check and the hold capture share it. */

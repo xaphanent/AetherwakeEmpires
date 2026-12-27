@@ -16,14 +16,14 @@ class UPointLightComponent;
  *
  * Start with -SRCoverStanceCheck on /Game/Maps/L_CoverTest in windowed mode. The harness uses
  * the normal player pawn, the normal player camera and the normal keys: it stages the Marine
- * on the floor in front of Cover_High_B, then Cover_Wall_D, walks in with W, presses Space to
- * take cover, waits, aims (RMB), and leaves with Space. At each cover it logs and checks the
- * stance, the cover label the HUD rule gives, the gap between the weapon and the cover mesh,
- * and the player camera (inside the cover, blocked line to the Marine, distance, FOV).
- * Cover_High_B (160 cm) is tall cover within the raised limit: the Marine stands in the raised
+ * on the floor in front of Cover_High_F, Cover_High_B and Cover_Wall_D, walks in with W,
+ * presses Space to take cover, waits, aims (RMB), and leaves with Space. At each cover it logs
+ * and checks the stance, the cover label the HUD rule gives, the gap between the weapon and
+ * the cover mesh, and the player camera (inside the cover, blocked line to the Marine,
+ * distance, FOV). Cover_High_F (150 cm) is medium cover: the Marine stands in the raised
  * standing hold and the weapon top clears the rim by TallCoverRimClearance (12 cm) on every
- * frame, fire open. Cover_Wall_D (220 cm) is above the raised limit and keeps the low-ready
- * crouch behind the face, fire blocked.
+ * frame, fire open. Cover_High_B (160 cm) and Cover_Wall_D (220 cm) are tall cover: they keep
+ * the low-ready crouch behind the face, fire blocked.
  * Frames come from the real player view: Saved/CoverStance_*.png. Report:
  * Saved/CoverStanceReport.txt.
  *
@@ -111,7 +111,7 @@ private:
 	TObjectPtr<UPointLightComponent> CaptureLight;
 
 	TWeakObjectPtr<ASRMarineCharacter> Marine;
-	TWeakObjectPtr<ASRCoverActor> Covers[2];
+	TWeakObjectPtr<ASRCoverActor> Covers[3];
 	TWeakObjectPtr<UCameraComponent> PlayerCamera;
 	TArray<FKey> DownKeys;
 
