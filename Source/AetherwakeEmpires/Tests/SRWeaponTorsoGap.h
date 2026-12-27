@@ -20,8 +20,8 @@
 // because the support arm naturally sits ahead of the weapon rear. The gap is the distance
 // along the holder facing from the front-most surface vertex in a slab around the rear
 // point (+-10 cm in height, +-20 cm to the side for the torso, +-10 cm to the side for the
-// shoulder/arm armor) to the weapon rear. A gap below zero means the weapon rear sits
-// inside that surface. If the slab holds no surface vertex, the rear point sits outside the
+// shoulder/arm armor). A gap of zero or below means the rear face touches or sits behind
+// that surface. If the slab holds no surface vertex, the rear point sits outside the
 // surface there; the gap is then the distance from the rear point to the nearest surface
 // vertex.
 namespace SRWeaponTorsoGap
@@ -36,8 +36,7 @@ namespace SRWeaponTorsoGap
 		float GapCm = 0.0f;
 		float FrontAheadCm = 0.0f;      // surface front ahead of the actor axis, cm
 		int32 Verts = 0;                // surface vertices in the mesh
-		int32 BandVerts = 0;            // surface vertices in the sample slab
-		bool bNearestFallback = false;  // slab is empty; GapCm is the distance to the nearest vertex
+		int32 BandVerts = 0;            // surface vertices in the sample slab; 0 means nearest-vertex gap
 		FString FrontBone;              // main bone of the front-most vertex in the slab
 	};
 
@@ -50,6 +49,12 @@ namespace SRWeaponTorsoGap
 		float RearSideCm = 0.0f;    // weapon rear to the right of the actor axis, cm
 	};
 
+	// The pass limit is 0 cm: the rear face must stay ahead of the surface.
+	inline bool bClear(const FSurfaceGap& Surface)
+	{
+		return Surface.bValid && Surface.GapCm > 0.0f;
+	}
+
 	inline FString SurfaceText(const TCHAR* Key, const TCHAR* NearestLabel, const TCHAR* SurfaceLabel,
 		float LateralBand, const FSurfaceGap& Surface, const FWeaponTorsoGap& Gap)
 	{
@@ -57,7 +62,7 @@ namespace SRWeaponTorsoGap
 		{
 			return FString::Printf(TEXT("%sGap=invalid"), Key);
 		}
-		if (Surface.bNearestFallback)
+		if (Surface.BandVerts == 0)
 		{
 			return FString::Printf(
 				TEXT("%sGap=%.1f cm (nearest %s vertex; no %s in +-%.0f/+-%.0f cm slab) rearAhead=%.1f cm rearHeight=%.0f cm rearSide=%.1f cm %sVerts=%d bandVerts=%d"),
@@ -196,7 +201,7 @@ namespace SRWeaponTorsoGap
 		FAccumulator TorsoAcc;
 		FAccumulator ArmAcc;
 		auto AddVertex = [&](FAccumulator& Acc, const FName* Names, int8 DominantSlot,
-			const FVector& Offset, const FVector& Delta, bool bInBand, float Ahead)
+			const FVector& Delta, bool bInBand, float Ahead)
 		{
 			++Acc.Verts;
 			Acc.NearestSq = FMath::Min(Acc.NearestSq, static_cast<float>(Delta.SizeSquared()));
@@ -270,12 +275,12 @@ namespace SRWeaponTorsoGap
 				if (TorsoWeight >= 0.5f)
 				{
 					const bool bInBand = HeightOffset <= SampleBandCm && SideOffset <= LateralBandCm;
-					AddVertex(TorsoAcc, TorsoBoneNames, DominantTorsoSlot, Offset, Delta, bInBand, Ahead);
+					AddVertex(TorsoAcc, TorsoBoneNames, DominantTorsoSlot, Delta, bInBand, Ahead);
 				}
 				if (ArmWeight >= 0.5f)
 				{
 					const bool bInBand = HeightOffset <= SampleBandCm && SideOffset <= ArmLateralBandCm;
-					AddVertex(ArmAcc, ArmBoneNames, DominantArmSlot, Offset, Delta, bInBand, Ahead);
+					AddVertex(ArmAcc, ArmBoneNames, DominantArmSlot, Delta, bInBand, Ahead);
 				}
 			}
 		}
@@ -302,7 +307,6 @@ namespace SRWeaponTorsoGap
 			if (NearestCm > 0.0f)
 			{
 				Surface.GapCm = NearestCm;
-				Surface.bNearestFallback = true;
 				Surface.bValid = true;
 			}
 		};

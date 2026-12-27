@@ -1072,11 +1072,11 @@ spine_01, spine_02 and spine_03 in a slab ±10 cm in height and ±20 cm to the s
 shoulder/arm armor surface samples vertices weighted at least half to clavicle_l,
 clavicle_r, upperarm_l and upperarm_r only, in a ±10 cm height and ±10 cm side slab
 (the final shoulder/arm band); forearm and hand armor are excluded because the support arm
-naturally sits ahead of the weapon rear. In the Boss hold pose and station frames the
-±10/±10 cm shoulder/arm slab holds no vertices (`bandVerts=0`), so the gap is the 3D
-nearest-vertex distance from the rear point to the nearest shoulder/arm vertex. If a slab
-holds no surface vertex, the gap is the distance from the rear point to the nearest
-surface vertex.
+naturally sits ahead of the weapon rear. In the current 0.495 Boss hold and station frames
+the ±10/±10 cm shoulder/arm slab holds vertices (`bandVerts=105` hold, 128/132 station), so
+the gap is measured in the slab. If a slab holds no surface vertex (as in the earlier 0.56
+Boss hold pose, `bandVerts=0`), the gap is the 3D nearest-vertex distance from the rear
+point to the nearest shoulder/arm vertex.
 The pass limit stays 0 cm: the gap must be positive, so a zero or negative gap fails
 because the rear face touches or sits behind that surface. This adds 10 clip checks (five
 clips per rig), 2 hold-pose checks and 4 station checks.
