@@ -74,6 +74,9 @@ public:
 	bool IsAlive() const { return Health > 0.0f; }
 
 	UFUNCTION(BlueprintPure, Category = "Marine")
+	ESRFaction GetFaction() const { return ESRFaction::Marines; }
+
+	UFUNCTION(BlueprintPure, Category = "Marine")
 	float GetHealth() const { return Health; }
 
 	UFUNCTION(BlueprintPure, Category = "Marine")

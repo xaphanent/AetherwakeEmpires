@@ -3,6 +3,21 @@
 #include "CoreMinimal.h"
 #include "SRTypes.generated.h"
 
+/** Combat sides. Different factions are hostile to each other. */
+UENUM(BlueprintType)
+enum class ESRFaction : uint8
+{
+	Marines UMETA(DisplayName = "Marines"),
+	Pirates UMETA(DisplayName = "Pirates"),
+	Aliens UMETA(DisplayName = "Aliens")
+};
+
+/** True when two factions can fight each other. */
+FORCEINLINE bool SRFactionsAreHostile(ESRFaction A, ESRFaction B)
+{
+	return A != B;
+}
+
 /** Armor tiers chosen before every deploy. They change speed, protection and vault height. */
 UENUM(BlueprintType)
 enum class ESRArmorTier : uint8
