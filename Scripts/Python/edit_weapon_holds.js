@@ -78,8 +78,10 @@ const KUBOLD_HOLDS = {
 const COVER_HOLDS = {
   Cover_Rifle_WalkForward: { hold: { grip: [-0.05, -0.10, 0.13], d: 0.16 }, pistol: false },
   Cover_Rifle_RunBackward: { hold: { grip: [-0.05, -0.10, 0.12], d: 0.16 }, pistol: false },
-  Cover_Pistol_WalkForward: { hold: { grip: [-0.05, -0.10, 0.13] }, pistol: true },
-  Cover_Pistol_RunBackward: { hold: { grip: [-0.04, -0.04, 0.13] }, pistol: true },
+  // Pistol uses the extended two-hand grip (both hands on the grip, arms stretched
+  // forward), so the cover walk and backward run match the other pistol clips.
+  Cover_Pistol_WalkForward: { hold: { grip: [0.00, -0.03, 0.44] }, pistol: true },
+  Cover_Pistol_RunBackward: { hold: { grip: [-0.03, -0.03, 0.40] }, pistol: true },
 };
 
 // Raised standing hold at tall cover: the Marine stands at the wall and aims over the rim. The
@@ -92,32 +94,26 @@ const COVER_STANDING_GRIP = [-0.05, 0.34, 0.12];
 // the raised hold.
 const KUBOLD_COVER_STANDING = { name: 'Kubold_CoverStanding', cloneFrom: 'Kubold_Rifle_Idle', grip: COVER_STANDING_GRIP, d: 0.16 };
 
-// Pistol Weaver hold: both hands wrap the grip at chest height instead of a long-gun
-// barrel support. The left wrist sits just ahead of, below and left of the right wrist,
-// and the left hand is the sagittal mirror of the right grip hand so its palm faces the
-// right hand and the fingers wrap around it. Every pistol clip uses this grip.
+// Pistol extended hold: both hands wrap the grip and both arms stretch forward, as in
+// the design reference photo. The left wrist sits just ahead of, below and left of the
+// right wrist, and the left hand is the sagittal mirror of the right grip hand so its
+// palm faces the right hand and the fingers wrap around it. The right wrist target sits
+// 44 to 45 cm ahead of the shoulder midpoint, near the arm reach limit, so the elbows
+// stay extended and the pistol reads at shoulder height. Every pistol clip uses this hold.
 const PISTOL_LEFT_OFFSET = [0.010, -0.010, 0.020];
 const PISTOL_HAND_L = qnorm([REF_HAND_R[0], -REF_HAND_R[1], -REF_HAND_R[2], REF_HAND_R[3]]);
-// Pistol_Run is also the sprint clip: the sprint body leans forward and the Heavy armor
-// chest bone sits higher above the shoulder midpoint than the Light one, so the grip sits
-// 4 cm higher (up -0.09 instead of -0.13) and the pistol stays in the chest band
-// (>= -22 cm below spine_03) on every armor tier with margin.
+const PISTOL_COVER_STANDING_GRIP = [-0.03, 0.30, 0.32];
 const PISTOL_CLIPS = [
-  // Heavy chest and shoulder armor reaches far ahead of the chest bone: the idle grip
-  // sits 2 cm lower and 21 cm farther forward so the pistol and hand clear the armor
-  // and read in the side view on every tier while staying above the chest-height floor.
-  // Shift it 6 cm to the left so both arms reach the Weaver wrap through the idle torso sway.
-  { name: 'Pistol_Idle', source: 'Idle', grip: [0.06, -0.17, 0.31] },
-  // Walk, backward walk, run/sprint and cover all keep the Weaver two-hand grip.
-  { name: 'Pistol_Walk', source: 'Walk_Fight_Forward_inplace', grip: [-0.05, -0.10, 0.13] },
-  { name: 'Pistol_Backpedal', source: 'Walk_Backward_with_Gun_inplace', grip: [-0.04, -0.04, 0.13], d: 0.16 },
-  { name: 'Pistol_Run', source: 'Rifle_Charge_inplace', grip: [-0.05, -0.09, 0.12] },
+  // Idle, walk, backward walk, run/sprint and cover all use the extended two-hand grip.
+  { name: 'Pistol_Idle', source: 'Combat_Stance', grip: [0.02, -0.02, 0.44] },
+  { name: 'Pistol_Walk', source: 'Walk_Fight_Forward_inplace', grip: [0.00, -0.03, 0.44] },
+  { name: 'Pistol_Backpedal', source: 'Walk_Backward_with_Gun_inplace', grip: [-0.03, -0.03, 0.40] },
+  { name: 'Pistol_Run', source: 'Rifle_Charge_inplace', grip: [0.02, -0.04, 0.44] },
   // Pistol low-ready cover: the pistol is too short for the raised standing hold at tall cover,
-  // so it keeps this crouch hold. The grip sits 8.5 cm below the shoulder midpoint (4.5 cm lower
-  // than before) so the top of the pistol stays at least 12 cm under the 160 cm cover rim on
-  // every armor tier with margin.
-  { name: 'Pistol_CoverCrouching', source: 'Crouch_Walk_Left_with_Gun_inplace', grip: [-0.04, -0.085, 0.13] },
-  { name: 'Pistol_CoverStanding', source: 'Combat_Stance', grip: COVER_STANDING_GRIP },
+  // so it keeps this crouch hold. The grip stays 8.5 cm below the shoulder midpoint so the top
+  // of the pistol stays at least 12 cm under the 160 cm cover rim on every armor tier.
+  { name: 'Pistol_CoverCrouching', source: 'Crouch_Walk_Left_with_Gun_inplace', grip: [0.00, -0.08, 0.44] },
+  { name: 'Pistol_CoverStanding', source: 'Combat_Stance', grip: PISTOL_COVER_STANDING_GRIP },
 ];
 
 // Shotgun and Sniper reference holds. The weapon follows the line from the right hand to
@@ -451,13 +447,35 @@ function processAnimation(g, helpers, anim, hold, pistol, lockPelvis, requireLev
   const supportHand = makeSupportHand(helpers, barrelDir);
   const levelMeasure = requireLevelHold ? createLevelHoldMeasure(helpers) : null;
   let maxShortfallR = 0, maxShortfallL = 0, maxSepError = 0;
+  let maxBendR = 0, maxBendL = 0;
+  // The extended pistol hold follows the chest yaw so a torso twist does not fold one
+  // arm or over-stretch the other. Pitch and roll stay out, so the arms keep aiming level
+  // forward at shoulder height. The rest chest orientation gives the zero turn.
+  const restChestRot = pistolWrap ? helpers.world({}, 'spine_03').rot : null;
+  const armBend = (vals, side) => {
+    const S = helpers.world(vals, 'upperarm_' + side).pos;
+    const E = helpers.world(vals, 'lowerarm_' + side).pos;
+    const H = helpers.world(vals, 'hand_' + side).pos;
+    const a = norm(sub(S, E)), b = norm(sub(H, E));
+    return 180 - Math.acos(Math.max(-1, Math.min(1, dot(a, b)))) * 180 / Math.PI;
+  };
   forEachSampledFrame(channels, times, pelvisLock, (vals, f) => {
     const shoulderMid = mul(add(helpers.world(vals, 'upperarm_l').pos, helpers.world(vals, 'upperarm_r').pos), 0.5);
-    const targetR = add(shoulderMid, hold.grip);
+    let chestTurn = [0, 0, 0, 1];
+    if (pistolWrap) {
+      const delta = qmul(helpers.world(vals, 'spine_03').rot, qconj(restChestRot));
+      const turnedForward = qrot(delta, [0, 0, 1]);
+      chestTurn = qAxisAngle([0, 1, 0], Math.atan2(turnedForward[0], turnedForward[2]));
+    }
+    const targetR = add(shoulderMid, qrot(chestTurn, hold.grip));
     const solvedR = helpers.solveArm(vals, 'r', targetR, [-0.45, -1.0, 0.15], REF_HAND_R);
     const targetL = add(solvedR.wrist, leftOffset);
     const solvedL = helpers.solveArm(vals, 'l', targetL, [0.45, -1.0, 0.15],
       pistolWrap ? PISTOL_HAND_L : supportHand);
+    if (pistolWrap) {
+      maxBendR = Math.max(maxBendR, armBend(vals, 'r'));
+      maxBendL = Math.max(maxBendL, armBend(vals, 'l'));
+    }
     maxShortfallR = Math.max(maxShortfallR, solvedR.shortfall);
     maxShortfallL = Math.max(maxShortfallL, solvedL.shortfall);
     const sep = sub(solvedL.wrist, solvedR.wrist);
@@ -475,7 +493,8 @@ function processAnimation(g, helpers, anim, hold, pistol, lockPelvis, requireLev
     : '';
   console.log('  ' + anim.name.padEnd(40), 'frames=' + times.length,
     'shortR=' + maxShortfallR.toFixed(3), 'shortL=' + maxShortfallL.toFixed(3),
-    'sepErr=' + maxSepError.toFixed(3) + levelNote);
+    'sepErr=' + maxSepError.toFixed(3) + levelNote +
+    (pistolWrap ? ' bendRmax=' + maxBendR.toFixed(0) + ' bendLmax=' + maxBendL.toFixed(0) : ''));
   return level.levelOk;
 }
 
@@ -659,11 +678,8 @@ if (pistolOutPath) {
     clips.push(src);
   }
   for (const c of PISTOL_CLIPS) {
-    const src = (pg.j.animations || []).find(a => a.name === c.source);
-    if (!src) {
-      console.error('missing pistol source clip', c.source);
-      process.exit(1);
-    }
+    // Clone so two pistol clips (idle and cover standing) can share one body source.
+    const src = cloneAnimation(pg, c.source);
     src.name = c.name;
     processAnimation(pg, ph, src, c, true);
     clips.push(src);

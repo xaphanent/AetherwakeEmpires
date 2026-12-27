@@ -248,7 +248,7 @@ namespace SRWeaponMountHelper
     {
       const FVector LeftHandWorld = Mesh->GetSocketLocation(LeftBone);
       // The Pistol always aims along the holder's level forward: both hands hold the grip
-      // in the Weaver stance, so there is no barrel support hand and the short hand line
+      // with both arms extended, so there is no barrel support hand and the short hand line
       // must not steer the barrel like a rifle. Shotgun and Sniper keep their reference
       // carry in a sprint too: the shotgun across the chest and the sniper low across the
       // body with the muzzle toward the deck. Their barrel follows the hand line in the

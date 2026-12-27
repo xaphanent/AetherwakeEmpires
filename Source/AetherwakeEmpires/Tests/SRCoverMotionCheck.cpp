@@ -638,7 +638,7 @@ void ASRCoverMotionCheck::TickMarineStep(float DeltaSeconds, APlayerController* 
 		// A support hand on the fore-end of this 65 cm test rifle sits about 36 cm from the
 		// trigger hand. The bore line and fore-end limits now decide where the left hand is.
 		// The pistol wraps both hands together at the grip in every motion step, including
-		// the upright run (Weaver hold). The fore-end and bore-line limits do not apply.
+		// the upright run (extended two-hand hold). The fore-end and bore-line limits do not apply.
 		const bool bPistolFamily = Marine->GetBodyAnimationFamilyName().Equals(TEXT("Pistol"), ESearchCase::IgnoreCase);
 		const bool bPistolWrapOk = PistolWrapFrames > 0 && PistolWrapMinGap >= 1.0f && PistolWrapMaxGap <= 14.0f
 			&& PistolWrapMaxRWpn <= 8.0f && PistolWrapMaxLWpn <= 8.0f
@@ -651,7 +651,7 @@ void ASRCoverMotionCheck::TickMarineStep(float DeltaSeconds, APlayerController* 
 				&& AllMaxLAlongPct <= CoverSupportMaxAlongPct);
 		Check(bAllHoldOk,
 			bPistolFamily
-				? FString(TEXT("Pistol motion keeps both hands on the grip in the Weaver hold"))
+				? FString(TEXT("Pistol motion keeps both hands on the grip with extended arms"))
 				: FString(TEXT("Marine two-hand hold stays on the weapon across all motions")),
 			bPistolFamily
 				? FString::Printf(TEXT("family=%s states=%s wrapFrames=%d wrapGap=%.1f..%.1f cm wrapMaxRWpn=%.1f wrapMaxLWpn=%.1f wrapCurl=%.2f/%.2f"),
@@ -778,7 +778,7 @@ void ASRCoverMotionCheck::TickMarineStep(float DeltaSeconds, APlayerController* 
 		{
 			Check(StepFrames == Step.Shots, FString::Printf(TEXT("%s motion frames saved"), Step.Name), Detail);
 			// Long guns: left hand on the fore-end, bore line and fore-end limits. Pistol: both
-			// hands wrap the grip on every step, including the upright run (Weaver hold).
+			// hands wrap the grip on every step, including the upright run (extended hold).
 			const bool bPistolFamily = Marine->GetBodyAnimationFamilyName().Equals(TEXT("Pistol"), ESearchCase::IgnoreCase);
 			const bool bStepHoldOk = bPistolFamily
 				? (StepMinGap >= 1.0f && StepMaxGap <= 14.0f && StepMaxRWpn <= 8.0f && StepMaxLWpn <= 8.0f

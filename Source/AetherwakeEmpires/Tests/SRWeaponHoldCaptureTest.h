@@ -67,7 +67,7 @@ struct FHoldReach
  * Saved/WeaponHold_<Tier>_<Family>_Idle.png, _Locomotion.png, _Sprint.png, _HighCover.png,
  * _CoverCrouching.png and _TallCover.png, plus _IdleFront.png and _IdleSide.png for the
  * Pistol, Shotgun and Sniper. The standing hold of the Pistol, Shotgun and Sniper
- * families is checked against its reference hold (pistol Weaver two-handed at chest height, shotgun
+ * families is checked against its reference hold (pistol extended two-handed with arms forward, shotgun
  * two-handed across the chest, sniper low across the body); the Rifle keeps the shared
  * two-hand shoulder-line hold. Then saves one line-up frame and two closeup frames
  * (front and right side) per enemy rig: Saved/EnemyHold_AlienRobot_Pirate.png,
@@ -227,7 +227,7 @@ protected:
 	float RunSupportGap = 0.0f;
 	float RunFingerCurl = 0.0f;
 	float RunRightFingerCurl = 0.0f;
-	/** Smallest left-palm distance to the weapon box during walk and run (pistol Weaver two-hand check). */
+	/** Smallest left-palm distance to the weapon box during walk and run (pistol extended two-hand check). */
 	float WalkLeftOffMin = 1000.0f;
 	float RunLeftOffMin = 1000.0f;
 	/** Time the locomotion step has held the Run body state (run hold samples wait 0.12 s). */

@@ -1372,7 +1372,7 @@ static FBox GetVisibleWeaponBounds(const ASRWeaponBase* Weapon)
 }
 
 // ---- Reference holds for the weapon carry (from the design references) ----
-// Pistol: Weaver hold with both hands on the grip at chest height.
+// Pistol: extended two-handed hold, both hands on the grip and both arms stretched forward.
 // Shotgun: both hands on the weapon, carried crosswise across the chest.
 // Sniper: both hands on the weapon, carried low across the body with the muzzle toward the deck.
 // Rifle keeps the shared two-hand shoulder-line hold and has no entry here.
@@ -1386,6 +1386,8 @@ struct FReferenceHoldMeasure
 	float CenterAheadOfChest = 0.0f;  // weapon centre ahead of the chest along the facing, cm
 	float ForwardDot = 1.0f;          // weapon forward dot holder forward: 1 ahead, 0 across the body
 	float MuzzleDown = 0.0f;          // weapon forward Z in the world: negative points to the deck
+	float ElbowBendR = 180.0f;        // right elbow bend: 0 is a straight arm, 180 is folded
+	float ElbowBendL = 180.0f;        // left elbow bend: 0 is a straight arm, 180 is folded
 };
 
 // Returns the reference-hold label of one family, or nullptr when it has no reference hold
@@ -1394,7 +1396,7 @@ static const TCHAR* ReferenceHoldLabel(ESRWeaponFamily Family)
 {
 	switch (Family)
 	{
-	case ESRWeaponFamily::Pistol: return TEXT("Weaver two-handed grip at chest height");
+	case ESRWeaponFamily::Pistol: return TEXT("extended two-handed grip");
 	case ESRWeaponFamily::Shotgun: return TEXT("two-handed across the chest");
 	case ESRWeaponFamily::Sniper: return TEXT("low across the body");
 	default: return nullptr;
@@ -1404,6 +1406,24 @@ static const TCHAR* ReferenceHoldLabel(ESRWeaponFamily Family)
 static bool HasReferenceHold(ESRWeaponFamily Family)
 {
 	return ReferenceHoldLabel(Family) != nullptr;
+}
+
+static float ReferenceElbowBendDeg(const USkeletalMeshComponent* Mesh, const TCHAR* Side)
+{
+	const FName Shoulder(*FString::Printf(TEXT("upperarm_%s"), Side));
+	const FName Elbow(*FString::Printf(TEXT("lowerarm_%s"), Side));
+	const FName Wrist(*FString::Printf(TEXT("hand_%s"), Side));
+	if (!Mesh || Mesh->GetBoneIndex(Shoulder) == INDEX_NONE
+		|| Mesh->GetBoneIndex(Elbow) == INDEX_NONE || Mesh->GetBoneIndex(Wrist) == INDEX_NONE)
+	{
+		return 180.0f;
+	}
+	const FVector S = Mesh->GetBoneLocation(Shoulder, EBoneSpaces::WorldSpace);
+	const FVector E = Mesh->GetBoneLocation(Elbow, EBoneSpaces::WorldSpace);
+	const FVector W = Mesh->GetBoneLocation(Wrist, EBoneSpaces::WorldSpace);
+	const FVector A = (S - E).GetSafeNormal();
+	const FVector B = (W - E).GetSafeNormal();
+	return 180.0f - FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(A, B), -1.0f, 1.0f)));
 }
 
 static FReferenceHoldMeasure MeasureReferenceHold(const ASRWeaponBase* Weapon, const USkeletalMeshComponent* Mesh, const AActor* Holder)
@@ -1431,6 +1451,8 @@ static FReferenceHoldMeasure MeasureReferenceHold(const ASRWeaponBase* Weapon, c
 	M.CenterAheadOfChest = static_cast<float>(FVector::DotProduct(Center - Chest, Facing));
 	M.ForwardDot = static_cast<float>(FVector::DotProduct(WeaponForward, Facing));
 	M.MuzzleDown = static_cast<float>(WeaponForward.Z);
+	M.ElbowBendR = ReferenceElbowBendDeg(Mesh, TEXT("r"));
+	M.ElbowBendL = ReferenceElbowBendDeg(Mesh, TEXT("l"));
 	M.bValid = true;
 	return M;
 }
@@ -1445,10 +1467,12 @@ static bool ReferenceHoldOk(ESRWeaponFamily Family, const FReferenceHoldMeasure&
 	switch (Family)
 	{
 	case ESRWeaponFamily::Pistol:
-		// Weaver hold: both hands on the grip at chest height (lower chest to collar bone level), aimed forward.
+		// Extended two-hand hold: both hands on the grip, both arms stretched forward at
+		// shoulder height, and the pistol aimed forward.
 		return bTwoHands && M.ForwardDot > 0.90f
+			&& M.ElbowBendR <= 60.0f && M.ElbowBendL <= 60.0f
 			&& M.CenterAboveChest <= 12.0f && M.CenterAboveChest >= -22.0f
-			&& M.CenterAheadOfChest >= 8.0f && M.CenterAheadOfChest <= 50.0f;
+			&& M.CenterAheadOfChest >= 25.0f && M.CenterAheadOfChest <= 70.0f;
 	case ESRWeaponFamily::Shotgun:
 		// Both hands on the weapon, carried across the chest.
 		return bTwoHands && FMath::Abs(M.ForwardDot) <= 0.5f
@@ -1465,9 +1489,9 @@ static bool ReferenceHoldOk(ESRWeaponFamily Family, const FReferenceHoldMeasure&
 
 static FString ReferenceHoldDetail(ESRWeaponFamily Family, const FReferenceHoldMeasure& M)
 {
-	return FString::Printf(TEXT("ref=%s valid=%d leftPalmGap=%.1f leftCurl=%.2f rightCurl=%.2f centerAboveChest=%.1f aheadOfChest=%.1f forwardDot=%.2f muzzleDown=%.2f"),
+	return FString::Printf(TEXT("ref=%s valid=%d leftPalmGap=%.1f leftCurl=%.2f rightCurl=%.2f centerAboveChest=%.1f aheadOfChest=%.1f forwardDot=%.2f muzzleDown=%.2f elbowR=%.0f elbowL=%.0f"),
 		ReferenceHoldLabel(Family), M.bValid ? 1 : 0, M.LeftPalmGap, M.LeftCurl, M.RightCurl,
-		M.CenterAboveChest, M.CenterAheadOfChest, M.ForwardDot, M.MuzzleDown);
+		M.CenterAboveChest, M.CenterAheadOfChest, M.ForwardDot, M.MuzzleDown, M.ElbowBendR, M.ElbowBendL);
 }
 
 // Gap between the visible weapon box and the cover mesh box: zero when they touch or overlap.
@@ -2313,14 +2337,14 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				*BodyDetail, *FString::Join(Extra, TEXT(" ")), *ShotFile));
 		if (Case.Family == ESRWeaponFamily::Pistol)
 		{
-			// Pistol holds: every clip wraps both hands on the grip in the Weaver hold
+			// Pistol holds: every clip keeps both hands on the grip with both arms extended
 			// (Pistol_Idle, Pistol_Run/Sprint, Pistol_Walk, Pistol_Backpedal, cover).
 			// The left palm sits on the pistol box in the wrap (gap 0 cm); the long-gun palm axis
 			// gap does not apply to a pistol held at the grip.
 			const bool bWalkTwoHand = bWalkHandSampled && WalkLeftOffMin < 8.0f && WalkFingerCurl < 0.75f;
 			const bool bRunTwoHand = bRunHandSampled && RunLeftOffMin < 8.0f && RunFingerCurl < 0.75f;
 			Check(bWalkTwoHand && bRunTwoHand,
-				TEXT("Pistol walk and run keep both hands on the grip in the Weaver hold"),
+				TEXT("Pistol walk and run keep both hands on the grip with extended arms"),
 				FString::Printf(TEXT("walkLeftGap=%.2f walkCurl=%.2f runLeftGap=%.2f runCurl=%.2f"),
 					WalkLeftOffMin, WalkFingerCurl, RunLeftOffMin, RunFingerCurl));
 		}

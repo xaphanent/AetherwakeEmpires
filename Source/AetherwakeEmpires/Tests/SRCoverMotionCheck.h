@@ -171,7 +171,7 @@ private:
 	float AllMaxLAlongPct = -1000.0f;
 	FString AllStates;
 	// Pistol samples cover every motion step, including the upright run, with both hands
-	// wrapped around the grip in the Weaver hold.
+	// wrapped around the grip with both arms extended.
 	int32 PistolWrapFrames = 0;
 	float PistolWrapMinGap = 1000.0f;
 	float PistolWrapMaxGap = 0.0f;
