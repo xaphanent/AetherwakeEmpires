@@ -160,11 +160,11 @@ namespace SRHeavyPistolGap
 			return ActorTransform.InverseTransformPosition(
 				MeshToWorld.TransformPosition(FVector(Positions[VertexIndex])));
 		};
-		const auto bInsidePistolBox = [&PistolBox](const FVector& Point)
+		const auto bInsideBox = [](const FVector& Point, const FBox& Box)
 		{
-			return Point.X >= PistolBox.Min.X && Point.X <= PistolBox.Max.X
-				&& Point.Y >= PistolBox.Min.Y && Point.Y <= PistolBox.Max.Y
-				&& Point.Z >= PistolBox.Min.Z && Point.Z <= PistolBox.Max.Z;
+			return Point.X >= Box.Min.X && Point.X <= Box.Max.X
+				&& Point.Y >= Box.Min.Y && Point.Y <= Box.Max.Y
+				&& Point.Z >= Box.Min.Z && Point.Z <= Box.Max.Z;
 		};
 		for (const FSkelMeshRenderSection& Section : LOD->RenderSections)
 		{
@@ -223,7 +223,7 @@ namespace SRHeavyPistolGap
 					VertexFlags[VertexIndex] |= 1;
 					ChestVerts.Add(Local);
 					ChestBones.Add(DominantChestBone);
-					if (bInsidePistolBox(Local))
+					if (bInsideBox(Local, PistolBox))
 					{
 						++M.ChestBoxOverlapVerts;
 					}
@@ -233,7 +233,7 @@ namespace SRHeavyPistolGap
 					VertexFlags[VertexIndex] |= 2;
 					++M.ShoulderVerts;
 					ShoulderVertices.Add(Local);
-					if (bInsidePistolBox(Local))
+					if (bInsideBox(Local, PistolBox))
 					{
 						++M.ShoulderBoxOverlapVerts;
 					}
@@ -290,22 +290,16 @@ namespace SRHeavyPistolGap
 		{
 			HandBox += Vertex;
 		}
-		const auto bInsideHandBox = [&HandBox](const FVector& Point)
-		{
-			return Point.X >= HandBox.Min.X && Point.X <= HandBox.Max.X
-				&& Point.Y >= HandBox.Min.Y && Point.Y <= HandBox.Max.Y
-				&& Point.Z >= HandBox.Min.Z && Point.Z <= HandBox.Max.Z;
-		};
 		for (const FVector& Vertex : ChestVerts)
 		{
-			if (bInsideHandBox(Vertex))
+			if (bInsideBox(Vertex, HandBox))
 			{
 				++M.ChestHandBoxOverlapVerts;
 			}
 		}
 		for (const FVector& Vertex : ShoulderVertices)
 		{
-			if (bInsideHandBox(Vertex))
+			if (bInsideBox(Vertex, HandBox))
 			{
 				++M.ShoulderHandBoxOverlapVerts;
 			}
@@ -365,9 +359,8 @@ namespace SRHeavyPistolGap
 	inline FString HandBoxOverlapDetail(const FClearance& M)
 	{
 		return FString::Printf(
-			TEXT("valid=%d handChestOverlap=%d handShoulderOverlap=%d pistolChestOverlap=%d pistolShoulderOverlap=%d pistolChestTris=%d pistolShoulderTris=%d handVerts=%d chestVerts=%d shoulderVerts=%d"),
+			TEXT("valid=%d handChestOverlap=%d handShoulderOverlap=%d handVerts=%d chestVerts=%d shoulderVerts=%d"),
 			M.bValid ? 1 : 0, M.ChestHandBoxOverlapVerts, M.ShoulderHandBoxOverlapVerts,
-			M.ChestBoxOverlapVerts, M.ShoulderBoxOverlapVerts, M.ChestBoxOverlapTris, M.ShoulderBoxOverlapTris,
 			M.HandVerts, M.ChestVerts, M.ShoulderVerts);
 	}
 }
