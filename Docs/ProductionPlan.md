@@ -871,21 +871,29 @@ geometry.
 
 `Scripts/Python/edit_weapon_holds.js` (run by `Scripts/build_marine_animations.ps1`) now writes
 a pistol-only set of clips into `Saved/AssetGen/marine_animations/marine_animations_pistol.glb`.
-Each clip takes its body motion from a long-gun source clip. The right hand keeps the source
-grip target, so the weapon stays where it was, and the left arm is re-solved into a two-hand
-wrap at the grip. The left wrist sits 1.0 cm left, 1.0 cm below and 2.0 cm ahead of the right
-wrist (`PISTOL_LEFT_OFFSET = [0.010, -0.010, 0.020]` m, axes: left, up, forward). The left hand
+Each clip clones a source body clip and re-solves both arms to the extended two-hand grip:
+both hands wrap the grip 40 to 45 cm ahead of the shoulder midpoint, near the arm reach
+limit, so the elbows stay extended and the pistol sits at shoulder height. The left wrist
+sits 1.0 cm left, 1.0 cm below and 2.0 cm ahead of the right wrist
+(`PISTOL_LEFT_OFFSET = [0.010, -0.010, 0.020]` m, axes: left, up, forward). The left hand
 pose is the sagittal mirror of the right grip hand, so its palm faces the right hand and the
-closed fingers wrap around it. `close_hands_on_weapon.js` and `normalize_shared_skeleton.js`
-then close the fingers and put the clips on the shared 52-bone skeleton.
+closed fingers wrap around it. For every pistol clip the grip target follows the chest yaw,
+so a torso twist does not fold one arm or over-stretch the other. `close_hands_on_weapon.js`
+and `normalize_shared_skeleton.js` then close the fingers and put the clips on the shared
+52-bone skeleton.
 
 | New clip | Sequence | Source clip | Right grip target (left, up, forward, m) |
 | --- | --- | --- | --- |
-| `Pistol_Idle` | `AS_Pistol_Idle` | `Idle` | 0.06, -0.17, 0.31 |
-| `Pistol_Walk` | `AS_Pistol_Walk` | `Walk_Fight_Forward_inplace` | -0.05, -0.10, 0.13 |
-| `Pistol_Backpedal` | `AS_Pistol_Backpedal` | `Walk_Backward_with_Gun_inplace` | -0.04, -0.04, 0.13 |
-| `Pistol_Run` | `AS_Pistol_Run` | `Rifle_Charge_inplace` | -0.05, -0.09, 0.12 |
-| `Pistol_CoverCrouching` | `AS_Pistol_CoverCrouching` | `Crouch_Walk_Left_with_Gun_inplace` | -0.04, -0.085, 0.13 |
+| `Pistol_Idle` | `AS_Pistol_Idle` | `Combat_Stance` | 0.02, -0.02, 0.44 |
+| `Pistol_Walk` | `AS_Pistol_Walk` | `Walk_Fight_Forward_inplace` | 0.00, -0.03, 0.44 |
+| `Pistol_Backpedal` | `AS_Pistol_Backpedal` | `Walk_Backward_with_Gun_inplace` | -0.03, -0.03, 0.40 |
+| `Pistol_Run` | `AS_Pistol_Run` | `Rifle_Charge_inplace` | 0.02, -0.04, 0.44 |
+| `Pistol_CoverCrouching` | `AS_Pistol_CoverCrouching` | `Crouch_Walk_Left_with_Gun_inplace` | 0.00, -0.08, 0.44 |
+| `Pistol_CoverStanding` | `AS_Pistol_CoverStanding` | `Combat_Stance` | -0.03, 0.30, 0.32 |
+
+The CoverShooter clips `Cover_Pistol_WalkForward` and `Cover_Pistol_RunBackward` (used for
+Pistol Walk and Backpedal) use the same extended grip: `[0.00, -0.03, 0.44]` and
+`[-0.03, -0.03, 0.40]` m.
 
 On 12-25 `Pistol_Walk` and the new `Pistol_Backpedal` take the two-hand wrap above. The idle
 and run/sprint holds (`Pistol_Idle`, `Pistol_Run`) keep the one-handed reference carry with
@@ -908,19 +916,17 @@ stay clear of the chest and shoulder armor. The Heavy run of the combined check 
 windowed reruns now read **PASS (161 checks, 0 failed)** on Light, Medium and Heavy (see
 the 12-27 report update below).
 
-On 12-27 every pistol clip uses the Weaver two-hand wrap above; `PISTOL_FREE_LEFT` is
-removed, so `Pistol_Idle` and `Pistol_Run` no longer use the one-handed carry. The
-`Pistol_Idle` grip is `[0.06, -0.17, 0.31]` m and `Pistol_Run` is `[-0.05, -0.09, 0.12]` m.
-The idle grip sits 4 cm closer than on 12-26 and 6 cm to the left so both arms reach the
-wrap through the idle torso sway; the Heavy chest armor gaps are 3.4 cm (hand) and 3.5 cm
-(pistol), above the 3 cm limit. Pistols now aim level forward on every holder, not along a
-left-hand barrel line. The hold capture pistol reference hold is "Weaver two-handed grip
-at chest height" (both palms within 6 cm, both finger curls below 0.75, forward dot above
-0.90), the walk/run check needs both hands on the grip, and the cover motion check needs
-both hands on the pistol in all steps including `RunFwd`. The clips were rebuilt and
-imported (PASS) and the editor built. The final windowed reruns gave Light, Medium and
-Heavy hold capture **PASS (161 checks, 0 failed)** each and `Saved/CoverMotionReport_Pistol.txt`
-**PASS (77 checks, 0 failed)**.
+On 12-27 all pistol clips first moved to the two-hand wrap, then to the extended two-hand
+grip from the design reference photo: both hands on the grip and both arms stretched
+forward. `Pistol_Idle` now clones `Combat_Stance`, and the grip target sits `[0.02, -0.02,
+0.44]` m ahead of the shoulder midpoint. Pistols aim level forward on every holder, not
+along a left-hand barrel line. The hold capture pistol reference hold is "extended
+two-handed grip": both palms within 6 cm of the weapon, both finger curls below 0.75,
+both elbows bent 60 degrees or less, forward dot above 0.90, centre 25 to 70 cm ahead of
+the chest bone and -22 to +12 cm above it. The walk/run check needs both hands on the grip
+and the cover motion check needs both hands on the pistol in all steps including `RunFwd`.
+The clips were rebuilt and imported (PASS) and the editor built. The final windowed reruns
+gave Light, Medium and Heavy hold capture **PASS (161 checks, 0 failed)** each.
 
 The body montages that play these clips are `AM_Idle_Pistol`, `AM_Run_Pistol`,
 `AM_Sprint_Pistol`, `AM_Walk_Pistol`, `AM_Backpedal_Pistol` and `AM_CoverCrouching_Pistol`.
@@ -1047,12 +1053,14 @@ gap, shoulder/arm armor gap and hand-to-stock contact for each rig):
 | Medium | `line_marine` | `Saved/WeaponHoldCapture_MediumReport.txt` | PASS (161 checks, 0 failed) |
 | Heavy | `siege_breaker` | `Saved/WeaponHoldCapture_HeavyReport.txt` | PASS (161 checks, 0 failed) |
 
-The nine reference-hold checks pass on every tier. Pistol idle chest height: -15.5 cm
-Light, -18.8 cm Medium, -20.0 cm Heavy (floor -22 cm or higher); pistol centre ahead of
-chest: 42.0 cm Light, 40.4 cm Medium, 39.8 cm Heavy. Pistol sprint chest
-height: -10.7 cm Light, -13.4 cm Medium, -14.0 cm Heavy (floor -22 cm or higher). Rifle
-support-hand gap: walk 2.80 cm Light, 2.77 cm Medium, 2.77 cm Heavy; run 1.92 cm Light,
-2.55 cm Medium, 2.53 cm Heavy (limit 4.5 cm).
+The nine reference-hold checks pass on every tier. Pistol idle: both hands on the grip
+(palm gap 0.0 cm), elbows bent 45/30 degrees right/left on Light, Medium and Heavy, centre
+-5.8 cm Light, -10.3 cm Medium, -11.9 cm Heavy relative to the chest bone, 53.0 cm Light,
+52.3 cm Medium, 52.0 cm Heavy ahead of it. Pistol sprint: elbows bent 54/30, 56/30 and
+57/30 degrees on Light, Medium and Heavy, centre -6.2 cm Light, -11.5 cm Medium, -13.2 cm
+Heavy relative to the chest bone, 57.6 cm Light, 56.4 cm Medium, 55.2 cm Heavy ahead of
+it. Rifle support-hand gap: walk 2.80 cm Light, 2.77 cm Medium, 2.77 cm Heavy; run 1.92 cm
+Light, 2.55 cm Medium, 2.53 cm Heavy (limit 4.5 cm).
 
 Pistol walk and Shotgun/Sniper locomotion sampling flake (12-26/27). The hold capture
 samples hands during the short acceleration from Walk to Run. On a long frame the Walk
@@ -1384,24 +1392,30 @@ weapon hold, closed finger grip and shared skeleton steps ran again on
 
 Enemy hand check (`Scripts/run_station_hand_check.ps1 -Enemies`,
 `Saved/StationEnemyHandReport.txt`, latest 12-27 windowed rerun): **PASS (35 checks, 0
-failed)**. Nine armed enemies spawn around the Marine and killed him before the tenth T
-press in earlier runs; the dead Marine's spawn input returns early, so the Boss did not
-spawn. The test now keeps the Marine undamaged while the ten T keys are pressed and the
-spawn check runs. The spawn check stays honest: it requires 10 spawned enemies, 10 of 10
-archetypes, the Boss and a live Marine (`spawned=10 presses=10 archetypes=10/10 boss=1
-marineAlive=1 marineHealth=200`). The capture aid (undamaged spawned enemies) still starts
-after the spawn check, for the hand frames: the run saved 20 of 20 frames for the 10
-spawned enemies. MiniBoss station checks passed (front torso gap +13.7 cm / shoulder/arm
-+13.1 cm; side +13.7 cm / +13.1 cm; hand contact `rightBehindStock=-23.6 cm` on both
-views, `leftBehindStock=-28.3 cm` both views). Boss station checks passed (front torso gap
+failed)**. Cause of the earlier failure: each T press spawned an armed enemy 350 cm ahead
+with a clear line to the Marine, and the nine enemies spawned before the tenth press fired
+immediately (15 damage every 0.45 s), so the Marine died before press 10. The dead
+Marine's `Input_SpawnEnemy` returns early, so the Boss did not spawn. Fix in the spawn
+sequence: `Input_SpawnEnemy` keeps the enemies of the current T-key spawn burst in
+`SpawnSequenceEnemies`, and each press holds every enemy of that burst from firing until
+2.5 s after the latest press (`DelayAttack(2.5f)`); this lets all ten spawn at a normal key
+pace before any of them shoots. Later shots are unchanged, and the Marine stays
+damageable. The check still requires 10 spawned enemies, 10 of 10 archetypes, the Boss and
+a live Marine (`spawned=10 presses=10 archetypes=10/10 boss=1 marineAlive=1
+marineHealth=200`). The test uses the normal key pace (0.03 s release, 0.07 s between
+presses: 1.8 s for the ten presses) and waits 0.5 s for the last spawn; no damage aid runs
+during the spawn sequence or the spawn check. The capture aid (undamaged spawned enemies)
+still starts after the spawn check, for the hand frames: the run saved 20 of 20 frames for
+the 10 spawned enemies.
+MiniBoss station checks passed (front torso gap +13.7 cm / shoulder/arm +13.1 cm; side
++13.7 cm / +13.1 cm; hand contact `rightBehindStock=-23.6 cm` on both views,
+`leftBehindStock=-28.3 cm` both views). Boss station checks passed (front torso gap
 +19.5 cm / shoulder/arm +13.5 cm; side +19.5 cm / +13.5 cm; hand contact
-`rightBehindStock=-10.5 cm` both views, `leftBehindStock=-18.4 cm` both views). The
-Boss/MiniBoss station target freezes its live pose at a fixed clip time (0.5 s) before
-measuring and taking frames, so the gap does not depend on the animation frame at capture
-time. History: two earlier windowed runs with the Marine damageable failed (27 checks, 1
-failed; 9 of 10 spawned, 9 of 10 archetypes, no Boss, `marineAlive=0`); an earlier
-**PASS (35 checks, 0 failed)** run made the Marine and enemies undamaged from the first
-tick and its Boss numbers (torso +10.3 cm front / +12.3 cm side) came from that older aid.
+`rightBehindStock=-10.5 cm` both views, `leftBehindStock=-18.4 cm` both views; front
+bones `spine_03` and `upperarm_l`). The Boss/MiniBoss station target freezes its live pose
+at a fixed clip time (0.5 s) before measuring and taking frames, so the gap does not depend
+on the animation frame at capture time. History: earlier runs with no spawn delay failed
+(27 checks, 1 failed; 9 of 10 spawned, 9 of 10 archetypes, no Boss, `marineAlive=0`).
 The normal station hand check (`Saved/StationHandReport.txt`) is **PASS (24 checks, 0
 failed)**. The hand
 frames (`StationEnemyHand_*.png`) show the left hand palm up under the fore-end with the
