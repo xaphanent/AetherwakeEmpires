@@ -36,7 +36,7 @@ protected:
 		ShotgunFire,
 		PistolFire,
 		ReloadWait,
-		HeavyPistolIdle,
+		PistolIdle,
 		Finished
 	};
 
@@ -64,6 +64,7 @@ protected:
 	int32 FireCountBefore = 0;
 	int32 ReloadStartBefore = 0;
 	int32 ReloadEndBefore = 0;
+	int32 PistolTierIndex = 0;
 	float TargetHealthBeforeShotgun = -1.0f;
 	bool bSawReloadingPose = false;
 };

@@ -710,6 +710,7 @@ bool ASREnemyCharacter::HoldCombatStanceForCapture(float TimeSeconds)
 	{
 		return false;
 	}
+	bAnimationHeldForCapture = true;
 	EnemySkeletalMesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
 	EnemySkeletalMesh->PlayAnimation(Sequence, true);
 	if (UAnimInstance* AnimInstance = EnemySkeletalMesh->GetAnimInstance())
@@ -726,6 +727,11 @@ bool ASREnemyCharacter::HoldCombatStanceForCapture(float TimeSeconds)
 	LastEnemyAnimationChangeTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
 	++EnemyAnimationChangeCount;
 	return true;
+}
+
+void ASREnemyCharacter::ReleaseCaptureHold()
+{
+	bAnimationHeldForCapture = false;
 }
 
 void ASREnemyCharacter::ResolveEnemyMesh()
@@ -871,7 +877,7 @@ UAnimSequence* ASREnemyCharacter::ResolveEnemyAnimation(const FName& ClipKey)
 
 void ASREnemyCharacter::UpdateEnemyAnimation(float DeltaSeconds)
 {
-	if (!HasRiggedEnemyMesh() || !EnemySkeletalMesh)
+	if (bAnimationHeldForCapture || !HasRiggedEnemyMesh() || !EnemySkeletalMesh)
 	{
 		return;
 	}

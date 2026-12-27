@@ -23,6 +23,22 @@
 #include "Weapons/SRWeaponCatalog.h"
 #include "Weapons/SRWeaponInventoryComponent.h"
 
+namespace
+{
+	struct FPistolIdleArmorTier
+	{
+		const TCHAR* OutfitId;
+		const TCHAR* Label;
+		const TCHAR* MeshToken;
+	};
+
+	const FPistolIdleArmorTier GPistolIdleArmorTiers[] = {
+		{ TEXT("marine_armor_light"), TEXT("Light"), TEXT("SK_Chr_Marine_Light") },
+		{ TEXT("marine_armor_medium"), TEXT("Medium"), TEXT("SK_Chr_Marine_Medium") },
+		{ TEXT("marine_armor_heavy"), TEXT("Heavy"), TEXT("SK_Chr_Marine_Heavy") },
+	};
+}
+
 ASRWeaponSystemTest::ASRWeaponSystemTest()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -228,34 +244,50 @@ void ASRWeaponSystemTest::Tick(float DeltaSeconds)
 			CharacterMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 			CharacterMesh->bEnableUpdateRateOptimizations = false;
 		}
-		Marine->ApplyLoadoutOutfit(FName(TEXT("marine_armor_heavy")));
+		PistolTierIndex = 0;
+		Marine->ApplyLoadoutOutfit(FName(GPistolIdleArmorTiers[PistolTierIndex].OutfitId));
 		Marine->EquipWeaponById(TEXT("service_mag_pistol"));
-		BeginPhase(EPhase::HeavyPistolIdle, 1.0f);
+		BeginPhase(EPhase::PistolIdle, 1.0f);
 		break;
 	}
 
-	case EPhase::HeavyPistolIdle:
+	case EPhase::PistolIdle:
 	{
 		if (PhaseTime < PhaseDuration)
 		{
 			break;
 		}
+		const FPistolIdleArmorTier& Tier = GPistolIdleArmorTiers[PistolTierIndex];
 		const ASRWeaponBase* Weapon = Marine->GetEquippedWeapon();
 		USkeletalMeshComponent* Mesh = Marine->GetMesh();
 		const USkeletalMesh* MeshAsset = Mesh ? Mesh->GetSkeletalMeshAsset() : nullptr;
 		const SRHeavyPistolGap::FClearance Clearance = SRHeavyPistolGap::Measure(Weapon, Mesh, Marine.Get());
 		USRWeaponAnimComponent* Anim = Weapon ? Weapon->GetWeaponAnim() : nullptr;
-		const bool bHeavy = MeshAsset && MeshAsset->GetName().Contains(TEXT("SK_Chr_Marine_Heavy"));
+		const bool bTierMesh = MeshAsset && MeshAsset->GetName().Contains(Tier.MeshToken);
 		const bool bIdle = Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::Idle;
-		Check(bHeavy && bIdle && Clearance.bValid && Clearance.ChestVerts > 0
-				&& Clearance.ChestBoxOverlapVerts == 0 && Clearance.ChestBoxOverlapTris == 0,
-			TEXT("Heavy pistol idle weapon box does not overlap chest armor"),
-			FString::Printf(TEXT("mesh=%s pose=%s valid=%d chestBoxVerts=%d chestBoxTris=%d chestVerts=%d handGap=%.1f cm pistolGap=%.1f cm"),
-				MeshAsset ? *MeshAsset->GetName() : TEXT("none"),
-				Anim ? *Anim->GetCurrentPoseName() : TEXT("none"),
-				Clearance.bValid ? 1 : 0, Clearance.ChestBoxOverlapVerts, Clearance.ChestBoxOverlapTris, Clearance.ChestVerts,
-				Clearance.HandGapCm, Clearance.PistolGapCm));
-		Finish();
+		const FString PoseDetail = FString::Printf(TEXT("mesh=%s pose=%s "),
+			MeshAsset ? *MeshAsset->GetName() : TEXT("none"),
+			Anim ? *Anim->GetCurrentPoseName() : TEXT("none"));
+		Check(bTierMesh && bIdle && SRHeavyPistolGap::bPistolClearanceOk(Clearance),
+			FString::Printf(TEXT("%s pistol right hand and pistol clear the chest armor at idle"), Tier.Label),
+			PoseDetail + SRHeavyPistolGap::ClearanceDetail(Clearance));
+		Check(bTierMesh && bIdle && SRHeavyPistolGap::bPistolBoxOverlapOk(Clearance),
+			FString::Printf(TEXT("%s pistol idle weapon box does not overlap chest or shoulder armor"), Tier.Label),
+			PoseDetail + SRHeavyPistolGap::BoxOverlapDetail(Clearance));
+		Check(bTierMesh && bIdle && SRHeavyPistolGap::bHandBoxOverlapOk(Clearance),
+			FString::Printf(TEXT("%s pistol idle right hand stays clear of chest and shoulder armor"), Tier.Label),
+			PoseDetail + SRHeavyPistolGap::HandBoxOverlapDetail(Clearance));
+		if (PistolTierIndex + 1 < static_cast<int32>(UE_ARRAY_COUNT(GPistolIdleArmorTiers)))
+		{
+			++PistolTierIndex;
+			Marine->ApplyLoadoutOutfit(FName(GPistolIdleArmorTiers[PistolTierIndex].OutfitId));
+			Marine->EquipWeaponById(TEXT("service_mag_pistol"));
+			BeginPhase(EPhase::PistolIdle, 1.0f);
+		}
+		else
+		{
+			Finish();
+		}
 		break;
 	}
 

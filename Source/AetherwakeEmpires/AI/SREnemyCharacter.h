@@ -219,6 +219,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Enemy|Visual")
 	bool HoldCombatStanceForCapture(float TimeSeconds);
 
+	/** Lets the live AI animation update again after a capture hold. */
+	void ReleaseCaptureHold();
+
 	// -------------------------------------------------------------- Hearing
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Hearing")
 	float HearingRange = 3500.0f;
@@ -396,6 +399,7 @@ protected:
 
 	FString ActiveEnemyAnimationName;
 	FString EnemyAnimationStateName;
+	bool bAnimationHeldForCapture = false;
 	int32 EnemyAnimationChangeCount = 0;
 	float LastEnemyAnimationChangeTime = -100.0f;
 	TSet<FName> MissingEnemyAnimations;

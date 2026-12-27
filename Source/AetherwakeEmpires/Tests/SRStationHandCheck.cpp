@@ -711,6 +711,7 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 				{
 					if (bEnemyPoseFrozen)
 					{
+						Enemy->ReleaseCaptureHold();
 						Enemy->SetActorTickEnabled(true);
 						bEnemyPoseFrozen = false;
 					}

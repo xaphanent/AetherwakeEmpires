@@ -2211,19 +2211,13 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		if (Case.Family == ESRWeaponFamily::Pistol)
 		{
 			const SRHeavyPistolGap::FClearance Clearance = SRHeavyPistolGap::Measure(CurrentWeapon, Marine->GetMesh(), Marine.Get());
-			Check(Clearance.bValid
-					&& Clearance.HandGapCm >= SRHeavyPistolGap::MinClearanceCm
-					&& Clearance.PistolGapCm >= SRHeavyPistolGap::MinClearanceCm,
+			Check(SRHeavyPistolGap::bPistolClearanceOk(Clearance),
 				FString::Printf(TEXT("%s pistol right hand and pistol clear the chest armor at idle"), *ArmorTag),
 				SRHeavyPistolGap::ClearanceDetail(Clearance));
-			Check(Clearance.bValid && Clearance.ShoulderVerts > 0
-					&& Clearance.ChestBoxOverlapVerts == 0 && Clearance.ShoulderBoxOverlapVerts == 0
-					&& Clearance.ChestBoxOverlapTris == 0 && Clearance.ShoulderBoxOverlapTris == 0,
+			Check(SRHeavyPistolGap::bPistolBoxOverlapOk(Clearance),
 				FString::Printf(TEXT("%s pistol idle weapon box does not overlap chest or shoulder armor"), *ArmorTag),
 				SRHeavyPistolGap::BoxOverlapDetail(Clearance));
-			Check(Clearance.bValid && Clearance.HandVerts > 0 && Clearance.ChestVerts > 0
-					&& Clearance.ShoulderVerts > 0 && Clearance.ChestHandBoxOverlapVerts == 0
-					&& Clearance.ShoulderHandBoxOverlapVerts == 0,
+			Check(SRHeavyPistolGap::bHandBoxOverlapOk(Clearance),
 				FString::Printf(TEXT("%s pistol idle right hand stays clear of chest and shoulder armor"), *ArmorTag),
 				SRHeavyPistolGap::HandBoxOverlapDetail(Clearance));
 		}
@@ -3205,6 +3199,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		{
 			if (ASREnemyCharacter* Held = HeldHandTarget.Get())
 			{
+				Held->ReleaseCaptureHold();
 				Held->SetActorTickEnabled(true);
 				if (USkeletalMeshComponent* HeldMesh = Held->GetEnemySkeletalMesh())
 				{
@@ -3239,6 +3234,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			{
 				if (PreviousHeld != Target)
 				{
+					PreviousHeld->ReleaseCaptureHold();
 					PreviousHeld->SetActorTickEnabled(true);
 					if (USkeletalMeshComponent* PreviousMesh = PreviousHeld->GetEnemySkeletalMesh())
 					{

@@ -12,8 +12,9 @@
 #include "Weapons/SRWeaponBase.h"
 
 // Pistol idle armor clearance: the right hand and the visible pistol must sit ahead of the
-// chest armor, not sink into it. The hold capture checks all armor tiers. Sample the skinned
-// chest armor vertices weighted at least half to spine_02/spine_03 and the right-hand
+// chest armor, not sink into it. The hold capture and weapon system test check all armor
+// tiers. Sample the skinned chest armor vertices weighted at least half to spine_02/spine_03
+// and the right-hand
 // vertices weighted at least half to hand_r or its finger bones. The chest front is the
 // front-most armor vertex in a +-10 cm slab around the
 // hand/pistol footprint; the hand rear and pistol rear are the rear-most points in that
@@ -25,14 +26,8 @@ namespace SRHeavyPistolGap
 
 	inline bool bTriangleHitsBox(const FVector& A, const FVector& B, const FVector& C, const FBox& Box)
 	{
-		if (FMath::Max3(A.X, B.X, C.X) < Box.Min.X || FMath::Min3(A.X, B.X, C.X) > Box.Max.X
-			|| FMath::Max3(A.Y, B.Y, C.Y) < Box.Min.Y || FMath::Min3(A.Y, B.Y, C.Y) > Box.Max.Y
-			|| FMath::Max3(A.Z, B.Z, C.Z) < Box.Min.Z || FMath::Min3(A.Z, B.Z, C.Z) > Box.Max.Z)
-		{
-			return false;
-		}
-		const FVector Center = (Box.Min + Box.Max) * 0.5;
-		const FVector Extent = (Box.Max - Box.Min) * 0.5;
+		const FVector Center = Box.GetCenter();
+		const FVector Extent = Box.GetExtent();
 		const FVector P[3] = { A - Center, B - Center, C - Center };
 		const auto bSeparated = [&](const FVector& Axis)
 		{
@@ -85,6 +80,24 @@ namespace SRHeavyPistolGap
 		float HeightCm = 0.0f;
 		FString ChestBone;
 	};
+
+	inline bool bPistolClearanceOk(const FClearance& M)
+	{
+		return M.bValid && M.HandGapCm >= MinClearanceCm && M.PistolGapCm >= MinClearanceCm;
+	}
+
+	inline bool bPistolBoxOverlapOk(const FClearance& M)
+	{
+		return M.bValid && M.ShoulderVerts > 0
+			&& M.ChestBoxOverlapVerts == 0 && M.ShoulderBoxOverlapVerts == 0
+			&& M.ChestBoxOverlapTris == 0 && M.ShoulderBoxOverlapTris == 0;
+	}
+
+	inline bool bHandBoxOverlapOk(const FClearance& M)
+	{
+		return M.bValid && M.ShoulderVerts > 0
+			&& M.ChestHandBoxOverlapVerts == 0 && M.ShoulderHandBoxOverlapVerts == 0;
+	}
 
 	inline FClearance Measure(const ASRWeaponBase* Weapon,
 		USkeletalMeshComponent* Mesh, const AActor* Holder)
@@ -154,17 +167,11 @@ namespace SRHeavyPistolGap
 		TArray<FVector> ChestVerts;
 		TArray<FVector> HandVerts;
 		TArray<FVector> ShoulderVertices;
-		TArray<FString> ChestBones;
+		TArray<bool> ChestSpine3;
 		const auto LocalPoint = [&](uint32 VertexIndex)
 		{
 			return ActorTransform.InverseTransformPosition(
 				MeshToWorld.TransformPosition(FVector(Positions[VertexIndex])));
-		};
-		const auto bInsideBox = [](const FVector& Point, const FBox& Box)
-		{
-			return Point.X >= Box.Min.X && Point.X <= Box.Max.X
-				&& Point.Y >= Box.Min.Y && Point.Y <= Box.Max.Y
-				&& Point.Z >= Box.Min.Z && Point.Z <= Box.Max.Z;
 		};
 		for (const FSkelMeshRenderSection& Section : LOD->RenderSections)
 		{
@@ -176,7 +183,7 @@ namespace SRHeavyPistolGap
 				float HandWeight = 0.0f;
 				float ShoulderWeight = 0.0f;
 				float DominantChestWeight = 0.0f;
-				FString DominantChestBone;
+				bool bDominantSpine3 = false;
 				for (int32 Influence = 0; Influence < MaxInfluences; ++Influence)
 				{
 					const uint16 Weight = Weights->GetBoneWeight(VertexIndex, Influence);
@@ -197,7 +204,7 @@ namespace SRHeavyPistolGap
 						if (BoneWeight > DominantChestWeight)
 						{
 							DominantChestWeight = BoneWeight;
-							DominantChestBone = RefBone == Spine3 ? TEXT("spine_03") : TEXT("spine_02");
+							bDominantSpine3 = RefBone == Spine3;
 						}
 					}
 					for (int32 Bone = RefBone; Bone != INDEX_NONE; Bone = RefSkeleton.GetParentIndex(Bone))
@@ -222,8 +229,8 @@ namespace SRHeavyPistolGap
 				{
 					VertexFlags[VertexIndex] |= 1;
 					ChestVerts.Add(Local);
-					ChestBones.Add(DominantChestBone);
-					if (bInsideBox(Local, PistolBox))
+					ChestSpine3.Add(bDominantSpine3);
+					if (PistolBox.IsInsideOrOn(Local))
 					{
 						++M.ChestBoxOverlapVerts;
 					}
@@ -231,9 +238,8 @@ namespace SRHeavyPistolGap
 				if (ShoulderWeight >= 0.5f)
 				{
 					VertexFlags[VertexIndex] |= 2;
-					++M.ShoulderVerts;
 					ShoulderVertices.Add(Local);
-					if (bInsideBox(Local, PistolBox))
+					if (PistolBox.IsInsideOrOn(Local))
 					{
 						++M.ShoulderBoxOverlapVerts;
 					}
@@ -243,6 +249,10 @@ namespace SRHeavyPistolGap
 					HandVerts.Add(Local);
 				}
 			}
+		}
+		if (ChestVerts.Num() == 0 || HandVerts.Num() == 0)
+		{
+			return M;
 		}
 		for (const FSkelMeshRenderSection& Section : LOD->RenderSections)
 		{
@@ -281,10 +291,6 @@ namespace SRHeavyPistolGap
 				}
 			}
 		}
-		if (ChestVerts.Num() == 0 || HandVerts.Num() == 0)
-		{
-			return M;
-		}
 		FBox HandBox(ForceInit);
 		for (const FVector& Vertex : HandVerts)
 		{
@@ -292,14 +298,14 @@ namespace SRHeavyPistolGap
 		}
 		for (const FVector& Vertex : ChestVerts)
 		{
-			if (bInsideBox(Vertex, HandBox))
+			if (HandBox.IsInsideOrOn(Vertex))
 			{
 				++M.ChestHandBoxOverlapVerts;
 			}
 		}
 		for (const FVector& Vertex : ShoulderVertices)
 		{
-			if (bInsideBox(Vertex, HandBox))
+			if (HandBox.IsInsideOrOn(Vertex))
 			{
 				++M.ShoulderHandBoxOverlapVerts;
 			}
@@ -309,6 +315,7 @@ namespace SRHeavyPistolGap
 		M.HeightCm = static_cast<float>(Center.Z);
 		M.HandVerts = HandVerts.Num();
 		M.ChestVerts = ChestVerts.Num();
+		M.ShoulderVerts = ShoulderVertices.Num();
 		M.HandRearCm = static_cast<float>(HandBox.Min.X);
 		M.PistolRearCm = static_cast<float>(PistolBox.Min.X);
 		bool bChestFrontSet = false;
@@ -325,7 +332,7 @@ namespace SRHeavyPistolGap
 			{
 				bChestFrontSet = true;
 				M.ChestFrontCm = static_cast<float>(Vertex.X);
-				M.ChestBone = ChestBones[Index];
+				M.ChestBone = ChestSpine3[Index] ? TEXT("spine_03") : TEXT("spine_02");
 			}
 		}
 		if (!bChestFrontSet)
