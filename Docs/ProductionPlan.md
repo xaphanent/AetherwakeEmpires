@@ -1015,9 +1015,14 @@ with the muzzle toward the deck. The Kubold rifle run, backpedal and sprint clip
 The current saved hold capture reports (Light, Medium and Heavy, latest windowed reruns)
 each read **FAIL (124 checks, 2 failed)**. The 2 failures are the unrelated MiniBoss hand-closeup
 checks (`anim=AS_Idle`); all torso, shoulder/arm and hand-contact gap checks pass on every
-tier. The shared checks include the three front-view idle checks (Pistol, Shotgun and
-Sniper idle front view frame saved) and the four Boss/MiniBoss hold-pose checks (torso gap
-and shoulder/arm armor gap for each rig):
+tier. The hold-pose gaps on every tier are: Boss torso +9.7 cm and Boss shoulder/arm +4.2 cm
+(the ±10/±10 cm slab has vertices, `bandVerts=105`, front bone `upperarm_l`), MiniBoss torso
++12.1 cm and MiniBoss shoulder/arm +20.6 cm (`bandVerts=71`, front bone `clavicle_r`).
+Earlier 0.56 Boss hold runs used the nearest-vertex fallback for the shoulder/arm gap
+(+17.7 cm, `bandVerts=0`); the current 0.495 hold reports measure the gap in the slab.
+The shared checks include the three front-view idle checks (Pistol, Shotgun and
+Sniper idle front view frame saved) and the six Boss/MiniBoss hold-pose checks (torso gap,
+shoulder/arm armor gap and hand-to-stock contact for each rig):
 
 | Tier | Preset | Report | Result |
 | --- | --- | --- | --- |
@@ -1088,39 +1093,42 @@ change moves the stock ahead of the hands while the torso gap still passes. It a
 checks, 2 hold-pose checks and 4 station checks.
 
 The final hold configuration keeps the catalog weapon lengths: the Boss uses grip fraction
-0.56 behind weapon centre with hand targets right (41, 5.5, 2) and left (47, 2.5, 1), and
-the MiniBoss grip is 0.47 with hand targets right 43 / left 49. The exact trigger grip
-(0.34) is out of Boss arm reach on the 140 cm rifle, so the right hand holds the rear
-stock at 0.56 and the rifle rear stays clear of the armor with the final ±10/±10 cm
+0.495 behind weapon centre with hand targets right (50.5, 0.5, 2) and left (56.0, -2.5, 1),
+and the MiniBoss grip is 0.47 with hand targets right 43 / left 49. At fraction 0.56 the
+Boss wrist sat 8.4 cm behind the stock rear face and the trigger grip stayed empty; at
+0.495 the wrist sits 0.7 cm ahead of the stock rear face and the palm and fingers cover the
+dark trigger grip, while the rifle rear stays clear of the armor with the final ±10/±10 cm
 shoulder/arm band (the torso band stays ±10/±20 cm). With the current saved reports, all
 windowed reruns: clip capture is **PASS (118 checks, 0 failed)** on Light, Medium and Heavy.
-The smallest clip gaps are Light: Boss torso +7.2 cm (`Rifle_Charge_inplace`), Boss
-shoulder/arm +10.5 cm (`Crouch_and_Step_Back`), MiniBoss torso +6.2 cm
+The smallest clip gaps are Light: Boss torso +7.6 cm (`Rifle_Charge_inplace`), Boss
+shoulder/arm +0.9 cm (`Cautious_Crouch_Walk_Backward_inplace`), MiniBoss torso +6.3 cm
 (`Rifle_Charge_inplace`), MiniBoss shoulder/arm +8.1 cm (`Crouch_and_Step_Back`); Medium:
-Boss torso +7.2 cm, Boss shoulder/arm +10.4 cm, MiniBoss torso +6.3 cm, MiniBoss
-shoulder/arm +8.2 cm; Heavy: Boss torso +7.2 cm, Boss shoulder/arm +10.3 cm, MiniBoss torso
-+6.3 cm, MiniBoss shoulder/arm +8.2 cm. Hold capture is **FAIL (124 checks, 2 failed)** on
-every tier with all torso and shoulder/arm gap checks passing: Boss torso +9.3 cm, Boss
-shoulder/arm +17.7 cm (nearest shoulder/arm vertex; the ±10/±10 cm slab has `bandVerts=0`),
-MiniBoss torso +12.1 cm, MiniBoss shoulder/arm +20.6 cm; its 2 failures are the unrelated
-MiniBoss hand-closeup checks (`anim=AS_Idle`). Station enemy check Medium is **PASS (35
-checks, 0 failed)**: the T-key spawn check gets 10 of 10 spawned, and the Boss station
-checks run (torso +9.9 cm front and +11.9 cm side, shoulder/arm +17.5 cm front and +17.4
-cm side, both nearest shoulder/arm vertex with `bandVerts=0`; right hand 9.5 cm ahead of the
-stock rear face in both views). The station capture test keeps the Marine and the spawned
-enemies undamaged during the spawn and frame capture so the tenth (Boss) enemy spawns and
-stays poseable; the gameplay spawn code is unchanged. MiniBoss station gaps: torso +13.5 cm
-front and +12.2 cm side, shoulder/arm +19.2 cm front and +20.7 cm side (these live-pose
-station gaps change with the animation frame at capture time). All arm reach misses stay
-0.00 and all other hold, clip and station checks pass. Both hands reach the stock in every
-saved pose (nearest hand vertex 0.0 cm); the Boss right hand sits 9.5 cm ahead of the stock
-rear face in the hold pose and station frames and 9.5-15.0 cm in the clips (MiniBoss right
-hand 23.6 cm in the hold pose and station frames). The current saved reports use the 0.56 Boss
-and 0.47 MiniBoss grip fractions with the final ±10/±10 cm shoulder/arm band. Earlier logs
-used 0.66 and 0.74 fractions, 0.51/0.52 Boss with a 95 cm Boss body, and a ±20 cm
-shoulder/arm band, so those numbers are not quoted here. The clip firing check also resets
-the brain's `SelfAmmo` context when it refills the Boss magazine, so a stale low-ammo value
-cannot choose `reload` and time out the firing check.
+Boss torso +7.6 cm, Boss shoulder/arm +0.9 cm, MiniBoss torso +6.3 cm, MiniBoss
+shoulder/arm +8.6 cm (`Crouch_and_Step_Back`); Heavy: Boss torso +7.6 cm, Boss shoulder/arm
++0.9 cm, MiniBoss torso +6.3 cm, MiniBoss shoulder/arm +8.2 cm (`Crouch_and_Step_Back`).
+Hold capture is **FAIL (124 checks, 2 failed)** on every tier with all torso and
+shoulder/arm gap checks passing: Boss torso +9.7 cm, Boss shoulder/arm +4.2 cm (slab gap,
+`bandVerts=105`, no nearest-vertex fallback in the current reports), MiniBoss torso +12.1
+cm, MiniBoss shoulder/arm +20.6 cm; its 2 failures are the unrelated MiniBoss hand-closeup
+checks (`anim=AS_Idle`). The earlier 0.56 Boss hold report had Boss shoulder/arm +17.7 cm
+from the nearest-vertex fallback with `bandVerts=0`. Station enemy check Medium is **PASS (35 checks, 0
+failed)**: the T-key spawn check gets 10 of 10 spawned, and the Boss station checks run
+(torso +10.3 cm front and +12.3 cm side, shoulder/arm +4.6 cm front and +4.6 cm side; right
+hand 19.5 cm ahead of the stock rear face front and 19.6 cm side). The station capture test
+keeps the Marine and the spawned enemies undamaged during the spawn and frame capture so
+the tenth (Boss) enemy spawns and stays poseable; the gameplay spawn code is unchanged.
+MiniBoss station gaps: torso +13.5 cm front and +12.2 cm side, shoulder/arm +19.2 cm front
+and +20.7 cm side (these live-pose station gaps change with the animation frame at capture
+time). All arm reach misses stay 0.00 and all other hold, clip and station checks pass.
+Both hands reach the stock in every saved pose (nearest hand vertex 0.0 cm); the Boss right
+hand front sits 19.5 cm ahead of the stock rear face in the hold pose, 19.5-19.6 cm in the
+station frames and 18.6-25.0 cm in the clips (MiniBoss right hand 23.6 cm in the hold pose
+and station frames). The current saved reports use the 0.495 Boss and 0.47 MiniBoss grip
+fractions with the final ±10/±10 cm shoulder/arm band. Earlier logs used 0.66, 0.74, 0.56
+and 0.51/0.52 Boss fractions (including a 95 cm Boss body), and a ±20 cm shoulder/arm band,
+so those numbers are not quoted here. The clip firing check also resets the brain's
+`SelfAmmo` context when it refills the Boss magazine, so a stale low-ammo value cannot
+choose `reload` and time out the firing check.
 
 Medium new numbers (latest Medium rerun, saved in
 `Saved/WeaponHoldCapture_MediumReport.txt`):
@@ -1354,17 +1362,16 @@ Enemy hand check (`Scripts/run_station_hand_check.ps1 -Enemies`,
 `Saved/StationEnemyHandReport.txt`, current saved report): **PASS (35 checks, 0 failed)**,
 with 10 of 10 enemies spawned and the Boss and MiniBoss frames saved
 (`StationEnemyHand_AlienRobot_Boss_Front.png` / `_Side.png` and the MiniBoss frames). Boss
-torso gap +9.9 cm (front) and +11.9 cm (side), shoulder/arm +17.5 cm (front) and +17.4 cm
-(side, nearest shoulder/arm vertex; the ±10/±10 cm slab has `bandVerts=0`), right hand 9.5
-cm ahead of the stock rear face in both views. MiniBoss torso gap +13.5 cm (front) and
-+12.2 cm (side), shoulder/arm +19.2 cm (front) and +20.7 cm (side; the live-pose station
-gaps change with the animation frame at capture time, and an earlier frame had a negative
-MiniBoss front shoulder gap). The station capture
-test keeps the Marine and spawned enemies undamaged during spawn and frame capture so the
-tenth (Boss) enemy spawns and can be photographed; the gameplay spawn code is unchanged.
-The hand frames (`StationEnemyHand_*.png`) show the left hand palm up under the fore-end
-with the fingers along the barrel on the Trooper, Raider and Heavy; the Boss right hand
-holds the rear stock at grip fraction 0.56, and the right hand stays on the weapon.
+torso gap +10.3 cm (front) and +12.3 cm (side), shoulder/arm +4.6 cm (front) and +4.6 cm
+(side), right hand 19.5 cm ahead of the stock rear face front and 19.6 cm side (front-most
+hand vertex, into the trigger grip). MiniBoss torso gap +13.5 cm (front) and +12.2 cm
+(side), shoulder/arm +19.2 cm (front) and +20.7 cm (side; the live-pose station gaps change
+with the animation frame at capture time). The station capture test keeps the Marine and
+spawned enemies undamaged during spawn and frame capture so the tenth (Boss) enemy spawns
+and can be photographed; the gameplay spawn code is unchanged. The hand frames
+(`StationEnemyHand_*.png`) show the left hand palm up under the fore-end with the fingers
+along the barrel on the Trooper, Raider and Heavy; the Boss right hand wraps the dark
+trigger grip at grip fraction 0.495, and the right hand stays on the weapon.
 
 Walking fight weapon pose (12-25). The aimed forward step (`AimRun`, RMB+W) moves above the
 240 cm/s run threshold on a loadout with speed scale 1.0: with the map-start weapon it moves
