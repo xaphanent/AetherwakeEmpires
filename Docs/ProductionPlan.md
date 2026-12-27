@@ -1028,7 +1028,11 @@ with the muzzle toward the deck. The Kubold rifle run, backpedal and sprint clip
 The current saved hold capture reports (Light, Medium and Heavy, latest 12-27 windowed
 reruns) each read **PASS (161 checks, 0 failed)**. All torso, shoulder/arm, hand-contact
 and Boss/MiniBoss hand-closeup checks pass on every tier; the closeups show
-`anim=AS_Combat_Stance state=Combat`. The hold-pose gaps on every tier are: Boss torso
+`anim=AS_Combat_Stance state=Combat`. Count history: an earlier 12-26 plan note expected
+119 checks after the shoulder/arm gap check, but the saved Light report was still the
+previous 117-check run. The later checks for Boss/MiniBoss hand contact, pistol clearance,
+arm IK and the hand closeups raised the real count to 161; the current test keeps the old
+cases and all three saved reports now hold 161 checks. The hold-pose gaps on every tier are: Boss torso
 +18.8 cm and Boss shoulder/arm +13.3 cm (`bandVerts=97`, front bone `upperarm_l`),
 MiniBoss torso +12.1 cm and MiniBoss shoulder/arm +20.6 cm (`bandVerts=71`, front bone
 `clavicle_r`). Boss hand contact: `rightNearest=0.0`, `rightBehindStock=-10.4 cm`,
@@ -1085,8 +1089,8 @@ about 0.89), and both hands sit 3 cm (Boss) and 4 cm (MiniBoss) closer to the bo
 arm reaches in `Crouch_and_Step_Back` (miss 0.00 both, bendL 39 and 34); the earlier 10 cm
 gap fell 3.66 and 5.14 cm short. Result: build Succeeded; clip capture PASS (98 checks, 0
 failed), pistol palm gap 1.38 cm, Trooper aim 1.00, Raider aim 0.98; weapon hold capture
-PASS on all three tiers (117 checks, 0 failed each), Sniper crouching cover checks
-unchanged.
+PASS on all three tiers (117 checks at that time, 0 failed each), Sniper crouching cover
+checks unchanged.
 
 Boss/MiniBoss torso and shoulder/arm armor checks (12-26). The hold capture, clip capture
 and station enemy hand check now measure the weapon rear against two surfaces for the Boss
@@ -1345,8 +1349,8 @@ Scout Carbine (real mesh) instead of the map's blockout cube.
 Live run (`Saved/CoverMotionReport_Rifle.txt`): **PASS (75 checks, 0 failed)**. RunFwd:
 state=Run, montage=AM_Run_Rifle, hand gap 32.0 cm, left hand 0.0 cm from the rifle, bore gap
 2.0 cm, along 0.86 (was 0.63). Walk steps along 0.62 to 0.63, all pass. The Medium weapon hold
-capture after the change: **PASS (117 checks, 0 failed)**, Rifle run support gap 2.07 cm, and
-the locomotion frame shows the left hand on the ribbed handguard.
+capture after the change: **PASS (117 checks at that time, 0 failed)**, Rifle run support gap
+2.07 cm, and the locomotion frame shows the left hand on the ribbed handguard.
 
 Backpedal and sprint (12-25, second pass). The upright run states did not all use the shared
 hold yet: `Kubold_Rifle_RunBwdLoop` (State Backpedal, `AM_Backpedal_Rifle`) and
@@ -1455,8 +1459,9 @@ within 8 cm of the pistol, left hand at least 8 cm off the pistol, both finger c
 capture rule "Pistol walk keeps both hands on the pistol and the run keeps the left hand off
 the weapon" (the run samples wait 0.12 s into the Run state so the blend out of the two-hand
 walk clip is out).
-The Medium hold capture run after the change: **PASS (117 checks, 0 failed)**; Pistol walk
-left palm gap 0.00 cm and left curl 0.05, run left palm gap 25.08 cm (one-handed run kept).
+The Medium hold capture run after the change: **PASS (117 checks at that time, 0 failed)**;
+Pistol walk left palm gap 0.00 cm and left curl 0.05, run left palm gap 25.08 cm
+(one-handed run kept).
 
 On 12-27 all pistol clips moved to the Weaver two-hand wrap, so the `RunFwd` check
 (`AM_Run_Pistol` -> `Pistol_Run`) now enforces the same two-hand wrap rule as the other
