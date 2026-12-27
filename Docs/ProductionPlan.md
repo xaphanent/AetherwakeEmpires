@@ -892,6 +892,20 @@ and run/sprint holds (`Pistol_Idle`, `Pistol_Run`) keep the one-handed reference
 the left hand at the side (`PISTOL_FREE_LEFT`). `AM_Backpedal_Pistol` now plays
 `AS_Pistol_Backpedal` (1.00 s, rate 1.10).
 
+On 12-26 the `Pistol_Idle` grip moved from `[-0.05, -0.15, 0.10]` to
+`[-0.05, -0.17, 0.35]` m (2 cm lower and 25 cm farther forward) so the Heavy right hand
+and pistol clear the chest and shoulder armor. `AS_Pistol_Idle` and `AM_Idle_Pistol` were
+re-imported. The Heavy idle clearance check measures the chest armor front at 29.1 cm,
+the hand rear at 40.4 cm (gap 11.4 cm) and the pistol rear at 36.7 cm (gap 7.7 cm); both
+gaps must stay at least 3 cm. The visible pistol box holds 0 chest armor vertices and
+0 shoulder armor vertices, and the right-hand box also holds 0 chest armor vertices and
+0 shoulder armor vertices. The Heavy front idle capture camera is offset 30 degrees to the
+weapon side so the right hand and pistol show from the front. The Heavy default idle
+camera is pulled back so the full helmet stays in the frame. Medium and Heavy windowed
+recaptures confirm the pistol grip stays on the right hand and the Heavy pistol and hand
+stay clear of the chest and shoulder armor. Hold capture reports: Light PASS (119 checks,
+0 failed), Medium PASS (119 checks, 0 failed), Heavy PASS (122 checks, 0 failed).
+
 The body montages that play these clips are `AM_Idle_Pistol`, `AM_Run_Pistol`,
 `AM_Sprint_Pistol`, `AM_Walk_Pistol`, `AM_Backpedal_Pistol` and `AM_CoverCrouching_Pistol`.
 The network weapon test plays the pistol body montages on the host and the client copy

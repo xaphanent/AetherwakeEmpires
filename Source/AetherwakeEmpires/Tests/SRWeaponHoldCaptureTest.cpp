@@ -181,9 +181,12 @@ void ASRWeaponHoldCaptureTest::UpdateCamera()
 	const FVector Focus = Marine->GetActorLocation() + FVector(0.0f, 0.0f, bRimCameraPhase ? 14.0f : -4.0f);
 	// Keep the wall camera near the rim height. From higher up the low-ready weapon projects
 	// onto the cover top and reads as crossing it; near the rim the gap shows. Low cover looks
-	// down from higher up so the crouched body is visible.
+	// down from higher up so the crouched body is visible. Pull the Heavy idle camera back so
+	// the full Heavy helmet stays in the frame.
+	const bool bHeavyIdle = ArmorTag == TEXT("Heavy") && Phase == EPhase::IdleShotWait;
 	const FVector Offset = bRimCameraPhase ? FVector(20.0f, 340.0f, 85.0f)
-		: (UsesCoverCamera() ? FVector(20.0f, 340.0f, 140.0f) : FVector(180.0f, 300.0f, 48.0f));
+		: (UsesCoverCamera() ? FVector(20.0f, 340.0f, 140.0f)
+			: (bHeavyIdle ? FVector(220.0f, 370.0f, 56.0f) : FVector(180.0f, 300.0f, 48.0f)));
 	SetupCamera(Focus, Offset, bRimCameraPhase ? 60.0f : 55.0f);
 }
 
@@ -2070,6 +2073,8 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		// Save the standing hold frame before the idle checks move the Marine.
 		// BeginPhase clears the shot request, so start the phase before the request.
 		BeginPhase(EPhase::IdleShotWait, 0.25f, false);
+		// Set the idle camera before the request: the engine takes the frame this tick.
+		UpdateCamera();
 		RequestShot(FString::Printf(TEXT("WeaponHold_%s_%s_Idle.png"), *ArmorTag, *FamilyName));
 		break;
 	}
