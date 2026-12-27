@@ -248,12 +248,12 @@ void ASRWeaponSystemTest::Tick(float DeltaSeconds)
 		const bool bHeavy = MeshAsset && MeshAsset->GetName().Contains(TEXT("SK_Chr_Marine_Heavy"));
 		const bool bIdle = Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::Idle;
 		Check(bHeavy && bIdle && Clearance.bValid && Clearance.ChestVerts > 0
-				&& Clearance.ChestBoxOverlapVerts == 0,
+				&& Clearance.ChestBoxOverlapVerts == 0 && Clearance.ChestBoxOverlapTris == 0,
 			TEXT("Heavy pistol idle weapon box does not overlap chest armor"),
-			FString::Printf(TEXT("mesh=%s pose=%s valid=%d chestBoxVerts=%d chestVerts=%d handGap=%.1f cm pistolGap=%.1f cm"),
+			FString::Printf(TEXT("mesh=%s pose=%s valid=%d chestBoxVerts=%d chestBoxTris=%d chestVerts=%d handGap=%.1f cm pistolGap=%.1f cm"),
 				MeshAsset ? *MeshAsset->GetName() : TEXT("none"),
 				Anim ? *Anim->GetCurrentPoseName() : TEXT("none"),
-				Clearance.bValid ? 1 : 0, Clearance.ChestBoxOverlapVerts, Clearance.ChestVerts,
+				Clearance.bValid ? 1 : 0, Clearance.ChestBoxOverlapVerts, Clearance.ChestBoxOverlapTris, Clearance.ChestVerts,
 				Clearance.HandGapCm, Clearance.PistolGapCm));
 		Finish();
 		break;
