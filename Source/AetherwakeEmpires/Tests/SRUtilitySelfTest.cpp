@@ -1,0 +1,1910 @@
+#include "Tests/SRUtilitySelfTest.h"
+
+#include "AI/SRDifficulty.h"
+#include "AI/SREnemyCharacter.h"
+#include "Game/SRGameMode.h"
+#include "AI/SRUtilityBrainComponent.h"
+#include "AI/SRUtilityPreviewAsset.h"
+#include "AI/SRUtilityProfile.h"
+#include "AI/SRUtilityScoring.h"
+#include "AetherwakeEmpires.h"
+#include "Cover/SRCoverActor.h"
+#include "Engine/DamageEvents.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Game/SRShootTarget.h"
+#include "GameFramework/PlayerController.h"
+#include "Player/SRMarineCharacter.h"
+#include "Weapons/SRWeaponBase.h"
+#include "Weapons/SRGrenade.h"
+#include "HAL/PlatformMisc.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+
+namespace
+{
+	FSRUtilityTarget MakeTarget(const TCHAR* Id, float Distance, float Health, float Threat, bool bInCover)
+	{
+		FSRUtilityTarget Target;
+		Target.TargetId = FName(Id);
+		Target.DisplayName = Id;
+		Target.Distance = Distance;
+		Target.Health = Health;
+		Target.Threat = Threat;
+		Target.bVisible = true;
+		Target.bInCover = bInCover;
+		Target.CoverQuality = bInCover ? 0.85f : 0.0f;
+		return Target;
+	}
+}
+
+ASRUtilitySelfTest::ASRUtilitySelfTest()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bTickEvenWhenPaused = true;
+}
+
+void ASRUtilitySelfTest::BeginPlay()
+{
+	Super::BeginPlay();
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Utility Intelligence self-test starting."));
+}
+
+void ASRUtilitySelfTest::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (bDone)
+	{
+		return;
+	}
+	if (!bChecksRan)
+	{
+		bChecksRan = true;
+		RunChecks();
+		return;
+	}
+	if (AutoStage > 0)
+	{
+		UpdateAutoTimerChecks(DeltaSeconds);
+		return;
+	}
+	if (SpawnCombatStage > 0)
+	{
+		UpdateSpawnCombatChecks(DeltaSeconds);
+		return;
+	}
+	if (WeaponNoiseStage > 0)
+	{
+		UpdateWeaponNoiseChecks(DeltaSeconds);
+		return;
+	}
+	if (GrenadeNoiseStage > 0)
+	{
+		UpdateGrenadeNoiseChecks(DeltaSeconds);
+		return;
+	}
+	if (BlockedAdvanceStage > 0)
+	{
+		UpdateBlockedAdvanceChecks(DeltaSeconds);
+		return;
+	}
+	if (BlockedTakeCoverStage > 0)
+	{
+		UpdateBlockedTakeCoverChecks(DeltaSeconds);
+		return;
+	}
+	if (BlockedInvestigateStage > 0)
+	{
+		UpdateBlockedInvestigateChecks(DeltaSeconds);
+		return;
+	}
+	if (ActionStage > 0)
+	{
+		UpdateActionChecks(DeltaSeconds);
+		return;
+	}
+	UpdateHearingChecks(DeltaSeconds);
+}
+
+void ASRUtilitySelfTest::RunChecks()
+{
+	const TArray<FSRUtilityDecision> Defaults = USRUtilityProfile::MakeDefaultDecisions();
+	TSet<FName> DefaultIds;
+	for (const FSRUtilityDecision& Decision : Defaults)
+	{
+		DefaultIds.Add(Decision.DecisionId);
+	}
+	const bool bHasCoreDecisions = Defaults.Num() >= 10
+		&& DefaultIds.Contains(TEXT("attack"))
+		&& DefaultIds.Contains(TEXT("finish_target"))
+		&& DefaultIds.Contains(TEXT("take_cover"))
+		&& DefaultIds.Contains(TEXT("flank"))
+		&& DefaultIds.Contains(TEXT("suppress"))
+		&& DefaultIds.Contains(TEXT("retreat"))
+		&& DefaultIds.Contains(TEXT("reload"))
+		&& DefaultIds.Contains(TEXT("advance"))
+		&& DefaultIds.Contains(TEXT("investigate"))
+		&& DefaultIds.Contains(TEXT("idle"));
+	Check(bHasCoreDecisions, TEXT("default profile has combat decisions"),
+		FString::Printf(TEXT("%d decisions: attack, finish_target, take_cover, flank, suppress, retreat, reload, advance, investigate, idle"), Defaults.Num()));
+
+	// Per-target scoring: the same decision must score both targets and pick the better one.
+	FSRUtilityDecision Probe;
+	Probe.DecisionId = TEXT("probe");
+	Probe.DisplayName = TEXT("Probe");
+	Probe.ActionId = TEXT("probe");
+	Probe.BaseWeight = 1.0f;
+	Probe.bRequiresTarget = true;
+	{
+		FSRUtilityConsideration HealthInput;
+		HealthInput.Input = ESRUtilityInput::TargetHealth;
+		HealthInput.Curve = ESRUtilityCurve::InverseLinear;
+		HealthInput.Weight = 1.0f;
+		Probe.Considerations.Add(HealthInput);
+		FSRUtilityConsideration DistanceInput;
+		DistanceInput.Input = ESRUtilityInput::TargetDistance;
+		DistanceInput.Curve = ESRUtilityCurve::InverseLinear;
+		DistanceInput.Weight = 1.0f;
+		Probe.Considerations.Add(DistanceInput);
+	}
+	const TArray<FSRUtilityDecision> ProbeDecisions = { Probe };
+	FSRUtilityContext ProbeContext;
+	ProbeContext.MaxRange = 4000.0f;
+	const TArray<FSRUtilityTarget> ProbeTargets = {
+		MakeTarget(TEXT("Near"), 500.0f, 0.2f, 0.8f, false),
+		MakeTarget(TEXT("Far"), 3500.0f, 0.9f, 0.2f, false)
+	};
+	const FSRUtilitySelection ProbeSelection = USRUtilityScoring::Evaluate(ProbeDecisions, ProbeContext, ProbeTargets);
+	const FSRUtilityDecisionScore* ProbeScore = ProbeSelection.DecisionScores.Num() > 0 ? &ProbeSelection.DecisionScores[0] : nullptr;
+	Check(ProbeSelection.bValid && ProbeSelection.TargetId == TEXT("Near") && ProbeScore && ProbeScore->TargetScores.Num() == 2
+		&& ProbeScore->BestTargetIndex == 0 && ProbeScore->BestTargetId == TEXT("Near")
+		&& ProbeScore->TargetScores[0].Score > ProbeScore->TargetScores[1].Score,
+		TEXT("each decision is scored per target and picks the best target"),
+		ProbeScore && ProbeScore->TargetScores.Num() == 2
+			? FString::Printf(TEXT("Near=%.3f Far=%.3f selected=%s"), ProbeScore->TargetScores[0].Score, ProbeScore->TargetScores[1].Score, *ProbeSelection.TargetId.ToString())
+			: TEXT("missing target scores"));
+
+	// Every default decision is scored for every target, and the winner is the highest score.
+	FSRUtilityContext NormalContext;
+	const TArray<FSRUtilityTarget> TwoTargets = {
+		MakeTarget(TEXT("Raider"), 900.0f, 0.35f, 0.80f, false),
+		MakeTarget(TEXT("Gunner"), 2600.0f, 1.0f, 0.55f, true)
+	};
+	const FSRUtilitySelection NormalSelection = USRUtilityScoring::Evaluate(Defaults, NormalContext, TwoTargets);
+	bool bAllDecisionsScoredAllTargets = NormalSelection.DecisionScores.Num() == Defaults.Num();
+	for (const FSRUtilityDecisionScore& Score : NormalSelection.DecisionScores)
+	{
+		bAllDecisionsScoredAllTargets = bAllDecisionsScoredAllTargets && Score.TargetScores.Num() == TwoTargets.Num();
+	}
+	Check(bAllDecisionsScoredAllTargets, TEXT("all decisions are scored for all targets"),
+		FString::Printf(TEXT("%d decisions x %d targets"), NormalSelection.DecisionScores.Num(), TwoTargets.Num()));
+
+	float HighestScore = -1.0f;
+	int32 HighestIndex = INDEX_NONE;
+	for (int32 Index = 0; Index < NormalSelection.DecisionScores.Num(); ++Index)
+	{
+		const FSRUtilityDecisionScore& Score = NormalSelection.DecisionScores[Index];
+		if (HighestIndex == INDEX_NONE || Score.BestScore > HighestScore)
+		{
+			HighestScore = Score.BestScore;
+			HighestIndex = Index;
+		}
+	}
+	Check(NormalSelection.bValid && HighestIndex == NormalSelection.DecisionIndex
+		&& FMath::IsNearlyEqual(NormalSelection.Score, HighestScore, 0.0001f),
+		TEXT("highest scoring decision is selected"),
+		FString::Printf(TEXT("selected=%s score=%.3f best=%.3f"), *NormalSelection.DecisionId.ToString(), NormalSelection.Score, HighestScore));
+
+	// Context changes should change the winning decision (emergent behavior).
+	{
+		FSRUtilityContext ReloadContext;
+		ReloadContext.SelfAmmo = 0.05f;
+		ReloadContext.ReloadSafety = 0.90f;
+		const TArray<FSRUtilityTarget> OneFar = { MakeTarget(TEXT("Raider"), 2000.0f, 1.0f, 0.5f, false) };
+		const FSRUtilitySelection Selection = USRUtilityScoring::Evaluate(Defaults, ReloadContext, OneFar);
+		Check(Selection.bValid && Selection.ActionId == TEXT("reload"), TEXT("low ammo selects Reload"),
+			FString::Printf(TEXT("action=%s score=%.3f"), *Selection.ActionId.ToString(), Selection.Score));
+	}
+	{
+		FSRUtilityContext RetreatContext;
+		RetreatContext.SelfHealth = 0.15f;
+		RetreatContext.SelfArmor = 0.10f;
+		RetreatContext.SelfUnderFire = 0.90f;
+		RetreatContext.NearbyEnemies = 0.80f;
+		RetreatContext.CoverQuality = 0.05f;
+		RetreatContext.SelfAmmo = 0.80f;
+		const TArray<FSRUtilityTarget> NoTargets;
+		const FSRUtilitySelection Selection = USRUtilityScoring::Evaluate(Defaults, RetreatContext, NoTargets);
+		Check(Selection.bValid && Selection.ActionId == TEXT("retreat"), TEXT("low health with no cover selects Retreat"),
+			FString::Printf(TEXT("action=%s score=%.3f"), *Selection.ActionId.ToString(), Selection.Score));
+	}
+	{
+		FSRUtilityContext CoverContext;
+		CoverContext.SelfHealth = 0.30f;
+		CoverContext.SelfArmor = 0.40f;
+		CoverContext.SelfUnderFire = 0.80f;
+		CoverContext.CoverQuality = 0.90f;
+		CoverContext.bSelfInCover = false;
+		CoverContext.NearbyEnemies = 0.50f;
+		CoverContext.SelfAmmo = 0.90f;
+		const TArray<FSRUtilityTarget> OneFar = { MakeTarget(TEXT("Raider"), 3200.0f, 1.0f, 0.5f, false) };
+		const FSRUtilitySelection Selection = USRUtilityScoring::Evaluate(Defaults, CoverContext, OneFar);
+		Check(Selection.bValid && Selection.ActionId == TEXT("take_cover"), TEXT("low health with good cover selects Take Cover"),
+			FString::Printf(TEXT("action=%s score=%.3f"), *Selection.ActionId.ToString(), Selection.Score));
+	}
+	{
+		FSRUtilityContext HealthyContext;
+		const TArray<FSRUtilityTarget> OneInCover = { MakeTarget(TEXT("Gunner"), 2000.0f, 1.0f, 0.10f, true) };
+		const FSRUtilitySelection Selection = USRUtilityScoring::Evaluate(Defaults, HealthyContext, OneInCover);
+		Check(Selection.bValid && Selection.ActionId == TEXT("flank"), TEXT("healthy enemy against a low-threat target in cover selects Flank"),
+			FString::Printf(TEXT("action=%s score=%.3f"), *Selection.ActionId.ToString(), Selection.Score));
+	}
+	{
+		FSRUtilityContext HealthyContext;
+		const TArray<FSRUtilityTarget> ThreatInCover = { MakeTarget(TEXT("Gunner"), 2000.0f, 1.0f, 0.90f, true) };
+		const FSRUtilitySelection Selection = USRUtilityScoring::Evaluate(Defaults, HealthyContext, ThreatInCover);
+		Check(Selection.bValid && Selection.ActionId == TEXT("suppress"), TEXT("high-threat target in cover selects Suppress"),
+			FString::Printf(TEXT("action=%s score=%.3f"), *Selection.ActionId.ToString(), Selection.Score));
+	}
+	{
+		FSRUtilityContext HealthyContext;
+		const TArray<FSRUtilityTarget> FarTarget = { MakeTarget(TEXT("Gunner"), 3600.0f, 1.0f, 0.50f, false) };
+		const FSRUtilitySelection Selection = USRUtilityScoring::Evaluate(Defaults, HealthyContext, FarTarget);
+		Check(Selection.bValid && Selection.ActionId == TEXT("advance"), TEXT("far target at full health selects Advance"),
+			FString::Printf(TEXT("action=%s score=%.3f"), *Selection.ActionId.ToString(), Selection.Score));
+	}
+	{
+		// Long range is relative to awareness. The default context uses 4000 cm, the base enemy
+		// awareness, so 3000 cm is past the 2286 cm Advance/Suppress crossover and selects Advance.
+		// Nightmare has 6000 cm awareness, so 3000 cm is half awareness there and not long range.
+		// The per-mode check below tests fixed 3000 cm against each mode's threshold.
+		FSRUtilityContext HealthyContext;
+		const TArray<FSRUtilityTarget> LongRangeMarine = { MakeTarget(TEXT("Marine"), 3000.0f, 1.0f, 1.0f, false) };
+		const FSRUtilitySelection Selection = USRUtilityScoring::Evaluate(Defaults, HealthyContext, LongRangeMarine);
+		float AdvanceScore = 0.0f;
+		float SuppressScore = 0.0f;
+		for (const FSRUtilityDecisionScore& Score : Selection.DecisionScores)
+		{
+			if (Score.DecisionId == TEXT("advance")) { AdvanceScore = Score.BestScore; }
+			if (Score.DecisionId == TEXT("suppress")) { SuppressScore = Score.BestScore; }
+		}
+		Check(Selection.bValid && Selection.ActionId == TEXT("advance") && AdvanceScore > SuppressScore,
+			TEXT("3000 cm Marine is long range at 4000 cm awareness and selects Advance"),
+			FString::Printf(TEXT("action=%s score=%.3f advance=%.3f suppress=%.3f"),
+				*Selection.ActionId.ToString(), Selection.Score, AdvanceScore, SuppressScore));
+	}
+
+	{
+		FSRUtilityContext QuietContext;
+		const TArray<FSRUtilityTarget> NoTargets;
+		const FSRUtilitySelection QuietSelection = USRUtilityScoring::Evaluate(Defaults, QuietContext, NoTargets);
+		Check(QuietSelection.bValid && QuietSelection.ActionId != TEXT("investigate"), TEXT("no heard noise does not select Investigate"),
+			FString::Printf(TEXT("action=%s score=%.3f"), *QuietSelection.ActionId.ToString(), QuietSelection.Score));
+	}
+	{
+		FSRUtilityContext NoiseContext;
+		NoiseContext.HeardNoise = 1.0f;
+		const TArray<FSRUtilityTarget> NoTargets;
+		const FSRUtilitySelection NoiseSelection = USRUtilityScoring::Evaluate(Defaults, NoiseContext, NoTargets);
+		Check(NoiseSelection.bValid && NoiseSelection.ActionId == TEXT("investigate"), TEXT("heard noise selects Investigate"),
+			FString::Printf(TEXT("action=%s score=%.3f"), *NoiseSelection.ActionId.ToString(), NoiseSelection.Score));
+	}
+
+	// Preview must match runtime scoring and work without Play Mode.
+	USRUtilityPreviewAsset* Preview = NewObject<USRUtilityPreviewAsset>(this);
+	Preview->PreviewContext = NormalContext;
+	Preview->PreviewTargets = TwoTargets;
+	Preview->RefreshPreview();
+	const FSRUtilityPreviewResult PreviewResult = Preview->PreviewResult;
+	bool bPreviewSorted = true;
+	for (int32 Index = 1; Index < PreviewResult.Rows.Num(); ++Index)
+	{
+		bPreviewSorted = bPreviewSorted && PreviewResult.Rows[Index - 1].BestScore >= PreviewResult.Rows[Index].BestScore;
+	}
+	Check(PreviewResult.bValid && PreviewResult.SelectedDecisionId == NormalSelection.DecisionId
+		&& PreviewResult.SelectedTargetId == NormalSelection.TargetId
+		&& FMath::IsNearlyEqual(PreviewResult.SelectedScore, NormalSelection.Score, 0.0001f)
+		&& PreviewResult.Rows.Num() == Defaults.Num() && bPreviewSorted
+		&& PreviewResult.Summary.Contains(NormalSelection.DisplayName),
+		TEXT("editor preview matches runtime selection"),
+		FString::Printf(TEXT("preview=%s/%s %.3f rows=%d runtime=%s/%s %.3f"), *PreviewResult.SelectedDecisionId.ToString(),
+			*PreviewResult.SelectedTargetId.ToString(), PreviewResult.SelectedScore, PreviewResult.Rows.Num(),
+			*NormalSelection.DecisionId.ToString(), *NormalSelection.TargetId.ToString(), NormalSelection.Score));
+
+	USRUtilityProfile* Profile = NewObject<USRUtilityProfile>(this);
+	Preview->Profile = Profile;
+	Preview->RefreshPreview();
+	Check(Preview->PreviewResult.bValid && Preview->PreviewResult.SelectedDecisionId == NormalSelection.DecisionId
+		&& Preview->PreviewResult.Rows.Num() == Profile->Decisions.Num(),
+		TEXT("preview uses an assigned profile asset"),
+		FString::Printf(TEXT("decisions=%d selected=%s"), Profile->Decisions.Num(), *Preview->PreviewResult.SelectedDecisionId.ToString()));
+
+	// Difficulty settings must exist for all four modes and ascend in every stat.
+	const TArray<FSRDifficultyProfile> EasyToNightmare = {
+		USRDifficultySettings::Get().GetProfile(ESRDifficultyMode::Easy),
+		USRDifficultySettings::Get().GetProfile(ESRDifficultyMode::Medium),
+		USRDifficultySettings::Get().GetProfile(ESRDifficultyMode::Hard),
+		USRDifficultySettings::Get().GetProfile(ESRDifficultyMode::Nightmare)
+	};
+	bool bModesValid = EasyToNightmare.Num() == 4;
+	for (int32 Index = 0; Index < EasyToNightmare.Num(); ++Index)
+	{
+		bModesValid = bModesValid && static_cast<uint8>(EasyToNightmare[Index].Mode) == static_cast<uint8>(Index);
+	}
+	Check(bModesValid, TEXT("all four difficulty modes are configured"),
+		FString::Printf(TEXT("modes: Easy, Medium, Hard, Nightmare (%d profiles)"), EasyToNightmare.Num()));
+
+	// Spawn one enemy and apply every mode to check real enemy stats and brain tuning.
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ASREnemyCharacter* Enemy = GetWorld() ? GetWorld()->SpawnActor<ASREnemyCharacter>(
+		ASREnemyCharacter::StaticClass(), FVector(0.0f, 0.0f, 120.0f), FRotator::ZeroRotator, SpawnParams) : nullptr;
+	Check(Enemy != nullptr && Enemy->GetUtilityBrain() != nullptr, TEXT("utility enemy spawns with a brain"),
+		Enemy ? FString::Printf(TEXT("%s brain=%s"), *Enemy->GetName(), *Enemy->GetUtilityBrain()->GetName()) : TEXT("spawn failed"));
+
+	if (Enemy)
+	{
+		if (USRUtilityBrainComponent* Brain = Enemy->GetUtilityBrain())
+		{
+			Brain->TargetSamples = TwoTargets;
+			Brain->Context = NormalContext;
+		}
+		const FSRUtilitySelection Executed = Enemy->EvaluateDecisionNow();
+		Check(Executed.bValid && Enemy->GetLastDecision().bValid && Enemy->GetDecisionExecutionCount() >= 1
+			&& Enemy->CurrentActionId == NormalSelection.ActionId && Enemy->CurrentTargetId == NormalSelection.TargetId,
+			TEXT("enemy brain executes its highest scoring decision"),
+			FString::Printf(TEXT("action=%s target=%s score=%.3f executions=%d"), *Enemy->CurrentActionId.ToString(),
+				*Enemy->CurrentTargetId.ToString(), Executed.Score, Enemy->GetDecisionExecutionCount()));
+
+		const TArray<ESRDifficultyMode> Modes = {
+			ESRDifficultyMode::Easy,
+			ESRDifficultyMode::Medium,
+			ESRDifficultyMode::Hard,
+			ESRDifficultyMode::Nightmare
+		};
+		TArray<float> HealthValues;
+		TArray<float> ArmorValues;
+		TArray<float> EffectiveHealthValues;
+		TArray<float> DamageValues;
+		TArray<float> AimErrorValues;
+		TArray<float> IntervalValues;
+		TArray<float> RangeValues;
+		bool bAppliedAllModes = true;
+		for (const ESRDifficultyMode Mode : Modes)
+		{
+			Enemy->ApplyDifficultyMode(Mode);
+			bAppliedAllModes = bAppliedAllModes && Enemy->GetAppliedDifficulty() == Mode;
+			HealthValues.Add(Enemy->GetMaxHealth());
+			ArmorValues.Add(Enemy->GetArmor());
+			EffectiveHealthValues.Add(Enemy->GetEffectiveHealth());
+			DamageValues.Add(Enemy->GetAttackDamage());
+			AimErrorValues.Add(Enemy->GetAimErrorDegrees());
+			IntervalValues.Add(Enemy->GetUtilityBrain()->EvaluationInterval);
+			RangeValues.Add(Enemy->GetUtilityBrain()->Context.MaxRange);
+		}
+		const bool bHealthAscends = HealthValues[0] < HealthValues[1] && HealthValues[1] < HealthValues[2] && HealthValues[2] < HealthValues[3];
+		const bool bArmorAscends = ArmorValues[0] < ArmorValues[1] && ArmorValues[1] < ArmorValues[2] && ArmorValues[2] < ArmorValues[3];
+		const bool bEffectiveAscends = EffectiveHealthValues[0] < EffectiveHealthValues[1]
+			&& EffectiveHealthValues[1] < EffectiveHealthValues[2] && EffectiveHealthValues[2] < EffectiveHealthValues[3];
+		Check(bAppliedAllModes && bHealthAscends && bArmorAscends && bEffectiveAscends,
+			TEXT("higher difficulty raises enemy health and armor"),
+			FString::Printf(TEXT("HP %.0f/%.0f/%.0f/%.0f armor %.1f/%.1f/%.1f/%.1f effective HP %.1f/%.1f/%.1f/%.1f"),
+				HealthValues[0], HealthValues[1], HealthValues[2], HealthValues[3],
+				ArmorValues[0], ArmorValues[1], ArmorValues[2], ArmorValues[3],
+				EffectiveHealthValues[0], EffectiveHealthValues[1], EffectiveHealthValues[2], EffectiveHealthValues[3]));
+
+		const bool bDamageAscends = DamageValues[0] < DamageValues[1] && DamageValues[1] < DamageValues[2] && DamageValues[2] < DamageValues[3];
+		const bool bAimErrorFalls = AimErrorValues[0] > AimErrorValues[1] && AimErrorValues[1] > AimErrorValues[2] && AimErrorValues[2] > AimErrorValues[3];
+		Check(bDamageAscends && bAimErrorFalls, TEXT("higher difficulty raises enemy damage and accuracy"),
+			FString::Printf(TEXT("damage %.1f/%.1f/%.1f/%.1f aim error %.2f/%.2f/%.2f/%.2f deg"),
+				DamageValues[0], DamageValues[1], DamageValues[2], DamageValues[3],
+				AimErrorValues[0], AimErrorValues[1], AimErrorValues[2], AimErrorValues[3]));
+
+		const bool bIntervalFalls = IntervalValues[0] > IntervalValues[1] && IntervalValues[1] > IntervalValues[2] && IntervalValues[2] > IntervalValues[3];
+		const bool bRangeRises = RangeValues[0] < RangeValues[1] && RangeValues[1] < RangeValues[2] && RangeValues[2] < RangeValues[3];
+		Check(bIntervalFalls && bRangeRises, TEXT("higher difficulty makes the brain faster and more aware"),
+			FString::Printf(TEXT("interval %.3f/%.3f/%.3f/%.3f s awareness %.0f/%.0f/%.0f/%.0f cm"),
+				IntervalValues[0], IntervalValues[1], IntervalValues[2], IntervalValues[3],
+				RangeValues[0], RangeValues[1], RangeValues[2], RangeValues[3]));
+
+		// Advance scales up with distance while Suppress scales down. Because TargetDistance
+		// is normalized by awareness range, the crossover moves with difficulty. Check the
+		// actual crossover in every mode, then check one target below it and one above it.
+		for (const ESRDifficultyMode Mode : Modes)
+		{
+			Enemy->ApplyDifficultyMode(Mode);
+			USRUtilityBrainComponent* Brain = Enemy->GetUtilityBrain();
+			const float MaxRange = Brain->Context.MaxRange;
+			FSRUtilityContext ThresholdContext;
+			ThresholdContext.MaxRange = MaxRange;
+			auto EvaluateAt = [&Defaults, &ThresholdContext, Brain](float Distance, float& OutAdvance, float& OutSuppress,
+				FSRUtilitySelection& OutSelection)
+			{
+				const TArray<FSRUtilityTarget> Targets = { MakeTarget(TEXT("Marine"), Distance, 1.0f, 1.0f, false) };
+				OutSelection = Brain->EvaluateSelection(ThresholdContext, Targets);
+				OutAdvance = 0.0f;
+				OutSuppress = 0.0f;
+				for (const FSRUtilityDecisionScore& Score : OutSelection.DecisionScores)
+				{
+					if (Score.DecisionId == TEXT("advance")) { OutAdvance = Score.BestScore; }
+					if (Score.DecisionId == TEXT("suppress")) { OutSuppress = Score.BestScore; }
+				}
+			};
+
+			float LowAdvance = 0.0f, LowSuppress = 0.0f, HighAdvance = 0.0f, HighSuppress = 0.0f;
+			FSRUtilitySelection LowSelection, HighSelection;
+			EvaluateAt(0.0f, LowAdvance, LowSuppress, LowSelection);
+			EvaluateAt(MaxRange, HighAdvance, HighSuppress, HighSelection);
+			float Low = 0.0f;
+			float High = MaxRange;
+			for (int32 Step = 0; Step < 40; ++Step)
+			{
+				const float Mid = (Low + High) * 0.5f;
+				float MidAdvance = 0.0f, MidSuppress = 0.0f;
+				FSRUtilitySelection MidSelection;
+				EvaluateAt(Mid, MidAdvance, MidSuppress, MidSelection);
+				if (MidAdvance > MidSuppress) { High = Mid; }
+				else { Low = Mid; }
+			}
+			const float Crossover = (Low + High) * 0.5f;
+			const float CloseDistance = Crossover * 0.5f;
+			const float LongDistance = Crossover + (MaxRange - Crossover) * 0.5f;
+			float CloseAdvance = 0.0f, CloseSuppress = 0.0f, FarAdvance = 0.0f, FarSuppress = 0.0f;
+			FSRUtilitySelection CloseSelection, FarSelection;
+			EvaluateAt(CloseDistance, CloseAdvance, CloseSuppress, CloseSelection);
+			EvaluateAt(LongDistance, FarAdvance, FarSuppress, FarSelection);
+
+			Brain->TargetSamples = { MakeTarget(TEXT("Marine"), CloseDistance, 1.0f, 1.0f, false) };
+			const FSRUtilitySelection CloseBrain = Enemy->EvaluateDecisionNow();
+			Brain->TargetSamples = { MakeTarget(TEXT("Marine"), LongDistance, 1.0f, 1.0f, false) };
+			const FSRUtilitySelection LongBrain = Enemy->EvaluateDecisionNow();
+
+			const bool bCloseSuppress = LowSuppress > LowAdvance && LowSelection.ActionId == TEXT("suppress")
+				&& CloseSuppress > CloseAdvance && CloseSelection.ActionId == TEXT("suppress")
+				&& CloseBrain.bValid && CloseBrain.ActionId == TEXT("suppress");
+			const bool bLongAdvance = HighAdvance > HighSuppress && HighSelection.ActionId == TEXT("advance")
+				&& FarAdvance > FarSuppress && FarSelection.ActionId == TEXT("advance")
+				&& LongBrain.bValid && LongBrain.ActionId == TEXT("advance");
+			Check(bCloseSuppress && bLongAdvance && Crossover > 0.0f && Crossover < MaxRange,
+				FString::Printf(TEXT("Advance/Suppress threshold in %s"), *UEnum::GetValueAsString(Mode)),
+				FString::Printf(TEXT("awareness=%.0f cm threshold=%.0f cm close=%.0f cm suppress %.3f>%.3f action=%s brain=%s long=%.0f cm advance %.3f>%.3f action=%s brain=%s"),
+					MaxRange, Crossover, CloseDistance, CloseSuppress, CloseAdvance,
+					*CloseSelection.ActionId.ToString(), *CloseBrain.ActionId.ToString(),
+					LongDistance, FarAdvance, FarSuppress,
+					*FarSelection.ActionId.ToString(), *LongBrain.ActionId.ToString()));
+
+			// Long range is relative to awareness, never a fixed distance. In Nightmare
+			// (6000 cm awareness, 3429 cm crossover) fixed 3000 cm must select Suppress.
+			const float FixedDistance = 3000.0f;
+			float FixedAdvance = 0.0f, FixedSuppress = 0.0f;
+			FSRUtilitySelection FixedSelection;
+			EvaluateAt(FixedDistance, FixedAdvance, FixedSuppress, FixedSelection);
+			const bool bFixedOnLongSide = FixedDistance > Crossover;
+			const FString ExpectedAction = bFixedOnLongSide ? TEXT("advance") : TEXT("suppress");
+			Check(FixedSelection.bValid && FixedSelection.ActionId == ExpectedAction
+					&& (bFixedOnLongSide ? FixedAdvance > FixedSuppress : FixedSuppress > FixedAdvance),
+				FString::Printf(TEXT("fixed 3000 cm follows the awareness-relative threshold in %s"), *UEnum::GetValueAsString(Mode)),
+				FString::Printf(TEXT("awareness=%.0f cm threshold=%.0f cm expected=%s action=%s advance=%.3f suppress=%.3f"),
+					MaxRange, Crossover, *ExpectedAction, *FixedSelection.ActionId.ToString(), FixedAdvance, FixedSuppress));
+		}
+		Enemy->GetUtilityBrain()->TargetSamples.Reset();
+
+		if (USRDifficultySubsystem* Difficulty = GetWorld() ? GetWorld()->GetSubsystem<USRDifficultySubsystem>() : nullptr)
+		{
+			const ESRDifficultyMode Original = Difficulty->GetDifficultyMode();
+			Difficulty->SetDifficultyMode(ESRDifficultyMode::Nightmare);
+			const bool bApplied = Enemy->GetAppliedDifficulty() == ESRDifficultyMode::Nightmare;
+			Difficulty->SetDifficultyMode(Original);
+			Check(bApplied && Enemy->GetAppliedDifficulty() == Original, TEXT("difficulty subsystem updates enemies when mode changes"),
+				FString::Printf(TEXT("Nightmare applied=%s restored=%s"), bApplied ? TEXT("yes") : TEXT("no"),
+					*UEnum::GetValueAsString(Enemy->GetAppliedDifficulty())));
+
+			TArray<ESRDifficultyMode> CycleModes;
+			bool bCycleApplied = true;
+			for (int32 Step = 0; Step < 4; ++Step)
+			{
+				const ESRDifficultyMode Next = Difficulty->CycleDifficultyMode();
+				CycleModes.Add(Next);
+				bCycleApplied = bCycleApplied && Enemy->GetAppliedDifficulty() == Next;
+			}
+			bool bCycleOrder = CycleModes.Num() == 4;
+			for (int32 Step = 0; Step < 4 && bCycleOrder; ++Step)
+			{
+				bCycleOrder = CycleModes[Step] == static_cast<ESRDifficultyMode>((static_cast<uint8>(Original) + Step + 1) % 4);
+			}
+			Check(bCycleApplied && bCycleOrder && Difficulty->GetDifficultyMode() == Original,
+				TEXT("in-play difficulty cycle visits all four modes in order"),
+				FString::Printf(TEXT("start %s, cycle %s, %s, %s, %s, updated enemies=%s"),
+					*UEnum::GetValueAsString(Original), *UEnum::GetValueAsString(CycleModes[0]),
+					*UEnum::GetValueAsString(CycleModes[1]), *UEnum::GetValueAsString(CycleModes[2]),
+					*UEnum::GetValueAsString(CycleModes[3]), bCycleApplied ? TEXT("yes") : TEXT("no")));
+		}
+		else
+		{
+			Check(false, TEXT("difficulty subsystem is present"), TEXT("world has no USRDifficultySubsystem"));
+		}
+
+		{
+			ASRGameMode* GameMode = Cast<ASRGameMode>(GetWorld() ? GetWorld()->GetAuthGameMode() : nullptr);
+			APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
+			ASRMarineCharacter* PlayerMarine = PC ? Cast<ASRMarineCharacter>(PC->GetPawn()) : nullptr;
+			int32 EnemiesBefore = 0;
+			for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
+			{
+				++EnemiesBefore;
+			}
+			ASREnemyCharacter* SpawnedEnemy = GameMode ? GameMode->SpawnEnemyNear(PlayerMarine) : nullptr;
+			int32 EnemiesAfter = 0;
+			for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
+			{
+				++EnemiesAfter;
+			}
+			const USRDifficultySubsystem* Difficulty = GetWorld() ? GetWorld()->GetSubsystem<USRDifficultySubsystem>() : nullptr;
+			const float SpawnDistance = SpawnedEnemy && PlayerMarine ? FVector::Dist(SpawnedEnemy->GetActorLocation(), PlayerMarine->GetActorLocation()) : -1.0f;
+			Check(SpawnedEnemy != nullptr && EnemiesAfter == EnemiesBefore + 1 && SpawnDistance <= 500.0f
+				&& Difficulty && SpawnedEnemy->GetAppliedDifficulty() == Difficulty->GetDifficultyMode(),
+				TEXT("in-play enemy spawn creates a nearby enemy at the active difficulty"),
+				FString::Printf(TEXT("enemies %d to %d, spawn distance %.0f cm, difficulty %s"),
+					EnemiesBefore, EnemiesAfter, SpawnDistance,
+					SpawnedEnemy ? *UEnum::GetValueAsString(SpawnedEnemy->GetAppliedDifficulty()) : TEXT("none")));
+			if (SpawnedEnemy)
+			{
+				SpawnedEnemy->Destroy();
+			}
+		}
+
+		// Hearing: place the enemy in the open, report a noise, and let it walk to the noise.
+		// Fixed sample targets are used here, so real Marines must not add targets.
+		if (USRUtilityBrainComponent* HearingBrain = Enemy->GetUtilityBrain())
+		{
+			HearingBrain->bAutoFindPlayerMarines = false;
+		}
+		Enemy->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+		const FVector OpenStart(-300.0f, 500.0f, 120.0f);
+		Enemy->SetActorLocation(OpenStart, false, nullptr, ETeleportType::TeleportPhysics);
+		HearingNoiseLocation = FVector(-300.0f, 900.0f, 120.0f);
+		HearingInitialDistance = FVector::Dist2D(Enemy->GetActorLocation(), HearingNoiseLocation);
+		HearingMinDistance = HearingInitialDistance;
+
+		ASREnemyCharacter::ReportNoise(GetWorld(), HearingNoiseLocation, 100.0f, nullptr);
+		Check(!Enemy->IsInvestigatingNoise(), TEXT("enemy ignores a noise out of range"),
+			FString::Printf(TEXT("noise radius 100 cm, distance %.0f cm, hearing range %.0f cm"),
+				HearingInitialDistance, Enemy->GetHearingRange()));
+
+		ASREnemyCharacter::ReportNoise(GetWorld(), HearingNoiseLocation, 4000.0f, nullptr);
+		const bool bHeard = Enemy->IsInvestigatingNoise();
+		const FVector HeardLocation = Enemy->GetHeardNoiseLocation();
+		const float ContextNoise = Enemy->GetUtilityBrain() ? Enemy->GetUtilityBrain()->Context.HeardNoise : 0.0f;
+		Check(bHeard && FVector::Dist(HeardLocation, HearingNoiseLocation) <= 1.0f && ContextNoise >= 0.99f,
+			TEXT("enemy hears a noise and records its location"),
+			FString::Printf(TEXT("investigating=%d location=%s distance %.0f cm, context noise %.2f, hearing range %.0f cm"),
+				bHeard ? 1 : 0, *HeardLocation.ToCompactString(), HearingInitialDistance, ContextNoise, Enemy->GetHearingRange()));
+
+		const FSRUtilitySelection HearingSelection = Enemy->EvaluateDecisionNow();
+		Check(HearingSelection.bValid && HearingSelection.ActionId == TEXT("investigate")
+			&& Enemy->CurrentActionId == TEXT("investigate"),
+			TEXT("Utility decision chooses Investigate after hearing a noise"),
+			FString::Printf(TEXT("action=%s target=%s score=%.3f"), *HearingSelection.ActionId.ToString(),
+				*HearingSelection.TargetId.ToString(), HearingSelection.Score));
+		HearingEnemy = Enemy;
+	}
+}
+
+void ASRUtilitySelfTest::UpdateHearingChecks(float DeltaSeconds)
+{
+	if (!HearingEnemy)
+	{
+		StartActionChecks();
+		return;
+	}
+
+	HearingElapsed += DeltaSeconds;
+	if (HearingEnemy->IsInvestigatingNoise())
+	{
+		const float Distance = FVector::Dist2D(HearingEnemy->GetActorLocation(), HearingNoiseLocation);
+		HearingMinDistance = FMath::Min(HearingMinDistance, Distance);
+		if (!bHearingMovedChecked && HearingElapsed >= 0.5f)
+		{
+			bHearingMovedChecked = true;
+			Check(HearingMinDistance <= HearingInitialDistance - 50.0f,
+				TEXT("enemy moves toward the heard noise"),
+				FString::Printf(TEXT("start %.0f cm, closest %.0f cm after %.2f s, action %s"),
+					HearingInitialDistance, HearingMinDistance, HearingElapsed,
+					*HearingEnemy->CurrentActionId.ToString()));
+		}
+	}
+
+	if (bHearingMovedChecked && !HearingEnemy->IsInvestigatingNoise())
+	{
+		const float FinalDistance = FVector::Dist2D(HearingEnemy->GetActorLocation(), HearingNoiseLocation);
+		const float ContextNoise = HearingEnemy->GetUtilityBrain() ? HearingEnemy->GetUtilityBrain()->Context.HeardNoise : 1.0f;
+		Check(HearingElapsed <= 8.0f && FinalDistance <= 130.0f && ContextNoise <= 0.01f,
+			TEXT("enemy reaches the noise and clears the investigation"),
+			FString::Printf(TEXT("final distance %.0f cm after %.2f s, closest %.0f cm, context noise %.2f"),
+				FinalDistance, HearingElapsed, HearingMinDistance, ContextNoise));
+		const FSRUtilitySelection AfterSelection = HearingEnemy->EvaluateDecisionNow();
+		Check(AfterSelection.bValid && AfterSelection.ActionId != TEXT("investigate"),
+			TEXT("enemy returns to normal decisions after investigating"),
+			FString::Printf(TEXT("action=%s score=%.3f"), *AfterSelection.ActionId.ToString(), AfterSelection.Score));
+		HearingEnemy->Destroy();
+		HearingEnemy = nullptr;
+		StartActionChecks();
+		return;
+	}
+
+	if (HearingElapsed > 8.0f)
+	{
+		Check(false, TEXT("enemy reaches the noise and clears the investigation"),
+			FString::Printf(TEXT("still investigating after %.2f s, distance %.0f cm, action %s"),
+				HearingElapsed,
+				FVector::Dist2D(HearingEnemy->GetActorLocation(), HearingNoiseLocation),
+				*HearingEnemy->CurrentActionId.ToString()));
+		HearingEnemy->Destroy();
+		HearingEnemy = nullptr;
+		StartActionChecks();
+	}
+}
+
+void ASRUtilitySelfTest::StartActionChecks()
+{
+	UWorld* World = GetWorld();
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	ActionEnemy = World ? World->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
+		FVector(-1000.0f, 1300.0f, 120.0f), FRotator::ZeroRotator, Params) : nullptr;
+	ActionTarget = World ? World->SpawnActor<ASRShootTarget>(ASRShootTarget::StaticClass(),
+		FVector(-1000.0f, 1800.0f, 0.0f), FRotator::ZeroRotator, Params) : nullptr;
+	if (!ActionEnemy || !ActionTarget || !ActionEnemy->GetUtilityBrain())
+	{
+		Check(false, TEXT("action test actors spawn"),
+			FString::Printf(TEXT("enemy=%s target=%s"), ActionEnemy ? TEXT("yes") : TEXT("no"), ActionTarget ? TEXT("yes") : TEXT("no")));
+		Finish();
+		return;
+	}
+
+	ActionTarget->SetMaxHealthAndStopRocks(500.0f);
+	if (USRUtilityBrainComponent* Brain = ActionEnemy->GetUtilityBrain())
+	{
+		// The test drives one decision at each stage; the enemy still runs its actions every tick.
+		Brain->bAutoEvaluate = false;
+		Brain->TargetSamples.Reset();
+		Brain->TargetActors.Reset();
+		Brain->TargetActors.Add(ActionTarget);
+		Brain->bAutoFindPlayerMarines = false;
+	}
+	ActionEnemy->BaseAimErrorDegrees = 0.0f;
+	ActionEnemy->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+
+	ActionInitialAmmo = ActionEnemy->GetCurrentAmmo();
+	ActionInitialShots = ActionEnemy->GetShotsFired();
+	ActionInitialTargetHealth = ActionTarget->GetHealth();
+	ActionStage = 1;
+	ActionStageTime = 0.0f;
+}
+
+void ASRUtilitySelfTest::UpdateActionChecks(float DeltaSeconds)
+{
+	ActionStageTime += DeltaSeconds;
+	if (!ActionEnemy || !ActionEnemy->IsAlive() || !ActionEnemy->GetUtilityBrain())
+	{
+		Check(false, TEXT("action enemy stays alive during the action checks"), TEXT("enemy missing or dead"));
+		if (ActionTarget) { ActionTarget->Destroy(); ActionTarget = nullptr; }
+		if (ActionCover) { ActionCover->Destroy(); ActionCover = nullptr; }
+		if (ActionEnemy) { ActionEnemy->Destroy(); ActionEnemy = nullptr; }
+		ActionStage = 0;
+		Finish();
+		return;
+	}
+
+	USRUtilityBrainComponent* Brain = ActionEnemy->GetUtilityBrain();
+	UWorld* World = GetWorld();
+	const auto CleanupActionActors = [this]()
+	{
+		if (ActionTarget) { ActionTarget->Destroy(); ActionTarget = nullptr; }
+		if (ActionCover) { ActionCover->Destroy(); ActionCover = nullptr; }
+		if (ActionEnemy) { ActionEnemy->Destroy(); ActionEnemy = nullptr; }
+		ActionStage = 0;
+	};
+	const auto FinishActions = [this, &CleanupActionActors]()
+	{
+		CleanupActionActors();
+		Finish();
+	};
+
+	switch (ActionStage)
+	{
+	case 1:
+	{
+		if (ActionStageTime < 0.1f)
+		{
+			return;
+		}
+		const FSRUtilitySelection Selection = ActionEnemy->EvaluateDecisionNow();
+		Check(Selection.bValid && (Selection.ActionId == TEXT("attack") || Selection.ActionId == TEXT("suppress"))
+			&& ActionEnemy->CurrentActionId == Selection.ActionId,
+			TEXT("Utility decision chooses Attack on a visible target"),
+			FString::Printf(TEXT("action=%s target=%s score=%.3f"), *Selection.ActionId.ToString(),
+				*Selection.TargetId.ToString(), Selection.Score));
+		ActionStage = 2;
+		ActionStageTime = 0.0f;
+		return;
+	}
+	case 2:
+	{
+		if (ActionTarget && ActionEnemy->GetShotsFired() > ActionInitialShots
+			&& ActionEnemy->GetCurrentAmmo() < ActionInitialAmmo
+			&& ActionTarget->GetHealth() < ActionInitialTargetHealth - 1.0f)
+		{
+			Check(true, TEXT("Attack shoots the target and uses ammo"),
+				FString::Printf(TEXT("shots %d, ammo %d / %d, target health %.0f to %.0f"),
+					ActionEnemy->GetShotsFired(), ActionEnemy->GetCurrentAmmo(), ActionEnemy->GetMagazineSize(),
+					ActionInitialTargetHealth, ActionTarget->GetHealth()));
+			ActionEnemy->TakeDamage(10.0f, FDamageEvent(), nullptr, nullptr);
+			ActionStage = 3;
+			ActionStageTime = 0.0f;
+			return;
+		}
+		if (ActionStageTime > 3.0f)
+		{
+			Check(false, TEXT("Attack shoots the target and uses ammo"),
+				FString::Printf(TEXT("after %.2f s: shots %d, ammo %d / %d, action %s, target health %.0f"),
+					ActionStageTime, ActionEnemy->GetShotsFired(), ActionEnemy->GetCurrentAmmo(), ActionEnemy->GetMagazineSize(),
+					*ActionEnemy->CurrentActionId.ToString(), ActionTarget ? ActionTarget->GetHealth() : -1.0f));
+			FinishActions();
+		}
+		return;
+	}
+	case 3:
+	{
+		if (ActionStageTime < 0.1f)
+		{
+			return;
+		}
+		const FSRUtilityContext& Context = Brain->Context;
+		const float ExpectedAmmo = ActionEnemy->GetMagazineSize() > 0
+			? static_cast<float>(ActionEnemy->GetCurrentAmmo()) / static_cast<float>(ActionEnemy->GetMagazineSize()) : 0.0f;
+		Check(FMath::IsNearlyEqual(Context.SelfAmmo, ExpectedAmmo, 0.02f) && Context.SelfAmmo < 0.99f
+			&& Context.SelfUnderFire > 0.5f && Context.SelfHealth < 0.995f,
+			TEXT("brain context tracks ammo and under-fire state"),
+			FString::Printf(TEXT("ammo context %.2f (live %.2f), under fire %.2f, health %.2f"),
+				Context.SelfAmmo, ExpectedAmmo, Context.SelfUnderFire, Context.SelfHealth));
+
+		if (ActionTarget) { ActionTarget->Destroy(); ActionTarget = nullptr; }
+		Brain->TargetSamples.Reset();
+		Brain->TargetActors.Reset();
+		ActionEnemy->ReloadTime = 0.4f;
+		ActionEnemy->CurrentAmmo = 1;
+		ActionStage = 4;
+		ActionStageTime = 0.0f;
+		return;
+	}
+	case 4:
+	{
+		if (ActionStageTime < 0.1f)
+		{
+			return;
+		}
+		const FSRUtilitySelection ReloadSelection = ActionEnemy->EvaluateDecisionNow();
+		Check(ReloadSelection.bValid && ReloadSelection.ActionId == TEXT("reload")
+			&& ActionEnemy->CurrentActionId == TEXT("reload") && ActionEnemy->IsReloading(),
+			TEXT("low ammo selects Reload and starts a reload"),
+			FString::Printf(TEXT("action=%s ammo=%d / %d context ammo=%.2f reloading=%d score=%.3f"),
+				*ReloadSelection.ActionId.ToString(), ActionEnemy->GetCurrentAmmo(), ActionEnemy->GetMagazineSize(),
+				Brain->Context.SelfAmmo, ActionEnemy->IsReloading() ? 1 : 0, ReloadSelection.Score));
+		ActionStage = 5;
+		ActionStageTime = 0.0f;
+		return;
+	}
+	case 5:
+	{
+		if (!ActionEnemy->IsReloading() && ActionEnemy->GetCurrentAmmo() == ActionEnemy->GetMagazineSize()
+			&& Brain->Context.SelfAmmo >= 0.99f)
+		{
+			Check(true, TEXT("Reload completes and refills the magazine"),
+				FString::Printf(TEXT("ammo %d / %d, context ammo %.2f after %.2f s"),
+					ActionEnemy->GetCurrentAmmo(), ActionEnemy->GetMagazineSize(), Brain->Context.SelfAmmo, ActionStageTime));
+
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			ActionCover = World ? World->SpawnActor<ASRCoverActor>(ASRCoverActor::StaticClass(),
+				FVector(-1500.0f, 1300.0f, 0.0f), FRotator::ZeroRotator, Params) : nullptr;
+			if (ActionCover)
+			{
+				ActionCover->CoverHeight = 160.0f;
+				ActionCover->CoverHalfWidth = 200.0f;
+				ActionCover->CoverDepth = 60.0f;
+				ActionCover->RebuildCoverMesh();
+			}
+			ActionEnemy->SetActorLocation(FVector(-1000.0f, 1300.0f, 120.0f), false, nullptr, ETeleportType::TeleportPhysics);
+			ActionEnemy->Health = ActionEnemy->MaxHealth * 0.35f;
+			ActionEnemy->TakeDamage(5.0f, FDamageEvent(), nullptr, nullptr);
+			ActionStartLocation = ActionEnemy->GetActorLocation();
+			ActionStage = 6;
+			ActionStageTime = 0.0f;
+			return;
+		}
+		if (ActionStageTime > 3.0f)
+		{
+			Check(false, TEXT("Reload completes and refills the magazine"),
+				FString::Printf(TEXT("after %.2f s: reloading=%d, ammo %d / %d, context ammo %.2f"),
+					ActionStageTime, ActionEnemy->IsReloading() ? 1 : 0, ActionEnemy->GetCurrentAmmo(),
+					ActionEnemy->GetMagazineSize(), Brain->Context.SelfAmmo));
+			FinishActions();
+		}
+		return;
+	}
+	case 6:
+	{
+		if (ActionStageTime < 0.1f)
+		{
+			return;
+		}
+		const FSRUtilitySelection CoverSelection = ActionEnemy->EvaluateDecisionNow();
+		Check(CoverSelection.bValid && CoverSelection.ActionId == TEXT("take_cover")
+			&& ActionEnemy->CurrentActionId == TEXT("take_cover"),
+			TEXT("low health, under fire and cover selects Take Cover"),
+			FString::Printf(TEXT("action=%s score=%.3f health=%.2f under fire=%.2f cover=%.2f"),
+				*CoverSelection.ActionId.ToString(), CoverSelection.Score, Brain->Context.SelfHealth,
+				Brain->Context.SelfUnderFire, Brain->Context.CoverQuality));
+		ActionStage = 7;
+		ActionStageTime = 0.0f;
+		return;
+	}
+	case 7:
+	{
+		if (ActionEnemy->IsInCoverState())
+		{
+			const float Moved = FVector::Dist2D(ActionEnemy->GetActorLocation(), ActionStartLocation);
+			Check(Moved > 50.0f && ActionStageTime <= 4.0f, TEXT("Take Cover moves the enemy into cover"),
+				FString::Printf(TEXT("moved %.0f cm in %.2f s to %s"), Moved, ActionStageTime,
+					*ActionEnemy->GetActorLocation().ToCompactString()));
+			const FSRUtilityContext& Context = Brain->Context;
+			Check(Context.bSelfInCover && Context.CoverQuality > 0.3f && Context.ReloadSafety > 0.5f,
+				TEXT("brain context reports in-cover state and cover quality"),
+				FString::Printf(TEXT("in cover=%d quality=%.2f reload safety=%.2f"),
+					Context.bSelfInCover ? 1 : 0, Context.CoverQuality, Context.ReloadSafety));
+
+			if (ActionCover) { ActionCover->Destroy(); ActionCover = nullptr; }
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			ActionTarget = World ? World->SpawnActor<ASRShootTarget>(ASRShootTarget::StaticClass(),
+				FVector(-1500.0f, -1600.0f, 0.0f), FRotator::ZeroRotator, Params) : nullptr;
+			if (ActionTarget)
+			{
+				ActionTarget->SetMaxHealthAndStopRocks(500.0f);
+			}
+			Brain->TargetSamples.Reset();
+			Brain->TargetActors.Reset();
+			if (ActionTarget)
+			{
+				Brain->TargetActors.Add(ActionTarget);
+			}
+			ActionEnemy->Health = ActionEnemy->MaxHealth;
+			ActionEnemy->SetActorLocation(FVector(-1500.0f, 1500.0f, 120.0f), false, nullptr, ETeleportType::TeleportPhysics);
+			ActionStage = 8;
+			ActionStageTime = 0.0f;
+			return;
+		}
+		if (ActionStageTime > 4.0f)
+		{
+			Check(false, TEXT("Take Cover moves the enemy into cover"),
+				FString::Printf(TEXT("after %.2f s: in cover=%d, action=%s, location=%s, target=%s"),
+					ActionStageTime, ActionEnemy->IsInCoverState() ? 1 : 0, *ActionEnemy->CurrentActionId.ToString(),
+					*ActionEnemy->GetActorLocation().ToCompactString(), *ActionEnemy->GetCoverTargetLocation().ToCompactString()));
+			FinishActions();
+		}
+		return;
+	}
+	case 8:
+	{
+		if (ActionStageTime < 0.1f)
+		{
+			return;
+		}
+		const FSRUtilitySelection AdvanceSelection = ActionEnemy->EvaluateDecisionNow();
+		Check(AdvanceSelection.bValid && AdvanceSelection.ActionId == TEXT("advance")
+			&& ActionEnemy->CurrentActionId == TEXT("advance") && !ActionEnemy->IsInCoverState(),
+			TEXT("far target at full health selects Advance"),
+			FString::Printf(TEXT("action=%s score=%.3f health=%.2f under fire=%.2f in cover=%d"),
+				*AdvanceSelection.ActionId.ToString(), AdvanceSelection.Score, Brain->Context.SelfHealth,
+				Brain->Context.SelfUnderFire, Brain->Context.bSelfInCover ? 1 : 0));
+		ActionStartDistance = ActionTarget
+			? FVector::Dist2D(ActionEnemy->GetActorLocation(), ActionTarget->GetActorLocation()) : 0.0f;
+		ActionStage = 9;
+		ActionStageTime = 0.0f;
+		return;
+	}
+	case 9:
+	{
+		if (ActionTarget && ActionStartDistance > 0.0f)
+		{
+			const float CurrentDistance = FVector::Dist2D(ActionEnemy->GetActorLocation(), ActionTarget->GetActorLocation());
+			if (ActionStageTime >= 0.5f && CurrentDistance <= ActionStartDistance - 50.0f)
+			{
+				Check(true, TEXT("Advance moves the enemy toward a far target"),
+					FString::Printf(TEXT("distance %.0f to %.0f cm after %.2f s (action %s)"),
+						ActionStartDistance, CurrentDistance, ActionStageTime, *ActionEnemy->CurrentActionId.ToString()));
+				CleanupActionActors();
+				StartAutoTimerChecks();
+				return;
+			}
+			if (ActionStageTime > 3.0f)
+			{
+				Check(false, TEXT("Advance moves the enemy toward a far target"),
+					FString::Printf(TEXT("after %.2f s: distance %.0f to %.0f cm, action=%s"),
+						ActionStageTime, ActionStartDistance, CurrentDistance, *ActionEnemy->CurrentActionId.ToString()));
+				FinishActions();
+			}
+			return;
+		}
+		Check(false, TEXT("Advance moves the enemy toward a far target"), TEXT("advance target missing"));
+		FinishActions();
+		return;
+	}
+	default:
+		FinishActions();
+		return;
+	}
+}
+
+void ASRUtilitySelfTest::StartAutoTimerChecks()
+{
+	UWorld* World = GetWorld();
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	// A fresh enemy keeps its default auto-evaluating brain. No test code calls
+	// EvaluateDecisionNow on this enemy; only its own timer drives decisions.
+	AutoEnemy = World ? World->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
+		FVector(-1000.0f, 1300.0f, 120.0f), FRotator::ZeroRotator, Params) : nullptr;
+	AutoTarget = World ? World->SpawnActor<ASRShootTarget>(ASRShootTarget::StaticClass(),
+		FVector(-1000.0f, 1800.0f, 0.0f), FRotator::ZeroRotator, Params) : nullptr;
+	if (!AutoEnemy || !AutoEnemy->GetUtilityBrain() || !AutoTarget)
+	{
+		Check(false, TEXT("auto-timer enemy and target spawn with a brain"),
+			FString::Printf(TEXT("enemy=%s target=%s"), AutoEnemy ? TEXT("yes") : TEXT("no"),
+				AutoTarget ? TEXT("yes") : TEXT("no")));
+		Finish();
+		return;
+	}
+
+	AutoTarget->SetMaxHealthAndStopRocks(500.0f);
+	USRUtilityBrainComponent* Brain = AutoEnemy->GetUtilityBrain();
+	Brain->TargetActors.Reset();
+	Brain->TargetActors.Add(AutoTarget);
+	Brain->bAutoFindPlayerMarines = false;
+	AutoEnemy->BaseAimErrorDegrees = 0.0f;
+	AutoEnemy->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+	AutoEnemy->ReloadTime = 0.4f;
+	AutoInitialTargetHealth = AutoTarget->GetHealth();
+	AutoInitialDecisions = AutoEnemy->GetDecisionExecutionCount();
+	AutoStage = 1;
+	AutoStageTime = 0.0f;
+}
+
+void ASRUtilitySelfTest::UpdateAutoTimerChecks(float DeltaSeconds)
+{
+	AutoStageTime += DeltaSeconds;
+	// The brain's own timer chooses every action in this phase; never call EvaluateDecisionNow here.
+	const auto FinishAuto = [this]()
+	{
+		if (AutoTarget) { AutoTarget->Destroy(); AutoTarget = nullptr; }
+		if (AutoCover) { AutoCover->Destroy(); AutoCover = nullptr; }
+		if (AutoEnemy) { AutoEnemy->Destroy(); AutoEnemy = nullptr; }
+		AutoStage = 0;
+		StartSpawnCombatChecks();
+	};
+	if (!AutoEnemy || !AutoEnemy->IsAlive() || !AutoEnemy->GetUtilityBrain())
+	{
+		Check(false, TEXT("auto-timer enemy stays alive during the timer checks"), TEXT("enemy missing or dead"));
+		FinishAuto();
+		return;
+	}
+
+	USRUtilityBrainComponent* Brain = AutoEnemy->GetUtilityBrain();
+	UWorld* World = GetWorld();
+	const auto PrepareReloadStage = [this, Brain]()
+	{
+		if (AutoTarget) { AutoTarget->Destroy(); AutoTarget = nullptr; }
+		Brain->TargetActors.Reset();
+		AutoEnemy->ReloadTime = 0.4f;
+		AutoEnemy->CurrentAmmo = 1;
+		AutoStage = 2;
+		AutoStageTime = 0.0f;
+	};
+
+	switch (AutoStage)
+	{
+	case 1:
+	{
+		const bool bFired = AutoTarget && AutoEnemy->GetShotsFired() > 0
+			&& AutoEnemy->GetCurrentAmmo() < AutoEnemy->GetMagazineSize()
+			&& AutoTarget->GetHealth() < AutoInitialTargetHealth - 1.0f;
+		if (bFired)
+		{
+			Check(Brain->bAutoEvaluate && (AutoEnemy->CurrentActionId == TEXT("attack")
+					|| AutoEnemy->CurrentActionId == TEXT("suppress"))
+				&& AutoEnemy->GetDecisionExecutionCount() > AutoInitialDecisions,
+				TEXT("auto-timer brain fires at a visible target without a manual decision call"),
+				FString::Printf(TEXT("action=%s shots=%d ammo=%d / %d target health %.0f to %.0f decisions %d to %d after %.2f s"),
+					*AutoEnemy->CurrentActionId.ToString(), AutoEnemy->GetShotsFired(),
+					AutoEnemy->GetCurrentAmmo(), AutoEnemy->GetMagazineSize(),
+					AutoInitialTargetHealth, AutoTarget->GetHealth(),
+					AutoInitialDecisions, AutoEnemy->GetDecisionExecutionCount(), AutoStageTime));
+			PrepareReloadStage();
+			return;
+		}
+		if (AutoStageTime > 3.0f)
+		{
+			Check(false, TEXT("auto-timer brain fires at a visible target without a manual decision call"),
+				FString::Printf(TEXT("after %.2f s: action=%s shots=%d ammo=%d / %d target health %.0f, auto=%d decisions=%d"),
+					AutoStageTime, *AutoEnemy->CurrentActionId.ToString(), AutoEnemy->GetShotsFired(),
+					AutoEnemy->GetCurrentAmmo(), AutoEnemy->GetMagazineSize(),
+					AutoTarget ? AutoTarget->GetHealth() : -1.0f, Brain->bAutoEvaluate ? 1 : 0,
+					AutoEnemy->GetDecisionExecutionCount()));
+			PrepareReloadStage();
+		}
+		return;
+	}
+	case 2:
+	{
+		if (AutoEnemy->IsReloading())
+		{
+			Check(Brain->bAutoEvaluate && AutoEnemy->CurrentActionId == TEXT("reload")
+				&& AutoEnemy->GetDecisionExecutionCount() > AutoInitialDecisions,
+				TEXT("auto-timer brain starts Reload without a manual decision call"),
+				FString::Printf(TEXT("action=%s ammo=%d / %d reloading=%d decisions %d to %d after %.2f s"),
+					*AutoEnemy->CurrentActionId.ToString(), AutoEnemy->GetCurrentAmmo(), AutoEnemy->GetMagazineSize(),
+					AutoEnemy->IsReloading() ? 1 : 0, AutoInitialDecisions,
+					AutoEnemy->GetDecisionExecutionCount(), AutoStageTime));
+
+			// Set up low health and a nearby cover slot. The running brain timer must
+			// now pick Take Cover on its own after the reload finishes.
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			AutoCover = World ? World->SpawnActor<ASRCoverActor>(ASRCoverActor::StaticClass(),
+				FVector(-1500.0f, 1300.0f, 0.0f), FRotator::ZeroRotator, Params) : nullptr;
+			if (AutoCover)
+			{
+				AutoCover->CoverHeight = 160.0f;
+				AutoCover->CoverHalfWidth = 200.0f;
+				AutoCover->CoverDepth = 60.0f;
+				AutoCover->RebuildCoverMesh();
+			}
+			AutoEnemy->Health = AutoEnemy->MaxHealth * 0.35f;
+			AutoEnemy->TakeDamage(5.0f, FDamageEvent(), nullptr, nullptr);
+			AutoStartLocation = AutoEnemy->GetActorLocation();
+			AutoStage = 3;
+			AutoStageTime = 0.0f;
+			return;
+		}
+		if (AutoStageTime > 2.0f)
+		{
+			Check(false, TEXT("auto-timer brain starts Reload without a manual decision call"),
+				FString::Printf(TEXT("after %.2f s: action=%s ammo=%d / %d reloading=%d auto=%d decisions=%d"),
+					AutoStageTime, *AutoEnemy->CurrentActionId.ToString(), AutoEnemy->GetCurrentAmmo(),
+					AutoEnemy->GetMagazineSize(), AutoEnemy->IsReloading() ? 1 : 0,
+					Brain->bAutoEvaluate ? 1 : 0, AutoEnemy->GetDecisionExecutionCount()));
+			FinishAuto();
+		}
+		return;
+	}
+	case 3:
+	{
+		if (AutoEnemy->IsInCoverState())
+		{
+			const float Moved = FVector::Dist2D(AutoEnemy->GetActorLocation(), AutoStartLocation);
+			Check(Brain->bAutoEvaluate && AutoEnemy->CurrentActionId == TEXT("take_cover")
+				&& AutoEnemy->GetDecisionExecutionCount() > AutoInitialDecisions
+				&& Moved > 50.0f,
+				TEXT("auto-timer brain takes cover without a manual decision call"),
+				FString::Printf(TEXT("action=%s in cover=%d moved %.0f cm, decisions %d to %d after %.2f s"),
+					*AutoEnemy->CurrentActionId.ToString(), AutoEnemy->IsInCoverState() ? 1 : 0, Moved,
+					AutoInitialDecisions, AutoEnemy->GetDecisionExecutionCount(), AutoStageTime));
+			FinishAuto();
+			return;
+		}
+		if (AutoStageTime > 5.0f)
+		{
+			const float Moved = FVector::Dist2D(AutoEnemy->GetActorLocation(), AutoStartLocation);
+			Check(false, TEXT("auto-timer brain takes cover without a manual decision call"),
+				FString::Printf(TEXT("after %.2f s: action=%s in cover=%d moved %.0f cm, location=%s, target=%s, decisions=%d"),
+					AutoStageTime, *AutoEnemy->CurrentActionId.ToString(), AutoEnemy->IsInCoverState() ? 1 : 0, Moved,
+					*AutoEnemy->GetActorLocation().ToCompactString(), *AutoEnemy->GetCoverTargetLocation().ToCompactString(),
+					AutoEnemy->GetDecisionExecutionCount()));
+			FinishAuto();
+		}
+		return;
+	}
+	default:
+		FinishAuto();
+		return;
+	}
+}
+
+void ASRUtilitySelfTest::StartSpawnCombatChecks()
+{
+	SpawnCombatStage = 0;
+	APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
+	ASRMarineCharacter* Marine = PC ? Cast<ASRMarineCharacter>(PC->GetPawn()) : nullptr;
+	ASRGameMode* GameMode = Cast<ASRGameMode>(GetWorld() ? GetWorld()->GetAuthGameMode() : nullptr);
+	if (!PC || !Marine || !Marine->IsAlive() || !GameMode)
+	{
+		Check(false, TEXT("spawn-combat test needs a live Marine and game mode"),
+			FString::Printf(TEXT("marine=%s gameMode=%s"), Marine ? TEXT("yes") : TEXT("no"),
+				GameMode ? TEXT("yes") : TEXT("no")));
+		Finish();
+		return;
+	}
+
+	// Put the full-health Marine on the open test floor. Spawn through the normal
+	// in-play path, then move the enemy to long range before its first brain tick so
+	// the live auto-timer chooses against a far, full-health Marine.
+	Marine->SetActorLocation(FVector(-1500.0f, -1600.0f, Marine->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+	PC->SetControlRotation(FRotator(0.0f, 90.0f, 0.0f));
+	Marine->SetActorRotation(FRotator(0.0f, 90.0f, 0.0f));
+
+	SpawnCombatEnemy = GameMode->SpawnEnemyNear(Marine);
+	if (!SpawnCombatEnemy || !SpawnCombatEnemy->GetUtilityBrain())
+	{
+		Check(false, TEXT("spawned enemy starts with an auto-evaluating brain"),
+			FString::Printf(TEXT("enemy=%s"), SpawnCombatEnemy ? TEXT("yes") : TEXT("no")));
+		StartWeaponNoiseChecks();
+		return;
+	}
+
+	SpawnCombatEnemy->BaseAimErrorDegrees = 0.0f;
+	SpawnCombatEnemy->ApplyDifficultyMode(SpawnCombatEnemy->GetAppliedDifficulty());
+	SpawnCombatEnemy->SetActorLocation(FVector(-1500.0f, 1400.0f, 120.0f), false, nullptr, ETeleportType::TeleportPhysics);
+	SpawnCombatHealthBefore = Marine->GetHealth();
+	SpawnCombatStartDistance = FVector::Dist2D(SpawnCombatEnemy->GetActorLocation(), Marine->GetActorLocation());
+	SpawnCombatTime = 0.0f;
+	SpawnCombatStage = 3;
+}
+
+void ASRUtilitySelfTest::UpdateSpawnCombatChecks(float DeltaSeconds)
+{
+	SpawnCombatTime += DeltaSeconds;
+	APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
+	ASRMarineCharacter* Marine = PC ? Cast<ASRMarineCharacter>(PC->GetPawn()) : nullptr;
+	if (!Marine || !Marine->IsAlive())
+	{
+		Check(false, TEXT("Marine stays alive while the spawned enemy fights"), TEXT("marine missing or dead"));
+		if (SpawnCombatEnemy) { SpawnCombatEnemy->Destroy(); SpawnCombatEnemy = nullptr; }
+		SpawnCombatStage = 0;
+		StartWeaponNoiseChecks();
+		return;
+	}
+
+	const auto FinishSpawnCombat = [this]()
+	{
+		if (SpawnCombatEnemy) { SpawnCombatEnemy->Destroy(); SpawnCombatEnemy = nullptr; }
+		SpawnCombatStage = 0;
+		StartWeaponNoiseChecks();
+	};
+
+	switch (SpawnCombatStage)
+	{
+	case 1:
+	{
+		if (!SpawnCombatEnemy || !SpawnCombatEnemy->IsAlive() || !SpawnCombatEnemy->GetUtilityBrain())
+		{
+			Check(false, TEXT("spawned enemy stays alive while fighting the Marine"), TEXT("enemy missing or dead"));
+			FinishSpawnCombat();
+			return;
+		}
+
+		const FString Action = SpawnCombatEnemy->CurrentActionId.ToString();
+		const bool bCombatAction = Action == TEXT("attack") || Action == TEXT("suppress");
+		const float MarineHealth = Marine->GetHealth();
+		if (SpawnCombatEnemy->GetShotsFired() > 0 && MarineHealth < SpawnCombatHealthBefore - 0.5f && bCombatAction)
+		{
+			Check(SpawnCombatEnemy->GetUtilityBrain()->bAutoEvaluate
+				&& SpawnCombatEnemy->GetDecisionExecutionCount() > 0
+				&& SpawnCombatEnemy->GetCurrentAmmo() < SpawnCombatEnemy->GetMagazineSize(),
+				TEXT("spawned enemy auto-selects combat and shoots the Marine"),
+				FString::Printf(TEXT("action=%s shots=%d ammo=%d / %d marine health %.0f to %.0f decisions=%d after %.2f s"),
+					*Action, SpawnCombatEnemy->GetShotsFired(), SpawnCombatEnemy->GetCurrentAmmo(),
+					SpawnCombatEnemy->GetMagazineSize(), SpawnCombatHealthBefore, MarineHealth,
+					SpawnCombatEnemy->GetDecisionExecutionCount(), SpawnCombatTime));
+
+			// Move both to opposite ends of the open floor. The spawned enemy must close
+			// the distance to the Marine on its own.
+			Marine->SetActorLocation(FVector(-1500.0f, -1600.0f, Marine->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+			SpawnCombatEnemy->SetActorLocation(FVector(-1500.0f, 1500.0f, 120.0f), false, nullptr, ETeleportType::TeleportPhysics);
+			SpawnCombatStartDistance = FVector::Dist2D(SpawnCombatEnemy->GetActorLocation(), Marine->GetActorLocation());
+			SpawnCombatTime = 0.0f;
+			SpawnCombatStage = 2;
+			return;
+		}
+		if (SpawnCombatTime > 4.0f)
+		{
+			Check(false, TEXT("spawned enemy auto-selects combat and shoots the Marine"),
+				FString::Printf(TEXT("after %.2f s: action=%s shots=%d ammo=%d / %d marine health %.0f to %.0f spawn distance %.0f investigating=%d decisions=%d"),
+					SpawnCombatTime, *Action, SpawnCombatEnemy->GetShotsFired(), SpawnCombatEnemy->GetCurrentAmmo(),
+					SpawnCombatEnemy->GetMagazineSize(), SpawnCombatHealthBefore, MarineHealth, SpawnCombatStartDistance,
+					SpawnCombatEnemy->IsInvestigatingNoise() ? 1 : 0, SpawnCombatEnemy->GetDecisionExecutionCount()));
+			Marine->SetActorLocation(FVector(-1500.0f, -1600.0f, Marine->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+			SpawnCombatEnemy->SetActorLocation(FVector(-1500.0f, 1500.0f, 120.0f), false, nullptr, ETeleportType::TeleportPhysics);
+			SpawnCombatStartDistance = FVector::Dist2D(SpawnCombatEnemy->GetActorLocation(), Marine->GetActorLocation());
+			SpawnCombatTime = 0.0f;
+			SpawnCombatStage = 2;
+		}
+		return;
+	}
+	case 2:
+	{
+		if (!SpawnCombatEnemy || !SpawnCombatEnemy->IsAlive() || !SpawnCombatEnemy->GetUtilityBrain())
+		{
+			Check(false, TEXT("spawned enemy uses Utility movement to close on the Marine"), TEXT("enemy missing or dead"));
+			FinishSpawnCombat();
+			return;
+		}
+
+		const float Distance = FVector::Dist2D(SpawnCombatEnemy->GetActorLocation(), Marine->GetActorLocation());
+		const FString Action = SpawnCombatEnemy->CurrentActionId.ToString();
+		const bool bMoveAction = Action == TEXT("advance") || Action == TEXT("attack")
+			|| Action == TEXT("suppress") || Action == TEXT("flank");
+		if (SpawnCombatTime >= 0.2f && SpawnCombatStartDistance > 0.0f
+			&& Distance <= SpawnCombatStartDistance - 50.0f && bMoveAction)
+		{
+			Check(SpawnCombatEnemy->GetUtilityBrain()->bAutoEvaluate
+				&& SpawnCombatEnemy->GetDecisionExecutionCount() > 0,
+				TEXT("spawned enemy uses Utility movement to close on the Marine"),
+				FString::Printf(TEXT("distance %.0f to %.0f cm after %.2f s (action %s, decisions %d)"),
+					SpawnCombatStartDistance, Distance, SpawnCombatTime, *Action,
+					SpawnCombatEnemy->GetDecisionExecutionCount()));
+			FinishSpawnCombat();
+			return;
+		}
+		if (SpawnCombatTime > 3.0f)
+		{
+			Check(false, TEXT("spawned enemy uses Utility movement to close on the Marine"),
+				FString::Printf(TEXT("after %.2f s: distance %.0f to %.0f cm, action=%s, decisions=%d"),
+					SpawnCombatTime, SpawnCombatStartDistance, Distance, *Action,
+					SpawnCombatEnemy->GetDecisionExecutionCount()));
+			FinishSpawnCombat();
+		}
+		return;
+	}
+	case 3:
+	{
+		if (!SpawnCombatEnemy || !SpawnCombatEnemy->IsAlive() || !SpawnCombatEnemy->GetUtilityBrain())
+		{
+			Check(false, TEXT("long-range full-health Marine selects Advance live"), TEXT("enemy missing or dead"));
+			FinishSpawnCombat();
+			return;
+		}
+
+		const float Distance = FVector::Dist2D(SpawnCombatEnemy->GetActorLocation(), Marine->GetActorLocation());
+		const float MarineHealth = Marine->GetHealth();
+		const float MarineMaxHealth = Marine->GetMaxHealth();
+		const FString Action = SpawnCombatEnemy->CurrentActionId.ToString();
+		const bool bFullHealth = MarineHealth >= MarineMaxHealth - 0.5f;
+		if (SpawnCombatEnemy->GetDecisionExecutionCount() > 0)
+		{
+			const FSRUtilitySelection Last = SpawnCombatEnemy->GetLastDecision();
+			Check(SpawnCombatEnemy->GetUtilityBrain()->bAutoEvaluate
+				&& Action == TEXT("advance") && Last.ActionId == TEXT("advance")
+				&& bFullHealth && SpawnCombatStartDistance >= 2900.0f,
+				TEXT("long-range full-health Marine selects Advance live"),
+				FString::Printf(TEXT("action=%s score=%.3f distance %.0f cm marine health %.0f / %.0f decisions=%d after %.2f s"),
+					*Action, Last.Score, SpawnCombatStartDistance, MarineHealth, MarineMaxHealth,
+					SpawnCombatEnemy->GetDecisionExecutionCount(), SpawnCombatTime));
+
+			SpawnCombatEnemy->Destroy();
+			SpawnCombatEnemy = nullptr;
+			// Reset for the near-spawn combat and movement checks.
+			Marine->SetActorLocation(FVector(-300.0f, 500.0f, Marine->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+			PC->SetControlRotation(FRotator(0.0f, 90.0f, 0.0f));
+			Marine->SetActorRotation(FRotator(0.0f, 90.0f, 0.0f));
+			ASRGameMode* GameMode = Cast<ASRGameMode>(GetWorld() ? GetWorld()->GetAuthGameMode() : nullptr);
+			SpawnCombatEnemy = GameMode ? GameMode->SpawnEnemyNear(Marine) : nullptr;
+			if (!SpawnCombatEnemy || !SpawnCombatEnemy->GetUtilityBrain())
+			{
+				Check(false, TEXT("spawned enemy starts with an auto-evaluating brain"),
+					FString::Printf(TEXT("enemy=%s"), SpawnCombatEnemy ? TEXT("yes") : TEXT("no")));
+				FinishSpawnCombat();
+				return;
+			}
+			SpawnCombatEnemy->BaseAimErrorDegrees = 0.0f;
+			SpawnCombatEnemy->ApplyDifficultyMode(SpawnCombatEnemy->GetAppliedDifficulty());
+			SpawnCombatHealthBefore = Marine->GetHealth();
+			SpawnCombatStartDistance = FVector::Dist2D(SpawnCombatEnemy->GetActorLocation(), Marine->GetActorLocation());
+			SpawnCombatTime = 0.0f;
+			SpawnCombatStage = 1;
+			return;
+		}
+		if (SpawnCombatTime > 1.5f)
+		{
+			Check(false, TEXT("long-range full-health Marine selects Advance live"),
+				FString::Printf(TEXT("after %.2f s: action=%s distance %.0f cm marine health %.0f / %.0f decisions=%d"),
+					SpawnCombatTime, *Action, Distance, MarineHealth, MarineMaxHealth,
+					SpawnCombatEnemy->GetDecisionExecutionCount()));
+			FinishSpawnCombat();
+		}
+		return;
+	}
+	default:
+		FinishSpawnCombat();
+		return;
+	}
+}
+
+void ASRUtilitySelfTest::StartWeaponNoiseChecks()
+{
+	WeaponNoiseStage = 0;
+	APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
+	ASRMarineCharacter* Marine = PC ? Cast<ASRMarineCharacter>(PC->GetPawn()) : nullptr;
+	if (!PC || !Marine || !Marine->IsAlive())
+	{
+		Check(false, TEXT("weapon noise test needs a live Marine"), TEXT("marine missing or dead"));
+		Finish();
+		return;
+	}
+
+	const FVector MarineLocation(-300.0f, 500.0f, Marine->GetActorLocation().Z);
+	Marine->SetActorLocation(MarineLocation, false, nullptr, ETeleportType::TeleportPhysics);
+	ASRWeaponBase* Weapon = Marine->GetEquippedWeapon();
+	if (!Weapon || Weapon->IsReloading() || Weapon->GetCurrentAmmo() <= 0)
+	{
+		Check(false, TEXT("Marine has a loaded weapon for the gunshot noise check"),
+			FString::Printf(TEXT("weapon=%s reloading=%d ammo=%d"), Weapon ? TEXT("yes") : TEXT("no"),
+				Weapon && Weapon->IsReloading() ? 1 : 0, Weapon ? Weapon->GetCurrentAmmo() : 0));
+		Finish();
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	NoiseCover = World ? World->SpawnActor<ASRCoverActor>(ASRCoverActor::StaticClass(),
+		FVector(-300.0f, 750.0f, 0.0f), FRotator::ZeroRotator, Params) : nullptr;
+	if (NoiseCover)
+	{
+		NoiseCover->CoverHeight = 300.0f;
+		NoiseCover->CoverHalfWidth = 300.0f;
+		NoiseCover->CoverDepth = 60.0f;
+		NoiseCover->RebuildCoverMesh();
+	}
+
+	// The cover hides the Marine from this enemy, so the real gunshot noise changes
+	// its Utility choice to Investigate through the normal auto-evaluating brain.
+	NoiseEnemy = World ? World->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
+		FVector(-300.0f, 1200.0f, 120.0f), FRotator::ZeroRotator, Params) : nullptr;
+	if (!NoiseEnemy || !NoiseEnemy->GetUtilityBrain())
+	{
+		Check(false, TEXT("weapon noise enemy spawns with an auto-evaluating brain"),
+			FString::Printf(TEXT("enemy=%s"), NoiseEnemy ? TEXT("yes") : TEXT("no")));
+		if (NoiseCover) { NoiseCover->Destroy(); NoiseCover = nullptr; }
+		if (NoiseEnemy) { NoiseEnemy->Destroy(); NoiseEnemy = nullptr; }
+		Finish();
+		return;
+	}
+
+	WeaponNoiseAmmoBefore = Weapon->GetCurrentAmmo();
+	const FRotator Aim(60.0f, 90.0f, 0.0f);
+	Weapon->StartFire(&Aim, false);
+	Weapon->StopFire();
+	WeaponNoiseAmmoAfter = Weapon->GetCurrentAmmo();
+	WeaponNoiseLocation = Marine->GetPawnViewLocation();
+	WeaponNoiseTime = 0.0f;
+	WeaponNoiseStage = 1;
+}
+
+void ASRUtilitySelfTest::UpdateWeaponNoiseChecks(float DeltaSeconds)
+{
+	WeaponNoiseTime += DeltaSeconds;
+	if (!NoiseEnemy || !NoiseEnemy->IsAlive() || !NoiseEnemy->GetUtilityBrain())
+	{
+		Check(false, TEXT("weapon noise enemy stays alive during the check"), TEXT("enemy missing or dead"));
+		if (NoiseCover) { NoiseCover->Destroy(); NoiseCover = nullptr; }
+		if (NoiseEnemy) { NoiseEnemy->Destroy(); NoiseEnemy = nullptr; }
+		WeaponNoiseStage = 0;
+		StartGrenadeNoiseChecks();
+		return;
+	}
+
+	USRUtilityBrainComponent* Brain = NoiseEnemy->GetUtilityBrain();
+	const bool bShotFired = WeaponNoiseAmmoAfter == WeaponNoiseAmmoBefore - 1;
+	const bool bHeard = NoiseEnemy->IsInvestigatingNoise()
+		&& FVector::Dist(NoiseEnemy->GetHeardNoiseLocation(), WeaponNoiseLocation) <= 5.0f;
+	const FString Action = NoiseEnemy->CurrentActionId.ToString();
+	const bool bSelected = Action == TEXT("investigate")
+		&& NoiseEnemy->GetLastDecision().ActionId == TEXT("investigate")
+		&& NoiseEnemy->GetDecisionExecutionCount() > 0;
+
+	if ((bShotFired && bHeard && bSelected) || WeaponNoiseTime > 2.0f)
+	{
+		Check(bShotFired && bHeard && bSelected && Brain->bAutoEvaluate,
+			TEXT("a real gunshot makes a nearby enemy hear and select Investigate"),
+			FString::Printf(TEXT("ammo %d to %d, heard=%d at %.0f cm, action=%s, decisions=%d, context noise=%.2f after %.2f s"),
+				WeaponNoiseAmmoBefore, WeaponNoiseAmmoAfter, bHeard ? 1 : 0,
+				FVector::Dist(NoiseEnemy->GetHeardNoiseLocation(), WeaponNoiseLocation), *Action,
+				NoiseEnemy->GetDecisionExecutionCount(), Brain->Context.HeardNoise, WeaponNoiseTime));
+		if (NoiseCover) { NoiseCover->Destroy(); NoiseCover = nullptr; }
+		if (NoiseEnemy) { NoiseEnemy->Destroy(); NoiseEnemy = nullptr; }
+		WeaponNoiseStage = 0;
+		StartGrenadeNoiseChecks();
+	}
+}
+
+void ASRUtilitySelfTest::StartGrenadeNoiseChecks()
+{
+	GrenadeNoiseStage = 0;
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		Check(false, TEXT("grenade noise test needs a world"), TEXT("world missing"));
+		Finish();
+		return;
+	}
+
+	APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
+	if (ASRMarineCharacter* Marine = PC ? Cast<ASRMarineCharacter>(PC->GetPawn()) : nullptr)
+	{
+		Marine->SetActorLocation(FVector(-300.0f, 500.0f, Marine->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+	}
+
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	GrenadeNoiseCover = World->SpawnActor<ASRCoverActor>(ASRCoverActor::StaticClass(),
+		FVector(-300.0f, 750.0f, 0.0f), FRotator::ZeroRotator, Params);
+	if (GrenadeNoiseCover)
+	{
+		GrenadeNoiseCover->CoverHeight = 300.0f;
+		GrenadeNoiseCover->CoverHalfWidth = 300.0f;
+		GrenadeNoiseCover->CoverDepth = 60.0f;
+		GrenadeNoiseCover->RebuildCoverMesh();
+	}
+
+	GrenadeNoiseEnemy = World->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
+		FVector(-300.0f, 1200.0f, 120.0f), FRotator::ZeroRotator, Params);
+	if (!GrenadeNoiseEnemy || !GrenadeNoiseEnemy->GetUtilityBrain())
+	{
+		Check(false, TEXT("grenade noise enemy spawns with an auto-evaluating brain"),
+			FString::Printf(TEXT("enemy=%s"), GrenadeNoiseEnemy ? TEXT("yes") : TEXT("no")));
+		if (GrenadeNoiseCover) { GrenadeNoiseCover->Destroy(); GrenadeNoiseCover = nullptr; }
+		if (GrenadeNoiseEnemy) { GrenadeNoiseEnemy->Destroy(); GrenadeNoiseEnemy = nullptr; }
+		Finish();
+		return;
+	}
+
+	// A real smoke grenade uses its own fuse and Explode path, which reports the noise.
+	GrenadeNoiseActor = World->SpawnActor<ASRGrenade>(ASRGrenade::StaticClass(),
+		FVector(-300.0f, 900.0f, 120.0f), FRotator::ZeroRotator, Params);
+	if (!GrenadeNoiseActor)
+	{
+		Check(false, TEXT("real grenade spawns for the noise check"), TEXT("grenade spawn failed"));
+		if (GrenadeNoiseCover) { GrenadeNoiseCover->Destroy(); GrenadeNoiseCover = nullptr; }
+		if (GrenadeNoiseEnemy) { GrenadeNoiseEnemy->Destroy(); GrenadeNoiseEnemy = nullptr; }
+		Finish();
+		return;
+	}
+
+	GrenadeNoiseLocation = GrenadeNoiseActor->GetActorLocation();
+	GrenadeNoiseActor->InitGrenade(ESRGrenadeType::Smoke, 0.2f, PC);
+	GrenadeNoiseTime = 0.0f;
+	GrenadeNoiseStage = 1;
+}
+
+void ASRUtilitySelfTest::UpdateGrenadeNoiseChecks(float DeltaSeconds)
+{
+	GrenadeNoiseTime += DeltaSeconds;
+	if (!GrenadeNoiseEnemy || !GrenadeNoiseEnemy->IsAlive() || !GrenadeNoiseEnemy->GetUtilityBrain())
+	{
+		Check(false, TEXT("grenade noise enemy stays alive during the check"), TEXT("enemy missing or dead"));
+		if (IsValid(GrenadeNoiseActor)) { GrenadeNoiseActor->Destroy(); }
+		GrenadeNoiseActor = nullptr;
+		if (GrenadeNoiseCover) { GrenadeNoiseCover->Destroy(); GrenadeNoiseCover = nullptr; }
+		if (GrenadeNoiseEnemy) { GrenadeNoiseEnemy->Destroy(); GrenadeNoiseEnemy = nullptr; }
+		GrenadeNoiseStage = 0;
+		Finish();
+		return;
+	}
+
+	USRUtilityBrainComponent* Brain = GrenadeNoiseEnemy->GetUtilityBrain();
+	const bool bExploded = !IsValid(GrenadeNoiseActor);
+	const bool bHeard = GrenadeNoiseEnemy->IsInvestigatingNoise()
+		&& FVector::Dist(GrenadeNoiseEnemy->GetHeardNoiseLocation(), GrenadeNoiseLocation) <= 300.0f;
+	const FString Action = GrenadeNoiseEnemy->CurrentActionId.ToString();
+	const bool bSelected = Action == TEXT("investigate")
+		&& GrenadeNoiseEnemy->GetLastDecision().ActionId == TEXT("investigate")
+		&& GrenadeNoiseEnemy->GetDecisionExecutionCount() > 0;
+
+	if ((bExploded && bHeard && bSelected) || GrenadeNoiseTime > 2.5f)
+	{
+		Check(bExploded && bHeard && bSelected && Brain->bAutoEvaluate,
+			TEXT("a real grenade explosion makes a nearby enemy hear and select Investigate"),
+			FString::Printf(TEXT("exploded=%d, heard=%d at %.0f cm, action=%s, decisions=%d, context noise=%.2f after %.2f s"),
+				bExploded ? 1 : 0, bHeard ? 1 : 0,
+				FVector::Dist(GrenadeNoiseEnemy->GetHeardNoiseLocation(), GrenadeNoiseLocation), *Action,
+				GrenadeNoiseEnemy->GetDecisionExecutionCount(), Brain->Context.HeardNoise, GrenadeNoiseTime));
+		if (IsValid(GrenadeNoiseActor)) { GrenadeNoiseActor->Destroy(); }
+		GrenadeNoiseActor = nullptr;
+		if (GrenadeNoiseCover) { GrenadeNoiseCover->Destroy(); GrenadeNoiseCover = nullptr; }
+		if (GrenadeNoiseEnemy) { GrenadeNoiseEnemy->Destroy(); GrenadeNoiseEnemy = nullptr; }
+		GrenadeNoiseStage = 0;
+		StartBlockedAdvanceChecks();
+	}
+}
+
+void ASRUtilitySelfTest::StartBlockedAdvanceChecks()
+{
+	BlockedAdvanceStage = 0;
+	UWorld* World = GetWorld();
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	// On L_CoverTest, Cover_Low_E spans X [-780, -420] at Y 250. It blocks movement
+	// but not the eye line to the far target, so the brain must pick Advance and route around it.
+	BlockedAdvanceEnemy = World ? World->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
+		FVector(-1700.0f, 250.0f, 120.0f), FRotator::ZeroRotator, Params) : nullptr;
+	BlockedAdvanceTarget = World ? World->SpawnActor<ASRShootTarget>(ASRShootTarget::StaticClass(),
+		FVector(900.0f, 250.0f, 0.0f), FRotator::ZeroRotator, Params) : nullptr;
+	if (!BlockedAdvanceEnemy || !BlockedAdvanceTarget || !BlockedAdvanceEnemy->GetUtilityBrain())
+	{
+		Check(false, TEXT("Advance routes around live level cover"),
+			FString::Printf(TEXT("spawn failed: enemy=%s target=%s"), BlockedAdvanceEnemy ? TEXT("yes") : TEXT("no"),
+				BlockedAdvanceTarget ? TEXT("yes") : TEXT("no")));
+		Finish();
+		return;
+	}
+	BlockedAdvanceTarget->SetMaxHealthAndStopRocks(500.0f);
+	if (USRUtilityBrainComponent* Brain = BlockedAdvanceEnemy->GetUtilityBrain())
+	{
+		Brain->bAutoEvaluate = false;
+		Brain->TargetSamples.Reset();
+		Brain->TargetActors.Reset();
+		Brain->TargetActors.Add(BlockedAdvanceTarget);
+		Brain->bAutoFindPlayerMarines = false;
+	}
+	BlockedAdvanceEnemy->BaseAimErrorDegrees = 0.0f;
+	BlockedAdvanceEnemy->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+	BlockedAdvanceStartDistance = FVector::Dist2D(BlockedAdvanceEnemy->GetActorLocation(), BlockedAdvanceTarget->GetActorLocation());
+	BlockedAdvanceTime = 0.0f;
+	BlockedAdvanceStage = 1;
+}
+
+void ASRUtilitySelfTest::UpdateBlockedAdvanceChecks(float DeltaSeconds)
+{
+	BlockedAdvanceTime += DeltaSeconds;
+	if (!BlockedAdvanceEnemy || !BlockedAdvanceEnemy->IsAlive() || !BlockedAdvanceTarget)
+	{
+		Check(false, TEXT("Advance routes around live level cover"), TEXT("enemy or target missing"));
+		if (BlockedAdvanceTarget) { BlockedAdvanceTarget->Destroy(); BlockedAdvanceTarget = nullptr; }
+		if (BlockedAdvanceEnemy) { BlockedAdvanceEnemy->Destroy(); BlockedAdvanceEnemy = nullptr; }
+		BlockedAdvanceStage = 0;
+		Finish();
+		return;
+	}
+
+	if (BlockedAdvanceStage == 1)
+	{
+		if (BlockedAdvanceTime < 0.15f)
+		{
+			return;
+		}
+		BlockedAdvanceEnemy->EvaluateDecisionNow();
+		BlockedAdvanceStage = 2;
+		BlockedAdvanceTime = 0.0f;
+		return;
+	}
+
+	const float Distance = FVector::Dist2D(BlockedAdvanceEnemy->GetActorLocation(), BlockedAdvanceTarget->GetActorLocation());
+	const bool bReached = Distance <= BlockedAdvanceEnemy->AdvanceStopRange + 60.0f;
+	if (bReached || BlockedAdvanceTime > 10.0f)
+	{
+		Check(bReached && BlockedAdvanceEnemy->CurrentActionId == TEXT("advance"),
+			TEXT("Advance routes around live level cover"),
+			FString::Printf(TEXT("distance %.0f to %.0f cm after %.2f s, action=%s, location=%s"),
+				BlockedAdvanceStartDistance, Distance, BlockedAdvanceTime,
+				*BlockedAdvanceEnemy->CurrentActionId.ToString(), *BlockedAdvanceEnemy->GetActorLocation().ToCompactString()));
+		BlockedAdvanceTarget->Destroy();
+		BlockedAdvanceTarget = nullptr;
+		BlockedAdvanceEnemy->Destroy();
+		BlockedAdvanceEnemy = nullptr;
+		BlockedAdvanceStage = 0;
+		StartBlockedTakeCoverChecks();
+	}
+}
+
+void ASRUtilitySelfTest::StartBlockedTakeCoverChecks()
+{
+	BlockedTakeCoverStage = 0;
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		Check(false, TEXT("Take Cover routes around live level cover"), TEXT("world missing"));
+		Finish();
+		return;
+	}
+
+	APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
+	ASRMarineCharacter* Marine = PC ? Cast<ASRMarineCharacter>(PC->GetPawn()) : nullptr;
+	if (Marine)
+	{
+		// Keep the player away from the route; the pawn only reserves slots for this check.
+		Marine->SetActorLocation(FVector(1700.0f, -1700.0f, Marine->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+	}
+
+	ASRCoverActor* Blocker = nullptr;
+	ASRCoverActor* GoalCover = nullptr;
+	for (TActorIterator<ASRCoverActor> It(World); It; ++It)
+	{
+		const FVector CoverLocation = It->GetActorLocation();
+		if (FVector::Dist2D(CoverLocation, FVector(-600.0f, 250.0f, 0.0f)) < 20.0f) { Blocker = *It; }
+		if (FVector::Dist2D(CoverLocation, FVector(-600.0f, 0.0f, 0.0f)) < 20.0f) { GoalCover = *It; }
+	}
+	BlockedTakeCoverBlocker = Blocker;
+	BlockedTakeCoverGoal = GoalCover;
+
+	// Cover_Low_E spans X [-780, -420] at Y 250 and blocks the direct route west of
+	// Cover_C2C_G. Occupy E's slots and G's slot above E, so the nearest free slot
+	// is on G's east face below E and the brain must route around E to reach it.
+	bool bReserved = Marine && Blocker && GoalCover;
+	if (bReserved)
+	{
+		for (int32 SlotIndex = 0; SlotIndex < Blocker->GetSlotCount(); ++SlotIndex)
+		{
+			bReserved = Blocker->ReserveSlot(Marine, SlotIndex) && bReserved;
+		}
+		for (const FSRCoverSlot& Slot : GoalCover->GetSlots())
+		{
+			if (Slot.WorldLocation.Y > 100.0f)
+			{
+				bReserved = GoalCover->ReserveSlot(Marine, Slot.Index) && bReserved;
+			}
+		}
+	}
+
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	BlockedTakeCoverEnemy = World->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
+		FVector(-1000.0f, 400.0f, 120.0f), FRotator::ZeroRotator, Params);
+	BlockedTakeCoverTarget = World->SpawnActor<ASRShootTarget>(ASRShootTarget::StaticClass(),
+		FVector(-1000.0f, 900.0f, 0.0f), FRotator::ZeroRotator, Params);
+	if (!bReserved || !BlockedTakeCoverEnemy || !BlockedTakeCoverEnemy->GetUtilityBrain() || !BlockedTakeCoverTarget)
+	{
+		Check(false, TEXT("Take Cover routes around live level cover"),
+			FString::Printf(TEXT("setup failed: marine=%s blocker=%s goal=%s reserved=%d enemy=%s target=%s"),
+				Marine ? TEXT("yes") : TEXT("no"), Blocker ? TEXT("yes") : TEXT("no"),
+				GoalCover ? TEXT("yes") : TEXT("no"), bReserved ? 1 : 0,
+				BlockedTakeCoverEnemy ? TEXT("yes") : TEXT("no"), BlockedTakeCoverTarget ? TEXT("yes") : TEXT("no")));
+		if (Marine && Blocker) { Blocker->ReleaseSlot(Marine); }
+		if (Marine && GoalCover) { GoalCover->ReleaseSlot(Marine); }
+		if (BlockedTakeCoverTarget) { BlockedTakeCoverTarget->Destroy(); BlockedTakeCoverTarget = nullptr; }
+		if (BlockedTakeCoverEnemy) { BlockedTakeCoverEnemy->Destroy(); BlockedTakeCoverEnemy = nullptr; }
+		BlockedTakeCoverBlocker = nullptr;
+		BlockedTakeCoverGoal = nullptr;
+		Finish();
+		return;
+	}
+
+	BlockedTakeCoverTarget->SetMaxHealthAndStopRocks(500.0f);
+	if (USRUtilityBrainComponent* Brain = BlockedTakeCoverEnemy->GetUtilityBrain())
+	{
+		Brain->bAutoEvaluate = false;
+		Brain->TargetSamples.Reset();
+		Brain->TargetActors.Reset();
+		Brain->TargetActors.Add(BlockedTakeCoverTarget);
+		Brain->bAutoFindPlayerMarines = false;
+	}
+	BlockedTakeCoverEnemy->BaseAimErrorDegrees = 0.0f;
+	BlockedTakeCoverEnemy->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+	BlockedTakeCoverEnemy->Health = BlockedTakeCoverEnemy->MaxHealth * 0.35f;
+	BlockedTakeCoverEnemy->TakeDamage(5.0f, FDamageEvent(), nullptr, nullptr);
+	BlockedTakeCoverStart = BlockedTakeCoverEnemy->GetActorLocation();
+	BlockedTakeCoverStartDistance = FVector::Dist2D(BlockedTakeCoverStart, BlockedTakeCoverTarget->GetActorLocation());
+	BlockedTakeCoverGoalLocation = FVector::ZeroVector;
+	BlockedTakeCoverMaxDetour = 0.0f;
+	BlockedTakeCoverTime = 0.0f;
+	BlockedTakeCoverStage = 1;
+}
+
+void ASRUtilitySelfTest::UpdateBlockedTakeCoverChecks(float DeltaSeconds)
+{
+	BlockedTakeCoverTime += DeltaSeconds;
+	const auto FinishTakeCover = [this]()
+	{
+		APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
+		APawn* MarinePawn = PC ? PC->GetPawn() : nullptr;
+		if (BlockedTakeCoverBlocker)
+		{
+			if (MarinePawn) { BlockedTakeCoverBlocker->ReleaseSlot(MarinePawn); }
+			if (BlockedTakeCoverEnemy) { BlockedTakeCoverBlocker->ReleaseSlot(BlockedTakeCoverEnemy); }
+		}
+		if (BlockedTakeCoverGoal)
+		{
+			if (MarinePawn) { BlockedTakeCoverGoal->ReleaseSlot(MarinePawn); }
+			if (BlockedTakeCoverEnemy) { BlockedTakeCoverGoal->ReleaseSlot(BlockedTakeCoverEnemy); }
+		}
+		if (BlockedTakeCoverTarget) { BlockedTakeCoverTarget->Destroy(); BlockedTakeCoverTarget = nullptr; }
+		if (BlockedTakeCoverEnemy) { BlockedTakeCoverEnemy->Destroy(); BlockedTakeCoverEnemy = nullptr; }
+		BlockedTakeCoverBlocker = nullptr;
+		BlockedTakeCoverGoal = nullptr;
+		BlockedTakeCoverStage = 0;
+	};
+
+	if (!BlockedTakeCoverEnemy || !BlockedTakeCoverEnemy->IsAlive()
+		|| !BlockedTakeCoverEnemy->GetUtilityBrain() || !BlockedTakeCoverTarget)
+	{
+		Check(false, TEXT("Take Cover routes around live level cover"), TEXT("enemy or target missing"));
+		FinishTakeCover();
+		Finish();
+		return;
+	}
+
+	if (BlockedTakeCoverStage == 1)
+	{
+		if (BlockedTakeCoverTime < 0.15f)
+		{
+			return;
+		}
+		BlockedTakeCoverEnemy->EvaluateDecisionNow();
+		BlockedTakeCoverGoalLocation = BlockedTakeCoverEnemy->GetCoverTargetLocation();
+		BlockedTakeCoverStage = 2;
+		BlockedTakeCoverTime = 0.0f;
+		return;
+	}
+
+	const FVector Location = BlockedTakeCoverEnemy->GetActorLocation();
+	if (!BlockedTakeCoverGoalLocation.IsNearlyZero())
+	{
+		const FVector2D Start2D(BlockedTakeCoverStart.X, BlockedTakeCoverStart.Y);
+		const FVector2D Goal2D(BlockedTakeCoverGoalLocation.X, BlockedTakeCoverGoalLocation.Y);
+		const FVector2D Route = Goal2D - Start2D;
+		const float RouteLength = Route.Size();
+		if (RouteLength > 1.0f)
+		{
+			const float Detour = FMath::Abs((Location.X - Start2D.X) * Route.Y - (Location.Y - Start2D.Y) * Route.X) / RouteLength;
+			BlockedTakeCoverMaxDetour = FMath::Max(BlockedTakeCoverMaxDetour, Detour);
+		}
+	}
+
+	const bool bArrived = BlockedTakeCoverEnemy->IsInCoverState();
+	if (bArrived || BlockedTakeCoverTime > 12.0f)
+	{
+		const float Distance = FVector::Dist2D(Location, BlockedTakeCoverGoalLocation);
+		Check(bArrived && BlockedTakeCoverEnemy->CurrentActionId == TEXT("take_cover")
+			&& BlockedTakeCoverMaxDetour > 60.0f,
+			TEXT("Take Cover routes around live level cover"),
+			FString::Printf(TEXT("distance %.0f cm, goal %s, max detour %.0f cm after %.2f s, action=%s, in cover=%d, location=%s"),
+				BlockedTakeCoverStartDistance, *BlockedTakeCoverGoalLocation.ToCompactString(), BlockedTakeCoverMaxDetour,
+				BlockedTakeCoverTime, *BlockedTakeCoverEnemy->CurrentActionId.ToString(), bArrived ? 1 : 0,
+				*Location.ToCompactString()));
+		FinishTakeCover();
+		StartBlockedInvestigateChecks();
+	}
+}
+
+void ASRUtilitySelfTest::StartBlockedInvestigateChecks()
+{
+	BlockedInvestigateStage = 0;
+	UWorld* World = GetWorld();
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	// Cover_Low_E blocks the direct line from west to east at Y 250. The brain must
+	// select Investigate for the far noise and route around the cover to reach it.
+	BlockedInvestigateEnemy = World ? World->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
+		FVector(-1000.0f, 250.0f, 120.0f), FRotator::ZeroRotator, Params) : nullptr;
+	if (!BlockedInvestigateEnemy || !BlockedInvestigateEnemy->GetUtilityBrain())
+	{
+		Check(false, TEXT("Investigate routes around live level cover"),
+			FString::Printf(TEXT("spawn failed: enemy=%s"), BlockedInvestigateEnemy ? TEXT("yes") : TEXT("no")));
+		if (BlockedInvestigateEnemy) { BlockedInvestigateEnemy->Destroy(); BlockedInvestigateEnemy = nullptr; }
+		Finish();
+		return;
+	}
+	if (USRUtilityBrainComponent* Brain = BlockedInvestigateEnemy->GetUtilityBrain())
+	{
+		Brain->bAutoEvaluate = false;
+		Brain->TargetSamples.Reset();
+		Brain->TargetActors.Reset();
+		Brain->bAutoFindPlayerMarines = false;
+	}
+	BlockedInvestigateEnemy->BaseAimErrorDegrees = 0.0f;
+	BlockedInvestigateEnemy->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+	BlockedInvestigateLocation = FVector(-200.0f, 250.0f, 120.0f);
+	ASREnemyCharacter::ReportNoise(World, BlockedInvestigateLocation, 4000.0f, nullptr);
+	BlockedInvestigateStartDistance = FVector::Dist2D(BlockedInvestigateEnemy->GetActorLocation(), BlockedInvestigateLocation);
+	if (!BlockedInvestigateEnemy->IsInvestigatingNoise())
+	{
+		Check(false, TEXT("Investigate routes around live level cover"),
+			FString::Printf(TEXT("noise not heard at %.0f cm, hearing range %.0f cm"),
+				BlockedInvestigateStartDistance, BlockedInvestigateEnemy->GetHearingRange()));
+		BlockedInvestigateEnemy->Destroy();
+		BlockedInvestigateEnemy = nullptr;
+		Finish();
+		return;
+	}
+	BlockedInvestigateMaxDetour = 0.0f;
+	BlockedInvestigateTime = 0.0f;
+	BlockedInvestigateStage = 1;
+}
+
+void ASRUtilitySelfTest::UpdateBlockedInvestigateChecks(float DeltaSeconds)
+{
+	BlockedInvestigateTime += DeltaSeconds;
+	if (!BlockedInvestigateEnemy || !BlockedInvestigateEnemy->IsAlive() || !BlockedInvestigateEnemy->GetUtilityBrain())
+	{
+		Check(false, TEXT("Investigate routes around live level cover"), TEXT("enemy missing or dead"));
+		if (BlockedInvestigateEnemy) { BlockedInvestigateEnemy->Destroy(); BlockedInvestigateEnemy = nullptr; }
+		BlockedInvestigateStage = 0;
+		Finish();
+		return;
+	}
+
+	if (BlockedInvestigateStage == 1)
+	{
+		if (BlockedInvestigateTime < 0.15f)
+		{
+			return;
+		}
+		BlockedInvestigateEnemy->EvaluateDecisionNow();
+		BlockedInvestigateStage = 2;
+		BlockedInvestigateTime = 0.0f;
+		return;
+	}
+
+	USRUtilityBrainComponent* Brain = BlockedInvestigateEnemy->GetUtilityBrain();
+	const FVector Location = BlockedInvestigateEnemy->GetActorLocation();
+	BlockedInvestigateMaxDetour = FMath::Max(BlockedInvestigateMaxDetour,
+		FMath::Abs(Location.Y - BlockedInvestigateLocation.Y));
+	const bool bInvestigating = BlockedInvestigateEnemy->IsInvestigatingNoise();
+	if (!bInvestigating || BlockedInvestigateTime > 10.0f)
+	{
+		const float FinalDistance = FVector::Dist2D(Location, BlockedInvestigateLocation);
+		const float ContextNoise = Brain ? Brain->Context.HeardNoise : 1.0f;
+		const bool bArrived = !bInvestigating && FinalDistance <= 130.0f && ContextNoise <= 0.01f;
+		Check(bArrived && BlockedInvestigateEnemy->CurrentActionId == TEXT("investigate")
+			&& BlockedInvestigateMaxDetour > 60.0f,
+			TEXT("Investigate routes around live level cover"),
+			FString::Printf(TEXT("distance %.0f to %.0f cm after %.2f s, max detour %.0f cm, action=%s, context noise %.2f, location=%s"),
+				BlockedInvestigateStartDistance, FinalDistance, BlockedInvestigateTime, BlockedInvestigateMaxDetour,
+				*BlockedInvestigateEnemy->CurrentActionId.ToString(), ContextNoise, *Location.ToCompactString()));
+		BlockedInvestigateEnemy->Destroy();
+		BlockedInvestigateEnemy = nullptr;
+		BlockedInvestigateStage = 0;
+		Finish();
+	}
+}
+
+void ASRUtilitySelfTest::Check(bool bCondition, const FString& Step, const FString& Detail)
+{
+	++Checks;
+	const FString Line = FString::Printf(TEXT("%s  %-58s %s"), bCondition ? TEXT("PASS") : TEXT("FAIL"), *Step, *Detail);
+	Results.Add(Line);
+	if (bCondition)
+	{
+		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[UtilityTest] %s"), *Line);
+	}
+	else
+	{
+		++Failures;
+		UE_LOG(LogAetherwakeEmpires, Error, TEXT("[UtilityTest] %s"), *Line);
+	}
+}
+
+void ASRUtilitySelfTest::Finish()
+{
+	bDone = true;
+	const FString Summary = FString::Printf(TEXT("RESULT: %s (%d checks, %d failed)"),
+		Failures == 0 ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
+	Results.Add(Summary);
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[UtilityTest] %s"), *Summary);
+
+	const FString Path = FPaths::ProjectSavedDir() / TEXT("UtilityIntelligenceTestReport.txt");
+	FFileHelper::SaveStringToFile(FString::Join(Results, TEXT("\n")) + TEXT("\n"), *Path);
+
+	if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+	{
+		UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, false);
+	}
+	else
+	{
+		FPlatformMisc::RequestExit(false);
+	}
+}
