@@ -1,0 +1,399 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "AI/SRDifficulty.h"
+#include "AI/SRUtilityTypes.h"
+#include "SRTypes.h"
+#include "Weapons/SRWeaponMountHelper.h"
+#include "SREnemyCharacter.generated.h"
+
+class ASRCoverActor;
+class ASRWeaponBase;
+class UAnimSequence;
+class UStaticMesh;
+class UStaticMeshComponent;
+class USRUtilityBrainComponent;
+class USRUtilityProfile;
+
+/**
+ * Rigged enemy body mesh that applies the Boss and Miniboss hold override after every
+ * animation evaluation, before the pose is finalized for rendering and sockets.
+ */
+UCLASS()
+class AETHERWAKEEMPIRES_API USREnemySkeletalMeshComponent : public USkeletalMeshComponent
+{
+	GENERATED_BODY()
+
+public:
+	/** Set the two-hand hold for the Boss, Miniboss and Gunner rigs; an invalid hold clears it. */
+	void SetHoldOverride(const FSRWeaponHoldOverride& InHold);
+
+	virtual void FinalizeBoneTransform() override;
+
+private:
+	void ApplyArmIKToPose();
+
+	FSRWeaponHoldOverride HoldOverride;
+};
+
+/** The ten Alien Robot and Space Pirate body types with generated Meshy rigs. */
+UENUM(BlueprintType)
+enum class ESREnemyArchetype : uint8
+{
+	AlienTrooper,
+	PirateRaider,
+	AlienMarksman,
+	PirateGunner,
+	AlienDrone,
+	PirateBrute,
+	AlienHeavy,
+	PirateCaptain,
+	AlienMiniBoss,
+	AlienBoss,
+	Count
+};
+
+/**
+ * Enemy character driven by Utility Intelligence. Its brain scores every decision for
+ * every target. Difficulty modes change its health, armor, damage, accuracy, movement,
+ * awareness range and decision interval. Override ExecuteUtilityDecision in a Blueprint
+ * or subclass to play animations, shoot, move or use cover.
+ */
+UCLASS(BlueprintType, Blueprintable)
+class AETHERWAKEEMPIRES_API ASREnemyCharacter : public ACharacter
+{
+	GENERATED_BODY()
+
+public:
+	ASREnemyCharacter();
+
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+	virtual float TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
+
+	// ------------------------------------------------------------- base stats
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy")
+	float BaseHealth = 100.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy")
+	float BaseArmor = 25.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy")
+	float BaseDamage = 15.0f;
+
+	/** Aim error in degrees before the difficulty accuracy multiplier divides it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy")
+	float BaseAimErrorDegrees = 6.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy")
+	float BaseMoveSpeed = 360.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy")
+	float BaseDecisionInterval = 0.35f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy")
+	float BaseAwarenessRange = 4000.0f;
+
+	/** Base distance at which this enemy can hear a noise, before the difficulty awareness multiplier. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Hearing")
+	float BaseHearingRange = 3500.0f;
+
+	/** Armor constant in the resistance formula Armor / (Armor + ArmorConstant). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy")
+	float ArmorConstant = 100.0f;
+
+	// --------------------------------------------------------------- Combat
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Combat")
+	int32 MagazineSize = 12;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Combat", meta = (ClampMin = "0.1"))
+	float ReloadTime = 1.8f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Combat", meta = (ClampMin = "0.05"))
+	float FireInterval = 0.45f;
+
+	/** Attack and suppress move closer when the target is farther than this distance. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Combat")
+	float AttackMoveRange = 1800.0f;
+
+	/** Advance stops and starts firing at this distance from its target. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Combat")
+	float AdvanceStopRange = 800.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Cover")
+	float CoverSearchRange = 2000.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Cover")
+	float CoverArrivalDistance = 12.0f;
+
+	// ------------------------------------------------------------ live state
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy")
+	float MaxHealth = 100.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy")
+	float Health = 100.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy")
+	float Armor = 25.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy")
+	float AttackDamage = 15.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy")
+	float AimErrorDegrees = 6.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy")
+	ESRDifficultyMode AppliedDifficulty = ESRDifficultyMode::Medium;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Combat")
+	int32 CurrentAmmo = 12;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Combat")
+	bool bReloading = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Combat")
+	int32 ShotsFired = 0;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Cover")
+	bool bInCover = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Cover")
+	FVector CoverTargetLocation = FVector::ZeroVector;
+
+	// ---------------------------------------------------------------- Visual
+	/** Body mesh. Keeps a simple cylinder fallback when the asset is missing. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Visual")
+	TObjectPtr<UStaticMesh> EnemyMeshAsset = nullptr;
+
+	/** Visible static body mesh, used when no rigged skeletal mesh is available. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Enemy|Visual")
+	TObjectPtr<UStaticMeshComponent> EnemyMesh;
+
+	/** Rigged body mesh with the shared enemy skeleton. Preferred over EnemyMesh. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Enemy|Visual")
+	TObjectPtr<USREnemySkeletalMeshComponent> EnemySkeletalMesh;
+
+	/** Catalog weapon held in the right hand. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Enemy|Visual")
+	TObjectPtr<ASRWeaponBase> EnemyWeapon;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Visual")
+	ESREnemyArchetype EnemyArchetype = ESREnemyArchetype::AlienTrooper;
+
+	UFUNCTION(BlueprintCallable, Category = "Enemy|Visual")
+	void SetEnemyArchetype(ESREnemyArchetype NewArchetype);
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Visual")
+	ESREnemyArchetype GetEnemyArchetype() const { return EnemyArchetype; }
+
+	/** Pirates and Aliens are different sides and fight each other. */
+	UFUNCTION(BlueprintPure, Category = "Enemy|Faction")
+	ESRFaction GetFaction() const;
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Visual")
+	USkeletalMeshComponent* GetEnemySkeletalMesh() const { return EnemySkeletalMesh; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Visual")
+	ASRWeaponBase* GetEnemyWeapon() const { return EnemyWeapon; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Visual")
+	bool HasRiggedEnemyMesh() const;
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Visual")
+	bool IsEnemyAnimationPlaying() const;
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Visual")
+	FString GetEnemyAnimationName() const { return ActiveEnemyAnimationName; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Visual")
+	FString GetEnemyAnimationStateName() const { return EnemyAnimationStateName; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Visual")
+	float GetEnemyAnimationPosition() const;
+
+	int32 GetEnemyAnimationChangeCount() const { return EnemyAnimationChangeCount; }
+
+	// -------------------------------------------------------------- Hearing
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Hearing")
+	float HearingRange = 3500.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Hearing")
+	bool bInvestigatingNoise = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Hearing")
+	FVector HeardNoiseLocation = FVector::ZeroVector;
+
+	// ------------------------------------------------------ Utility Intelligence
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Utility Intelligence")
+	TObjectPtr<USRUtilityBrainComponent> UtilityBrain = nullptr;
+
+	/** Optional profile assigned to the brain. Empty uses the built-in combat decisions. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Utility Intelligence")
+	TObjectPtr<USRUtilityProfile> UtilityProfile = nullptr;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Utility Intelligence")
+	FSRUtilitySelection LastDecision;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Utility Intelligence")
+	FName CurrentActionId = NAME_None;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Utility Intelligence")
+	FName CurrentTargetId = NAME_None;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Utility Intelligence")
+	int32 DecisionExecutionCount = 0;
+
+	UFUNCTION(BlueprintPure, Category = "Enemy")
+	bool IsAlive() const { return Health > 0.0f; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy")
+	float GetHealth() const { return Health; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy")
+	float GetMaxHealth() const { return MaxHealth; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy")
+	float GetArmor() const { return Armor; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy")
+	float GetAttackDamage() const { return AttackDamage; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy")
+	float GetAimErrorDegrees() const { return AimErrorDegrees; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Combat")
+	int32 GetCurrentAmmo() const { return CurrentAmmo; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Combat")
+	int32 GetMagazineSize() const { return MagazineSize; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Combat")
+	bool IsReloading() const { return bReloading; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Combat")
+	int32 GetShotsFired() const { return ShotsFired; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Cover")
+	bool IsInCoverState() const { return bInCover; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Cover")
+	FVector GetCoverTargetLocation() const { return CoverTargetLocation; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy")
+	float GetArmorDamageResistance() const;
+
+	/** Health divided by the damage that gets through armor, useful for comparing modes. */
+	UFUNCTION(BlueprintPure, Category = "Enemy")
+	float GetEffectiveHealth() const;
+
+	UFUNCTION(BlueprintPure, Category = "Enemy")
+	ESRDifficultyMode GetAppliedDifficulty() const { return AppliedDifficulty; }
+
+	UFUNCTION(BlueprintPure, Category = "Utility Intelligence")
+	USRUtilityBrainComponent* GetUtilityBrain() const { return UtilityBrain; }
+
+	UFUNCTION(BlueprintPure, Category = "Utility Intelligence")
+	FSRUtilitySelection GetLastDecision() const { return LastDecision; }
+
+	UFUNCTION(BlueprintPure, Category = "Utility Intelligence")
+	int32 GetDecisionExecutionCount() const { return DecisionExecutionCount; }
+
+	/** Sends a noise to every living enemy within the noise radius and its hearing range. */
+	static void ReportNoise(UWorld* World, const FVector& Location, float Radius, AActor* NoiseInstigator = nullptr);
+
+	/** Starts or updates the investigation of a heard noise. Returns false when the enemy cannot hear it. */
+	UFUNCTION(BlueprintCallable, Category = "Hearing")
+	bool HearNoise(const FVector& Location, AActor* NoiseInstigator = nullptr);
+
+	UFUNCTION(BlueprintPure, Category = "Hearing")
+	bool IsInvestigatingNoise() const { return bInvestigatingNoise; }
+
+	UFUNCTION(BlueprintPure, Category = "Hearing")
+	FVector GetHeardNoiseLocation() const { return HeardNoiseLocation; }
+
+	UFUNCTION(BlueprintPure, Category = "Hearing")
+	float GetHearingRange() const { return HearingRange; }
+
+	UFUNCTION(BlueprintCallable, Category = "Utility Intelligence")
+	void SetUtilityProfile(USRUtilityProfile* NewProfile);
+
+	/** Starts a reload when the magazine is not full. */
+	UFUNCTION(BlueprintCallable, Category = "Enemy|Combat")
+	void StartReload();
+
+	/** Applies the mode from Project Settings and updates health, armor, damage and the brain. */
+	UFUNCTION(BlueprintCallable, Category = "Difficulty")
+	void ApplyDifficultyMode(ESRDifficultyMode NewMode);
+
+	UFUNCTION(BlueprintCallable, Category = "Difficulty")
+	void ApplyDifficultyProfile(const FSRDifficultyProfile& Profile);
+
+	/** Runs one decision tick now and returns the executed decision. */
+	UFUNCTION(BlueprintCallable, Category = "Utility Intelligence")
+	FSRUtilitySelection EvaluateDecisionNow();
+
+	/** Called when the brain selects a decision. Override to play animations, shoot or move. */
+	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Utility Intelligence")
+	void ExecuteUtilityDecision(const FSRUtilitySelection& Selection);
+	virtual void ExecuteUtilityDecision_Implementation(const FSRUtilitySelection& Selection);
+
+protected:
+	UFUNCTION()
+	void HandleUtilityDecisionChosen(const FSRUtilitySelection& Selection);
+
+	void ResolveEnemyMesh();
+	void ResolveEnemyWeapon();
+	void UpdateEnemyAnimation(float DeltaSeconds);
+	UAnimSequence* ResolveEnemyAnimation(const FName& ClipKey);
+	void UpdateUtilityContext();
+	void UpdateNoiseInvestigation(float DeltaSeconds);
+	void UpdateCombatState(float DeltaSeconds);
+	void UpdateActionMovement(float DeltaSeconds);
+	void UpdateShooting(float Now);
+	AActor* ResolveTargetActor(const FName& TargetId) const;
+	ASRCoverActor* FindBestCover(const FVector& FromLocation, FVector& OutStandLocation, int32& OutSlotIndex, float& OutQuality,
+		TArray<FVector>* OutPath = nullptr) const;
+	void ReleaseCover();
+	void MoveToward(const FVector& TargetLocation, float StopDistance);
+	void ResetMovePath();
+	bool RebuildMovePath(const FVector& Goal, FName ActionId);
+	bool FollowMovePath(const FVector& Goal, float StopDistance, FName ActionId, float DeltaSeconds,
+		float GoalRefreshDistance = 60.0f, float ReplanInterval = 0.0f, float WaypointRadius = 22.0f);
+
+	TWeakObjectPtr<AActor> CurrentTargetActor;
+	TWeakObjectPtr<ASRCoverActor> ReservedCoverActor;
+	int32 ReservedCoverSlot = INDEX_NONE;
+	TArray<FVector> MovePath;
+	int32 MovePathIndex = 0;
+	FVector MovePathGoal = FVector::ZeroVector;
+	FName MovePathActionId = NAME_None;
+	FVector MovePathStuckLocation = FVector::ZeroVector;
+	float MovePathStuckTime = 0.0f;
+	int32 MovePathStuckRetries = 0;
+	float MovePathLastPlanTime = -1000.0f;
+	float LastReachableCoverQuality = 0.0f;
+	float LastCoverSearchTime = -1000.0f;
+	FVector LastCoverSearchLocation = FVector::ZeroVector;
+	float ReloadEndTime = 0.0f;
+	float NextShotTime = 0.0f;
+	float LastDamagedTime = -1000.0f;
+	float NoiseInvestigationStartTime = 0.0f;
+	float NoiseInvestigationTimeout = 15.0f;
+	float NoiseArrivalDistance = 120.0f;
+	bool bDifficultyApplied = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> ActiveEnemyAnimation = nullptr;
+
+	UPROPERTY(Transient)
+	TMap<FName, TObjectPtr<UAnimSequence>> EnemyAnimationCache;
+
+	FString ActiveEnemyAnimationName;
+	FString EnemyAnimationStateName;
+	int32 EnemyAnimationChangeCount = 0;
+	float LastEnemyAnimationChangeTime = -100.0f;
+	TSet<FName> MissingEnemyAnimations;
+	bool bUsingSkeletalEnemyMesh = false;
+};
