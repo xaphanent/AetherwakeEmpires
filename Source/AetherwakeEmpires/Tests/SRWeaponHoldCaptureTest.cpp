@@ -2317,7 +2317,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			// (Pistol_Idle, Pistol_Run/Sprint, Pistol_Walk, Pistol_Backpedal, cover).
 			// The left palm sits on the pistol box in the wrap (gap 0 cm); the long-gun palm axis
 			// gap does not apply to a pistol held at the grip.
-		const bool bWalkTwoHand = bWalkHandSampled && WalkLeftOffMin < 8.0f && WalkFingerCurl < 0.75f;
+			const bool bWalkTwoHand = bWalkHandSampled && WalkLeftOffMin < 8.0f && WalkFingerCurl < 0.75f;
 			const bool bRunTwoHand = bRunHandSampled && RunLeftOffMin < 8.0f && RunFingerCurl < 0.75f;
 			Check(bWalkTwoHand && bRunTwoHand,
 				TEXT("Pistol walk and run keep both hands on the grip in the Weaver hold"),
