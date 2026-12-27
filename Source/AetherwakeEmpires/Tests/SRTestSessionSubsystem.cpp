@@ -44,6 +44,7 @@
 #include "Tests/SRStationWalkTest.h"
 #include "Tests/SRTestMarineCharacter.h"
 #include "Tests/SRUtilitySelfTest.h"
+#include "Tests/SRFactionCombatTest.h"
 #include "Tests/SRReactorFitCaptureTest.h"
 #include "Tests/SRWeaponBenchTest.h"
 #include "Tests/SRWeaponHoldCaptureTest.h"
@@ -113,7 +114,8 @@ namespace
 			TEXT("SRStationCoverNetObserver"),
 			TEXT("SRProjectileWeapon"),
 			TEXT("SRPlasmaWeapon"),
-			TEXT("SRUtilitySelfTest")
+			TEXT("SRUtilitySelfTest"),
+			TEXT("SRFactionCombatTest")
 		};
 		for (const TCHAR* Flag : Flags)
 		{
@@ -364,6 +366,10 @@ void USRTestSessionSubsystem::SpawnServerHarness(UWorld& World)
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRUtilitySelfTest")))
 	{
 		Spawn(ASRUtilitySelfTest::StaticClass(), TEXT("Utility Intelligence self-test harness spawned."));
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SRFactionCombatTest")))
+	{
+		Spawn(ASRFactionCombatTest::StaticClass(), TEXT("Faction combat self-test harness spawned."));
 	}
 }
 
