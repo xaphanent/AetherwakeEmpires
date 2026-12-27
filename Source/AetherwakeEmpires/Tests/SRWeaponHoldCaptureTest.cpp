@@ -150,9 +150,14 @@ void ASRWeaponHoldCaptureTest::UpdateCamera()
 		const FVector Forward = Marine->GetActorForwardVector().GetSafeNormal2D();
 		const FVector Focus = Marine->GetActorLocation() + FVector(0.0f, 0.0f, -4.0f);
 		// Heavy armor is taller and wider: pull the camera back so the full helmet and the
-		// held weapon stay in the frame.
-		const float FrontDistance = ArmorTag == TEXT("Heavy") ? 450.0f : 350.0f;
-		SetupCamera(Focus, Forward * FrontDistance + FVector(0.0f, 0.0f, 48.0f), 55.0f);
+		// held weapon stay in the frame. The Heavy pistol holds across the chest plate, so
+		// offset the front camera slightly toward the weapon-hand side to show the right hand
+		// and pistol from the front without going around to the side.
+		const bool bHeavyPistol = ArmorTag == TEXT("Heavy") && FamilyName == TEXT("Pistol");
+		const FVector Right = Marine->GetActorRightVector().GetSafeNormal2D();
+		const float FrontDistance = bHeavyPistol ? 350.0f : (ArmorTag == TEXT("Heavy") ? 450.0f : 350.0f);
+		const float SideOffset = bHeavyPistol ? 200.0f : 0.0f;
+		SetupCamera(Focus, Forward * FrontDistance + Right * SideOffset + FVector(0.0f, 0.0f, 48.0f), 55.0f);
 		return;
 	}
 	// Right-side view of the idle hold, from the weapon-hand side, so the hands on the
