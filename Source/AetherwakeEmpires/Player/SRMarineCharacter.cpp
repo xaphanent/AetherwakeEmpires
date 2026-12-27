@@ -1,12 +1,13 @@
 #include "Player/SRMarineCharacter.h"
 
 #include "AI/SRDifficulty.h"
+#include "AI/SREnemyCharacter.h"
 #include "Animation/AnimEnums.h"
-#include "Animation/SRArmIK.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimSingleNodeInstance.h"
+#include "Animation/SRArmIK.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
@@ -58,7 +59,7 @@
 void USRMarineSkeletalMeshComponent::FinalizeBoneTransform()
 {
 	// Keep the arm bone lengths and joint angles natural after each body clip evaluation.
-	SRArmIK::ApplyToPose(this, nullptr);
+	SRArmIK::ApplyToPose(this);
 	Super::FinalizeBoneTransform();
 }
 

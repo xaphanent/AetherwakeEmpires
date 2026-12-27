@@ -479,19 +479,18 @@ void ASRCoverStanceCheck::Tick(float DeltaSeconds)
 		Check(!Marine->IsA<ASRTestMarineCharacter>(), TEXT("Marine runs in normal play on the cover test map"),
 			FString::Printf(TEXT("pawn=%s weapon=%s cam=%s fov=%.0f"), *Marine->GetName(), *Marine->GetEquippedWeapon()->GetName(),
 				*Marine->GetCameraLocation().ToCompactString(), Marine->GetCameraFov()));
+		bool bAllCoversFound = true;
 		for (int32 Index = 0; Index < 3; ++Index)
 		{
 			Covers[Index] = FindCover(CoverLabels[Index]);
-		}
-		for (int32 Index = 0; Index < 3; ++Index)
-		{
 			const ASRCoverActor* Cover = Covers[Index].Get();
+			bAllCoversFound &= Cover != nullptr;
 			Check(Cover != nullptr, FString::Printf(TEXT("%s exists on the map"), CoverLabels[Index]),
 				Cover ? FString::Printf(TEXT("origin=(%.0f,%.0f,%.0f) height=%.0f halfWidth=%.0f depth=%.0f type=%d normal=(%.0f,%.0f)"), Cover->GetCoverOrigin().X,
 					Cover->GetCoverOrigin().Y, Cover->GetCoverOrigin().Z, Cover->CoverHeight, Cover->CoverHalfWidth, Cover->CoverDepth,
 					static_cast<int32>(Cover->GetCoverType()), Cover->GetCoverNormal().X, Cover->GetCoverNormal().Y) : TEXT("missing"));
 		}
-		if (!Covers[0].IsValid() || !Covers[1].IsValid() || !Covers[2].IsValid())
+		if (!bAllCoversFound)
 		{
 			Finish();
 			return;
