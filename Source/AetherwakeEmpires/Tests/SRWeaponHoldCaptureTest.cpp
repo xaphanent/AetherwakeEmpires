@@ -62,9 +62,11 @@
 static constexpr int32 MaxTallLeanAttempts = 2;
 static constexpr float TallLeanAttemptTime = 0.8f;
 static constexpr float TallLeanRetryPause = 0.12f;
-// The pistol reference hold needs extra time after Idle or Sprint activates so both arm chains
-// finish blending before the frame is taken and the hold is measured.
-static constexpr float PistolReferenceHoldSettleSeconds = 0.30f;
+// Reference holds (Pistol, Shotgun and Sniper) need extra time after Idle or Sprint activates
+// so both arm chains finish blending before the frame is taken and the hold is measured. Cap
+// the wait so a missing pose cannot stall the capture.
+static constexpr float ReferenceHoldSettleSeconds = 0.30f;
+static constexpr float ReferenceHoldSettleMaxSeconds = 1.0f;
 // Fresh ticks plus this much time with the pose active before the idle and sprint checks sample
 // the reference holds, so a slow frame cannot measure an arm blend on its first tick.
 static constexpr float ReferenceCheckSettleSeconds = 0.12f;
@@ -2052,10 +2054,10 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	const bool bRunSettled = LocomotionRunTicks >= 2 && LocomotionRunStateTime >= 0.12f;
 
 	// Idle and Sprint reference holds wait for the same settled window as Walk and Run:
-	// fresh ticks plus 0.12 s once the target pose is active. The pistol waits longer so its
-	// arm pose finishes blending before the frame and reference-hold check run.
-	const float HoldSettleSeconds = Case.Family == ESRWeaponFamily::Pistol
-		? PistolReferenceHoldSettleSeconds : 0.12f;
+	// fresh ticks plus 0.12 s once the target pose is active. Reference-hold families wait
+	// longer so the arm pose finishes blending before the frame and check run.
+	const bool bReferenceHoldFamily = HasReferenceHold(Case.Family);
+	const float HoldSettleSeconds = bReferenceHoldFamily ? ReferenceHoldSettleSeconds : 0.12f;
 	const bool bIdleHoldTick = Phase == EPhase::IdleSettle && CurrentWeapon && Anim && Marine.IsValid()
 		&& Anim->GetCurrentPose() == ESRWeaponHeldPose::Idle && IsBodyStateActive(TEXT("Idle"));
 	IdleHoldTicks = bIdleHoldTick ? IdleHoldTicks + 1 : 0;
@@ -2080,6 +2082,8 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	SprintCheckTicks = bSprintCheckTick ? SprintCheckTicks + 1 : 0;
 	SprintCheckStateTime = SprintCheckTicks > 1 ? SprintCheckStateTime + DeltaSeconds : 0.0f;
 	const bool bSprintCheckSettled = SprintCheckTicks > 2 && SprintCheckStateTime >= ReferenceCheckSettleSeconds;
+	const bool bReferenceSettleTimedOut = bReferenceHoldFamily
+		&& PhaseTime >= ReferenceHoldSettleMaxSeconds;
 
 	if (CurrentWeapon && Anim)
 	{
@@ -2210,7 +2214,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	{
 	case EPhase::IdleSettle:
 	{
-		if (PhaseTime < PhaseDuration || !bIdleHoldSettled)
+		if (PhaseTime < PhaseDuration || (!bIdleHoldSettled && !bReferenceSettleTimedOut))
 		{
 			break;
 		}
@@ -2227,7 +2231,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	case EPhase::IdleFrontShotWait:
 	case EPhase::IdleShotWait:
 	{
-		if (!ShotFinished() || PhaseTime < 0.12f || !bIdleCheckSettled)
+		if (!ShotFinished() || PhaseTime < 0.12f || (!bIdleCheckSettled && !bReferenceSettleTimedOut))
 		{
 			break;
 		}
@@ -2459,7 +2463,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		// Take the sprint frame once the sprint pose shows, then finish the checks in the
 		// shot wait while the sprint keys stay held.
 		const bool bSprintPoseShown = Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::LocomotionSprint;
-		if (PhaseTime >= PhaseDuration && ((bSprintPoseShown && bSprintHoldSettled) || PhaseTime >= 1.0f))
+		if (PhaseTime >= PhaseDuration && ((bSprintPoseShown && bSprintHoldSettled) || bReferenceSettleTimedOut || PhaseTime >= 1.0f))
 		{
 			BeginPhase(EPhase::SprintShotWait, 0.25f, false);
 			RequestShot(FString::Printf(TEXT("WeaponHold_%s_%s_Sprint.png"), *ArmorTag, *FamilyName));
@@ -2470,7 +2474,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	case EPhase::SprintShotWait:
 	{
 		// Wait for the screenshot request to finish and for the sprint PNG to be fully on disk.
-		if (!ShotFinished() || PhaseTime < 0.08f || !bSprintCheckSettled)
+		if (!ShotFinished() || PhaseTime < 0.08f || (!bSprintCheckSettled && !bReferenceSettleTimedOut))
 		{
 			break;
 		}

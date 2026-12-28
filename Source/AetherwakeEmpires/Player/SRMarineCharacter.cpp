@@ -2100,14 +2100,21 @@ void ASRMarineCharacter::Input_SpawnEnemy(const FInputActionValue& Value)
 	}
 	if (ASRGameMode* GameMode = Cast<ASRGameMode>(World->GetAuthGameMode()))
 	{
+		constexpr int32 MaxSpawnBurstEnemies = 10;
+		SpawnSequenceEnemies.RemoveAll([](const TWeakObjectPtr<ASREnemyCharacter>& Entry) { return !Entry.IsValid(); });
+		if (SpawnSequenceEnemies.Num() >= MaxSpawnBurstEnemies)
+		{
+			return;
+		}
 		if (ASREnemyCharacter* Enemy = GameMode->SpawnEnemyNear(this))
 		{
-			SpawnSequenceEnemies.RemoveAll([](const TWeakObjectPtr<ASREnemyCharacter>& Entry) { return !Entry.IsValid(); });
 			SpawnSequenceEnemies.Add(Enemy);
-			// Station spawn burst: hold every enemy of this burst from firing until 2.5 s after
-			// the latest T press, so the full ten-enemy set can spawn at a normal key pace
-			// before any of them shoots. Damage stays enabled and the Marine stays damageable;
-			// this only holds the first shot.
+			// Station spawn burst: at most ten enemies per T-key burst. Each press while the
+			// burst is below ten adds one enemy and holds every enemy of the burst from firing
+			// until 2.5 s after the latest T press, so the full ten-enemy set can spawn at a
+			// normal key pace before any of them shoots. Presses after ten are ignored: they add
+			// no enemy and do not extend the first-shot hold. Damage stays enabled and the
+			// Marine stays damageable; this only holds the first shot.
 			for (const TWeakObjectPtr<ASREnemyCharacter>& Entry : SpawnSequenceEnemies)
 			{
 				if (ASREnemyCharacter* BurstEnemy = Entry.Get())
@@ -2482,13 +2489,8 @@ bool ASRMarineCharacter::IsTallCoverFiringBlocked() const
 	{
 		return false;
 	}
-	// The raised standing hold at medium cover aims over the rim: the weapon clears the rim by
-	// the rim clearance rule, so fire is open without a lean.
-	if (IsRaisedCoverStanding())
-	{
-		return false;
-	}
-	// Leaning out past the edge clears the slab so the Marine can fire around the side.
+	// High cover never allows gunfire over the top, even in the raised standing hold.
+	// Leaning out past the side edge is the only way to fire from high cover.
 	return FMath::Abs(CoverComponent->GetLeanAmount()) < 0.6f;
 }
 
