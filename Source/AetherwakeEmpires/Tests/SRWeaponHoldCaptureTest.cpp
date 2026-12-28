@@ -67,6 +67,9 @@ static constexpr float TallLeanRetryPause = 0.12f;
 // the wait so a missing pose cannot stall the capture.
 static constexpr float ReferenceHoldSettleSeconds = 0.30f;
 static constexpr float ReferenceHoldSettleMaxSeconds = 1.0f;
+// Bound the idle settle and idle check gates for every family: a real idle hold failure must
+// reach the checks and fail rather than wait for the run timeout.
+static constexpr float IdleHoldFallbackSeconds = 1.0f;
 // Fresh ticks plus this much time with the pose active before the idle and sprint checks sample
 // the reference holds, so a slow frame cannot measure an arm blend on its first tick.
 static constexpr float ReferenceCheckSettleSeconds = 0.12f;
@@ -2084,6 +2087,9 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	const bool bSprintCheckSettled = SprintCheckTicks > 2 && SprintCheckStateTime >= ReferenceCheckSettleSeconds;
 	const bool bReferenceSettleTimedOut = bReferenceHoldFamily
 		&& PhaseTime >= ReferenceHoldSettleMaxSeconds;
+	const bool bIdleGateFallback = (Phase == EPhase::IdleSettle || Phase == EPhase::IdleShotWait
+		|| Phase == EPhase::IdleFrontShotWait || Phase == EPhase::IdleSideShotWait)
+		&& PhaseTime >= IdleHoldFallbackSeconds;
 
 	if (CurrentWeapon && Anim)
 	{
@@ -2214,7 +2220,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	{
 	case EPhase::IdleSettle:
 	{
-		if (PhaseTime < PhaseDuration || (!bIdleHoldSettled && !bReferenceSettleTimedOut))
+		if (PhaseTime < PhaseDuration || (!bIdleHoldSettled && !bIdleGateFallback))
 		{
 			break;
 		}
@@ -2231,7 +2237,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	case EPhase::IdleFrontShotWait:
 	case EPhase::IdleShotWait:
 	{
-		if (!ShotFinished() || PhaseTime < 0.12f || (!bIdleCheckSettled && !bReferenceSettleTimedOut))
+		if (!ShotFinished() || PhaseTime < 0.12f || (!bIdleCheckSettled && !bIdleGateFallback))
 		{
 			break;
 		}
@@ -2260,6 +2266,10 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			&& Anim->GetCurrentPoseName() == ExpectedName;
 		const bool bIdleBodyOk = IsBodyStateActive(TEXT("Idle"));
 		const float IdlePoseDelta = bBodyPoseSampled ? FVector::Dist(BodyPoseStart, BodyBoneSignature()) : 0.0f;
+		Check(bIdlePoseOk, FString::Printf(TEXT("%s idle hold pose is active"), *FamilyName),
+			FString::Printf(TEXT("pose=%s expected=%s body=%s idleHoldTicks=%d idleHoldTime=%.3f idleCheckTicks=%d idleCheckTime=%.3f"),
+				Anim ? *Anim->GetCurrentPoseName() : TEXT("none"), *ExpectedName, *BodyAnimationDetail(TEXT("Idle")),
+				IdleHoldTicks, IdleHoldStateTime, IdleCheckTicks, IdleCheckStateTime));
 		Check(bIdleBodyOk && IdlePoseDelta > 0.01f,
 			FString::Printf(TEXT("%s idle body animation plays"), *FamilyName),
 			FString::Printf(TEXT("boneDelta=%.3f %s"), IdlePoseDelta, *BodyAnimationDetail(TEXT("Idle"))));
