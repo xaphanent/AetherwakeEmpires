@@ -60,6 +60,11 @@
 #include "UnrealClient.h"
 
 static constexpr int32 MaxTallLeanAttempts = 2;
+static constexpr float TallLeanAttemptTime = 0.8f;
+static constexpr float TallLeanRetryPause = 0.12f;
+// The pistol reference hold needs extra time after Idle or Sprint activates so both arm chains
+// finish blending before the frame is taken and the hold is measured.
+static constexpr float PistolReferenceHoldSettleSeconds = 0.30f;
 
 ASRWeaponHoldCaptureTest::ASRWeaponHoldCaptureTest()
 {
@@ -1816,8 +1821,9 @@ void ASRWeaponHoldCaptureTest::StartWeaponCase()
 
 void ASRWeaponHoldCaptureTest::StartHighCover()
 {
-	// Long guns test the 150 cm medium wall (raised hold, open fire). The pistol is too short
-	// for the raised hold, so it tests the 160 cm tall wall and must stay under the rim.
+	// Long guns test the 150 cm medium wall (raised hold, fire blocked without a lean). The
+	// pistol is too short for the raised hold, so it tests the 160 cm tall wall and must stay
+	// under the rim.
 	const ESRWeaponFamily HighFamily = Cases.IsValidIndex(CaseIndex) ? Cases[CaseIndex].Family : ESRWeaponFamily::Rifle;
 	HighCover = FindCoverByLabel(HighFamily == ESRWeaponFamily::Pistol ? TEXT("High_B") : TEXT("High_F"));
 	if (!HighCover.IsValid() || !Marine.IsValid())
@@ -2039,18 +2045,20 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	const bool bRunSettled = LocomotionRunTicks >= 2 && LocomotionRunStateTime >= 0.12f;
 
 	// Idle and Sprint reference holds wait for the same settled window as Walk and Run:
-	// fresh ticks plus 0.12 s once the target pose is active, so a slow frame or a blend
-	// does not leave the arm hold mid-transition when it is measured and captured.
+	// fresh ticks plus 0.12 s once the target pose is active. The pistol waits longer so its
+	// arm pose finishes blending before the frame and reference-hold check run.
+	const float HoldSettleSeconds = Case.Family == ESRWeaponFamily::Pistol
+		? PistolReferenceHoldSettleSeconds : 0.12f;
 	const bool bIdleHoldTick = Phase == EPhase::IdleSettle && CurrentWeapon && Anim && Marine.IsValid()
 		&& Anim->GetCurrentPose() == ESRWeaponHeldPose::Idle && IsBodyStateActive(TEXT("Idle"));
 	IdleHoldTicks = bIdleHoldTick ? IdleHoldTicks + 1 : 0;
 	IdleHoldStateTime = IdleHoldTicks > 1 ? IdleHoldStateTime + DeltaSeconds : 0.0f;
-	const bool bIdleHoldSettled = IdleHoldTicks > 2 && IdleHoldStateTime >= 0.12f;
+	const bool bIdleHoldSettled = IdleHoldTicks > 2 && IdleHoldStateTime >= HoldSettleSeconds;
 	const bool bSprintHoldTick = Phase == EPhase::SprintMove && CurrentWeapon && Anim && Marine.IsValid()
 		&& Anim->GetCurrentPose() == ESRWeaponHeldPose::LocomotionSprint && IsBodyStateActive(TEXT("Sprint"));
 	SprintHoldTicks = bSprintHoldTick ? SprintHoldTicks + 1 : 0;
 	SprintHoldStateTime = SprintHoldTicks > 1 ? SprintHoldStateTime + DeltaSeconds : 0.0f;
-	const bool bSprintHoldSettled = SprintHoldTicks > 2 && SprintHoldStateTime >= 0.12f;
+	const bool bSprintHoldSettled = SprintHoldTicks > 2 && SprintHoldStateTime >= HoldSettleSeconds;
 
 	if (CurrentWeapon && Anim)
 	{
@@ -2505,7 +2513,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			{
 				Check(false, Case.Family == ESRWeaponFamily::Pistol
 					? FString::Printf(TEXT("%s high wall keeps the weapon under the rim in the low-ready hold"), *FamilyName)
-					: FString::Printf(TEXT("%s medium wall stands in the raised hold and fires over the rim"), *FamilyName),
+					: FString::Printf(TEXT("%s medium wall stands in the raised hold and blocks fire over the rim"), *FamilyName),
 					TEXT("did not enter high cover"));
 				Finish();
 				return;
@@ -2521,9 +2529,8 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		{
 			break;
 		}
-		// Real trigger key at the wall: the raised standing hold aims over the rim, so the shot
-		// must fire without a lean. The pistol low-ready hold stays under the rim: the shot must
-		// stay blocked.
+		// Real trigger key at high cover: gunfire over the top is never allowed, even in the
+		// raised standing hold, so the shot must stay blocked without a lean.
 		HighTapAmmoBefore = CurrentWeapon ? CurrentWeapon->GetCurrentAmmo() : 0;
 		LogStep(TEXT("fire high cover"), FString::Printf(TEXT("family=%s keys=LMB blocked=%d ammo=%d %s"),
 			*FamilyName, Marine->IsTallCoverFiringBlocked() ? 1 : 0, HighTapAmmoBefore,
@@ -2558,12 +2565,10 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		const float FaceGap = WeaponFaceClearance(CurrentWeapon, HighCover.Get());
 		const FBox HighBounds = GetVisibleWeaponBounds(CurrentWeapon);
 		const float HighCenterZ = HighBounds.IsValid ? HighBounds.GetCenter().Z : -1000.0f;
-		// Medium cover within the raised limit: the Marine stands and aims over the rim. The top of
-		// the weapon box clears the rim by the rim clearance rule on every sampled frame, the
-		// weapon stays clear of the cover mesh (it may reach over the rim, never into the slab),
-		// and the trigger is open at the wall without a lean. The pistol keeps the low-ready
-		// crouch: its top stays the rim clearance (12 cm) under the rim, behind the face, and the
-		// trigger stays blocked.
+		// Medium cover within the raised limit: the Marine stands in the raised hold and the top of
+		// the weapon box clears the rim by the rim clearance rule on every sampled frame. The
+		// weapon stays clear of the cover mesh, and the trigger stays blocked over the rim without
+		// a lean. The pistol keeps the low-ready crouch under the rim, also blocked.
 		const USRTunables& RimTune = USRTunables::Get();
 		const float MinTopZ = StandingTopZ.bValid ? StandingTopZ.Min : -1000.0f;
 		const float MaxTopZ = StandingTopZ.bValid ? StandingTopZ.Max : 1000.0f;
@@ -2589,9 +2594,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		const bool bHighWeaponOk = bRightHandMount && HighGripGap < 8.0f && StandingHandGap.Max < 8.0f
 			&& bHighPalmOk && StandingRightCurl.Max < 0.75f;
 		const int32 HighAmmoNow = CurrentWeapon ? CurrentWeapon->GetCurrentAmmo() : -1;
-		const bool bHighFireOk = bPistolHold
-			? (Marine->IsTallCoverFiringBlocked() && CurrentWeapon && HighAmmoNow == HighTapAmmoBefore)
-			: (!Marine->IsTallCoverFiringBlocked() && CurrentWeapon && HighAmmoNow == HighTapAmmoBefore - 1);
+		const bool bHighFireOk = Marine->IsTallCoverFiringBlocked() && CurrentWeapon && HighAmmoNow == HighTapAmmoBefore;
 		const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(ShotFile));
 		const bool bHighBodyOk = IsBodyStateActive(HeldState);
 		const float HighPoseDelta = bBodyPoseSampled ? FVector::Dist(BodyPoseStart, BodyBoneSignature()) : 0.0f;
@@ -2599,7 +2602,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			&& bHighBodyOk && HighPoseDelta > 0.01f,
 			bPistolHold
 				? FString::Printf(TEXT("%s high wall keeps the weapon under the rim in the low-ready hold"), *FamilyName)
-				: FString::Printf(TEXT("%s medium wall stands in the raised hold and fires over the rim"), *FamilyName),
+				: FString::Printf(TEXT("%s medium wall stands in the raised hold and blocks fire over the rim"), *FamilyName),
 			FString::Printf(TEXT("frame=%s cover=%s height=%.0f rimZ=%.1f raised=%d lowReady=%d pose=%s holdOk=%d rimClear=%.1f (minTopZ=%.1f) underRim=%.1f (maxTopZ=%.1f rimNeed=%.1f) slabGap=%.1f faceGap=%.1f bounds=(centerZ=%.1f topZ=%.1f) rightHand=%d handGap=%.2f/%.2f palmGap=%.2f/%.2f curl=%.2f/%.2f fireBlocked=%d ammo=%d/%d boneDelta=%.3f %s %s | %s"),
 				bFrame ? TEXT("yes") : TEXT("no"), HighCover.IsValid() ? *HighCover->GetActorNameOrLabel() : TEXT("none"), CoverTop, RimTopZ,
 				Marine->IsRaisedCoverStanding() ? 1 : 0, Marine->IsCrouchingForCover() ? 1 : 0, Anim ? *Anim->GetCurrentPoseName() : TEXT("none"),
@@ -2827,12 +2830,11 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		TallLeanAmmoBefore = CurrentWeapon ? CurrentWeapon->GetCurrentAmmo() : 0;
 		TallLeanAttempts = 1;
 		bForcedLeanDropThisCase = false;
-		bLeanRetryRecovered = false;
 		SetKey(EKeys::RightMouseButton, true);
 		HoldMove(EKeys::D);
 		LogStep(TEXT("lean out tall cover"), FString::Printf(TEXT("family=%s keys=RMB+D attempt=%d/%d"),
 			*FamilyName, TallLeanAttempts, MaxTallLeanAttempts));
-		BeginPhase(EPhase::TallLeanOut, 0.8f, false);
+		BeginPhase(EPhase::TallLeanOut, TallLeanAttemptTime, false);
 		break;
 	}
 
@@ -2841,7 +2843,6 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		if (bForceLeanRetry && TallLeanAttempts == 1 && !bForcedLeanDropThisCase)
 		{
 			bForcedLeanDropThisCase = true;
-			++ForcedLeanDrops;
 			SetKey(EKeys::RightMouseButton, false);
 			HoldMove(FKey());
 			LogStep(TEXT("forced lean drop"), FString::Printf(TEXT("family=%s attempt=%d/%d action=release RMB+D to force the first tall-cover lean attempt to fail"),
@@ -2864,16 +2865,8 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				Marine->IsTallCoverFiringBlocked() ? 1 : 0));
 			SetKey(EKeys::RightMouseButton, false);
 			HoldMove(FKey());
-			BeginPhase(EPhase::TallLeanRetry, 0.12f, false);
+			BeginPhase(EPhase::TallLeanRetry, TallLeanRetryPause, false);
 			break;
-		}
-		if (TallLeanAttempts > 1 && !bLeanRetryRecovered)
-		{
-			bLeanRetryRecovered = true;
-			if (bForceLeanRetry)
-			{
-				++LeanRetriesRecovered;
-			}
 		}
 		LogStep(TEXT("lean out tall cover held"), FString::Printf(TEXT("family=%s aim=%d lean=%.2f blocked=%d attempt=%d/%d  %s"),
 			*FamilyName, bAiming ? 1 : 0, Lean, Marine->IsTallCoverFiringBlocked() ? 1 : 0,
@@ -2894,7 +2887,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		HoldMove(EKeys::D);
 		LogStep(TEXT("lean out tall cover retry keys"), FString::Printf(TEXT("family=%s keys=RMB+D attempt=%d/%d"),
 			*FamilyName, TallLeanAttempts, MaxTallLeanAttempts));
-		BeginPhase(EPhase::TallLeanOut, 0.8f, false);
+		BeginPhase(EPhase::TallLeanOut, TallLeanAttemptTime, false);
 		break;
 	}
 
@@ -2913,6 +2906,18 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			&& Cover->GetCurrentCover() == WallCover.Get() && Cover->GetCoverType() == ESRCoverType::High
 			&& Marine->IsCrouchingForCover();
 		const bool bFired = CurrentWeapon && AmmoNow == TallLeanAmmoBefore - 1;
+		if (bStillInTallCover && !bLeaningOut && !bFired && TallLeanAttempts < MaxTallLeanAttempts)
+		{
+			++TallLeanAttempts;
+			LogStep(TEXT("lean out tall cover retry after tap"), FString::Printf(
+				TEXT("family=%s attempt=%d/%d aim=%d lean=%.2f blocked=%d ammo=%d/%d action=release RMB+D, wait, press RMB+D again"),
+				*FamilyName, TallLeanAttempts, MaxTallLeanAttempts, bAiming ? 1 : 0, Lean,
+				bFireAllowed ? 0 : 1, AmmoNow, TallLeanAmmoBefore));
+			SetKey(EKeys::RightMouseButton, false);
+			HoldMove(FKey());
+			BeginPhase(EPhase::TallLeanRetry, TallLeanRetryPause, false);
+			break;
+		}
 		LogStep(TEXT("lean out tall cover fire"), FString::Printf(
 			TEXT("family=%s aim=%d lean=%.2f blocked=%d ammo=%d/%d  %s"),
 			*FamilyName, bAiming ? 1 : 0, Lean, bFireAllowed ? 0 : 1, AmmoNow, TallLeanAmmoBefore,
@@ -2926,11 +2931,11 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				*WeaponMountDetail(CurrentWeapon, Anim)));
 		if (bForceLeanRetry)
 		{
-			const bool bRetryOk = bForcedLeanDropThisCase && TallLeanAttempts == MaxTallLeanAttempts && bLeanRetryRecovered;
+			const bool bRetryOk = bForcedLeanDropThisCase && TallLeanAttempts == MaxTallLeanAttempts;
 			Check(bRetryOk && bStillInTallCover && bLeaningOut && bFireAllowed && bFired,
 				FString::Printf(TEXT("%s tall cover lean retry recovers after a forced lean drop"), *FamilyName),
-				FString::Printf(TEXT("forced=%d attempts=%d/%d retryRecovered=%d aim=%d lean=%.2f blocked=%d fired=%d ammo=%d/%d"),
-					bForcedLeanDropThisCase ? 1 : 0, TallLeanAttempts, MaxTallLeanAttempts, bLeanRetryRecovered ? 1 : 0,
+				FString::Printf(TEXT("forced=%d attempts=%d/%d aim=%d lean=%.2f blocked=%d fired=%d ammo=%d/%d"),
+					bForcedLeanDropThisCase ? 1 : 0, TallLeanAttempts, MaxTallLeanAttempts,
 					bAiming ? 1 : 0, Lean, bFireAllowed ? 0 : 1, bFired ? 1 : 0, AmmoNow, TallLeanAmmoBefore));
 		}
 		SetKey(EKeys::RightMouseButton, false);

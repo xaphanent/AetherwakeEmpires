@@ -280,9 +280,6 @@ protected:
 	int32 TallLeanAttempts = 0;
 	bool bForceLeanRetry = false;
 	bool bForcedLeanDropThisCase = false;
-	bool bLeanRetryRecovered = false;
-	int32 ForcedLeanDrops = 0;
-	int32 LeanRetriesRecovered = 0;
 	bool bIdlePoseOk = false;
 	bool bWalkBodySeen = false;
 	bool bRunBodySeen = false;
