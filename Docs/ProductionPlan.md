@@ -1149,7 +1149,7 @@ the stock rear face in the clips and 10.4 cm in the current hold, and the MiniBo
 hand is 23.6-37.1 cm ahead in the clips and 23.6 cm in the hold and station frames. The
 latest hold reruns are **PASS (161 checks, 0 failed)** on Light, Medium and Heavy; the
 latest station reruns are **PASS (24 checks, 0 failed)** for normal station play and
-**PASS (35 checks, 0 failed)** for the enemy spawn pass (10 of 10 spawned, Boss spawned;
+**PASS (38 checks, 0 failed)** for the enemy spawn pass (10 of 10 spawned, Boss spawned;
 details in the station note below). The clip and hold reruns refreshed the Boss frames:
 `WeaponClip_EnemyBoss_*.png` (five clips), `EnemyHold_AlienRobot_Boss.png` / `_Side.png`
 and `EnemyHands_AlienRobot_Boss_Front.png` / `_Side.png`. The latest station enemy run
@@ -1403,11 +1403,13 @@ from the first press to the last release). The
 spawn burst holds every enemy of the burst with `DelayAttack(2.5f)` from the latest T
 press, so each T-spawned enemy waits 2.5 s before its first shot; all ten enemies spawn and
 the Boss appears before any enemy fires. The test adds no attack hold or damage aid during
-the presses or the spawn check. The spawn check requires 10
+the presses or the spawn check. The spawn and full-health check requires 10
 spawned enemies, 10 of 10 archetypes, the Boss, a live Marine and full Marine health
 (`spawned=10 presses=10 archetypes=10/10 boss=1 marineAlive=1 marineHealth=200`). The
-check also proves the Marine takes normal damage after the delay (`delay=2.64 s
-spawnHealth=200 health=140 damage=60 marineAlive=1`, at least 5 hits of 12 after armor).
+delayed-damage check proves the Marine takes damage only after the 2.5 s first-shot delay
+(`delay=2.52 s spawnHealth=200 health=140 damage=60 marineAlive=1`), and the normal-hit
+check proves the damage is at least 5 normal hits of 12 after armor (`smallestHit=12
+hitsAtLeast=5.0 armorResist=0.20`).
 The test waits 0.5 s for the last spawn, and no damage aid runs during the spawn sequence
 or the spawn check. The capture aid (spawned enemies hold fire) starts after the damage
 check, for the hand frames: the run saved 20 of 20 frames for the 10 spawned enemies.
