@@ -1397,8 +1397,9 @@ failed)**. Cause of the earlier failure: each T press spawned an armed enemy 350
 with a clear line to the Marine, and the nine enemies spawned before the tenth press fired
 immediately (15 damage every 0.45 s), so the Marine died before press 10. The dead
 Marine's `Input_SpawnEnemy` returns early, so the Boss did not spawn. Fix in the T-key
-spawn sequence: the Marine stays damageable, and the ten T presses run back to back at the
-normal key pace (0.03 s release, 0.07 s between presses: 1.8 s for the ten presses). The
+spawn sequence: the Marine stays damageable, and the ten T presses run at the normal key
+pace (each T press is held for 0.03 s, then waits 0.07 s before the next press: about 1 s
+from the first press to the last release). The
 spawn burst holds every enemy of the burst with `DelayAttack(2.5f)` from the latest T
 press, so each T-spawned enemy waits 2.5 s before its first shot; all ten enemies spawn and
 the Boss appears before any enemy fires. The test adds no attack hold or damage aid during
