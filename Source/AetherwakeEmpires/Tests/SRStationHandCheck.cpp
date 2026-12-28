@@ -1109,6 +1109,19 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 				TEXT("Marine stays alive and undamaged during the near-cover burst"),
 				FString::Printf(TEXT("health=%.0f spawnHealth=%.0f marineAlive=%d"),
 					Health, NearCoverHealth, bMarineAlive ? 1 : 0));
+			int32 BurstFired = 0;
+			for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : Enemies)
+			{
+				const ASREnemyCharacter* Enemy = EnemyPtr.Get();
+				if (Enemy && Enemy->GetShotsFired() > 0)
+				{
+					++BurstFired;
+				}
+			}
+			Check(Enemies.Num() == SpawnPresses && BurstFired == 0,
+				TEXT("ten near-cover T-spawned enemies hold fire during the burst"),
+				FString::Printf(TEXT("enemies=%d firedDuringBurst=%d burstTime=%.2f s"),
+					Enemies.Num(), BurstFired, TotalTime - EnemyLastPressTime));
 			NearCoverFired.Init(0, Enemies.Num());
 			NearCoverFiredCount = 0;
 			NearCoverFirstShotDelay = 0.0f;
