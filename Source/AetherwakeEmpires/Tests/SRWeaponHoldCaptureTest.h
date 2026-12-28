@@ -286,6 +286,9 @@ protected:
 	int32 TallLeanAttempts = 0;
 	bool bForceLeanRetry = false;
 	bool bForcedLeanDropThisCase = false;
+	bool bForcePostTapDrop = false;
+	bool bForcedPostTapDropThisCase = false;
+	bool bPostTapTapSent = false;
 	bool bIdlePoseOk = false;
 	bool bWalkBodySeen = false;
 	bool bRunBodySeen = false;
