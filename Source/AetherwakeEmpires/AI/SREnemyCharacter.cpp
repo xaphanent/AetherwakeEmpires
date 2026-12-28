@@ -1647,8 +1647,8 @@ void ASREnemyCharacter::UpdateShooting(float Now)
 	{
 		// Send the wall or cover impact over the existing reliable Marine impact channel so
 		// co-op clients spawn the same impact spark and bullet mark as the host. The enemy
-		// weapon is local to the host and not replicated, so send no weapon pointer and let
-		// the Marine channel use its fallback impact path on every machine.
+		// weapon is local to the host and not replicated, so send no weapon pointer; pass its
+		// muzzle as the tracer start so every machine draws the tracer from the enemy weapon.
 		ASRMarineCharacter* ImpactMarine = Cast<ASRMarineCharacter>(Target);
 		if (!ImpactMarine)
 		{
@@ -1684,7 +1684,8 @@ void ASREnemyCharacter::UpdateShooting(float Now)
 		}
 		if (ImpactMarine)
 		{
-			ImpactMarine->MulticastProjectileImpact(nullptr, Hit.ImpactPoint, Hit.ImpactNormal);
+			const FVector TracerStart = IsValid(EnemyWeapon) ? EnemyWeapon->GetMuzzleLocation() : Eye;
+			ImpactMarine->MulticastProjectileImpact(nullptr, TracerStart, Hit.ImpactPoint, Hit.ImpactNormal);
 		}
 		else
 		{

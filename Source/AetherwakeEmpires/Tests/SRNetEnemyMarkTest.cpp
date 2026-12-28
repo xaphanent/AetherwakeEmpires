@@ -1,0 +1,985 @@
+#include "Tests/SRNetEnemyMarkTest.h"
+
+#include "AI/SRUtilityBrainComponent.h"
+#include "AetherwakeEmpires.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/PrimitiveComponent.h"
+#include "Cover/SRCoverActor.h"
+#include "Cover/SRCoverComponent.h"
+#include "Cover/SRCoverTypes.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/PlatformMisc.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Net/UnrealNetwork.h"
+#include "Player/SRMarineCharacter.h"
+#include "Station/SRStationGenerator.h"
+#include "Tests/SRStationImpactCheck.h"
+#include "Tests/SRTestWeapons.h"
+#include "Weapons/SRImpactEffect.h"
+#include "Weapons/SRWeaponBase.h"
+
+namespace
+{
+	constexpr float MaxBulletMarkDistanceCm = 3.0f;
+	constexpr float HostTimeoutSeconds = 90.0f;
+	constexpr float ClientTimeoutSeconds = 70.0f;
+	constexpr float ClientReadyTimeoutSeconds = 40.0f;
+}
+
+ASRNetEnemyMarkTest::ASRNetEnemyMarkTest()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickInterval = 0.0f;
+	bReplicates = true;
+	bAlwaysRelevant = true;
+	SetReplicates(true);
+}
+
+void ASRNetEnemyMarkTest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(ASRNetEnemyMarkTest, ShotSeq);
+	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedHitPoint);
+	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedHitNormal);
+	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedPlayerHitPoint);
+	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedPlayerHitNormal);
+	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedCoverHitPoint);
+	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedCoverHitNormal);
+	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedClientHitPoint);
+	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedClientHitNormal);
+}
+
+void ASRNetEnemyMarkTest::LogStep(const FString& Step, const FString& Detail)
+{
+	const FString Line = FString::Printf(TEXT("STEP  %5.2fs  %-24s %s"), TotalTime, *Step, *Detail);
+	Results.Add(Line);
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[NetEnemyMarkHost] %s"), *Line);
+}
+
+void ASRNetEnemyMarkTest::Check(bool bCondition, const FString& Step, const FString& Detail)
+{
+	++Checks;
+	if (!bCondition)
+	{
+		++Failures;
+	}
+	const FString Line = FString::Printf(TEXT("%s  %-64s %s"), bCondition ? TEXT("PASS") : TEXT("FAIL"), *Step, *Detail);
+	Results.Add(Line);
+	if (bCondition)
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[NetEnemyMarkHost] %s"), *Line);
+	}
+	else
+	{
+		UE_LOG(LogAetherwakeEmpires, Error, TEXT("[NetEnemyMarkHost] %s"), *Line);
+	}
+}
+
+APlayerController* ASRNetEnemyMarkTest::FindLocalController() const
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return nullptr;
+	}
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* PC = It->Get();
+		if (PC && PC->IsLocalController())
+		{
+			return PC;
+		}
+	}
+	return nullptr;
+}
+
+APlayerController* ASRNetEnemyMarkTest::FindRemoteController() const
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return nullptr;
+	}
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* PC = It->Get();
+		if (PC && !PC->IsLocalController())
+		{
+			return PC;
+		}
+	}
+	return nullptr;
+}
+
+bool ASRNetEnemyMarkTest::TraceLine(const FVector& Start, const FVector& End, const AActor* IgnoreA,
+	ECollisionChannel Channel, FHitResult& OutHit) const
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return false;
+	}
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(SRNetEnemyMarkTrace), true, IgnoreA);
+	return World->LineTraceSingleByChannel(OutHit, Start, End, Channel, Params);
+}
+
+ASRStationImpactTestEnemy* ASRNetEnemyMarkTest::SpawnEnemyAt(const FVector& Location)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return nullptr;
+	}
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ASRStationImpactTestEnemy* NewEnemy = World->SpawnActor<ASRStationImpactTestEnemy>(
+		ASRStationImpactTestEnemy::StaticClass(), Location, FRotator::ZeroRotator, Params);
+	if (!NewEnemy)
+	{
+		return nullptr;
+	}
+	NewEnemy->SetEnemyArchetype(ESREnemyArchetype::AlienTrooper);
+	NewEnemy->BaseAimErrorDegrees = 0.0f;
+	NewEnemy->ApplyDifficultyMode(NewEnemy->GetAppliedDifficulty());
+	NewEnemy->AimErrorDegrees = 0.0f;
+	NewEnemy->FireInterval = 5.0f;
+	NewEnemy->CurrentAmmo = NewEnemy->MagazineSize;
+	NewEnemy->bReloading = false;
+	if (USRUtilityBrainComponent* Brain = NewEnemy->GetUtilityBrain())
+	{
+		Brain->bAutoEvaluate = false;
+		Brain->SetComponentTickEnabled(false);
+	}
+	if (UCharacterMovementComponent* Move = NewEnemy->GetCharacterMovement())
+	{
+		Move->StopMovementImmediately();
+		Move->DisableMovement();
+	}
+	return NewEnemy;
+}
+
+bool ASRNetEnemyMarkTest::FindStationWall(const FVector& Eye, FHitResult& OutHit) const
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return false;
+	}
+	bool bFound = false;
+	float BestDistSq = TNumericLimits<float>::Max();
+	FHitResult BestHit;
+	for (int32 Index = 0; Index < 24; ++Index)
+	{
+		const FVector Direction = FRotator(0.0f, Index * 15.0f, 0.0f).Vector();
+		FHitResult Hit;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(SRNetEnemyMarkWallSearch), true, HostMarine);
+		if (!World->LineTraceSingleByChannel(Hit, Eye, Eye + Direction * 4000.0f, ECC_Visibility, Params))
+		{
+			continue;
+		}
+		UPrimitiveComponent* Component = Hit.GetComponent();
+		AActor* Actor = Hit.GetActor();
+		if (!Component || !Actor || Actor->IsA<APawn>() || Actor->IsA<ASRCoverActor>())
+		{
+			continue;
+		}
+		const bool bWallTag = Component->ComponentTags.Contains(FName(TEXT("CorporateWall")))
+			|| Component->ComponentTags.Contains(FName(TEXT("RustyWall")));
+		if (!bWallTag)
+		{
+			continue;
+		}
+		const float DistSq = FVector::DistSquared(Eye, Hit.ImpactPoint);
+		if (DistSq < BestDistSq)
+		{
+			BestDistSq = DistSq;
+			BestHit = Hit;
+			bFound = true;
+		}
+	}
+	if (bFound)
+	{
+		OutHit = BestHit;
+	}
+	return bFound;
+}
+
+void ASRNetEnemyMarkTest::PublishShot()
+{
+	ShotSeq = 1;
+	ForceNetUpdate();
+	UE_LOG(LogAetherwakeEmpires, Warning,
+		TEXT("[NetEnemyMarkHost] published shot seq=%d point=%s normal=%s t=%.3f"),
+		ShotSeq, *ExpectedHitPoint.ToCompactString(), *ExpectedHitNormal.ToCompactString(),
+		GetWorld() ? GetWorld()->GetTimeSeconds() : -1.0f);
+}
+
+void ASRNetEnemyMarkTest::Finish()
+{
+	if (bFinished)
+	{
+		return;
+	}
+	bFinished = true;
+	const FString Summary = FString::Printf(TEXT("RESULT: %s (%d checks, %d failed)"),
+		Failures == 0 ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
+	Results.Add(Summary);
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[NetEnemyMarkHost] %s"), *Summary);
+	const FString Path = FPaths::ProjectSavedDir() / TEXT("NetEnemyMarkHostReport.txt");
+	FFileHelper::SaveStringToFile(FString::Join(Results, TEXT("\n")) + TEXT("\n"), *Path);
+}
+
+void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (bFinished)
+	{
+		return;
+	}
+	TotalTime += DeltaSeconds;
+	StateTime += DeltaSeconds;
+
+	// Optional simulated latency and packet loss on the host's link to the client.
+	if (!bHostLossApplied && GetNetMode() != NM_Client)
+	{
+		bHostLossApplied = true;
+		int32 HostLossPercent = 0;
+		if (FParse::Value(FCommandLine::Get(), TEXT("SRHostLoss="), HostLossPercent) && HostLossPercent > 0)
+		{
+			if (APlayerController* HostPC = FindLocalController())
+			{
+				HostPC->ConsoleCommand(FString::Printf(TEXT("Net PktLoss=%d"), HostLossPercent));
+				LogStep(TEXT("host link"), FString::Printf(TEXT("packet loss %d percent"), HostLossPercent));
+			}
+		}
+	}
+	if (!bHostLagApplied && GetNetMode() != NM_Client)
+	{
+		bHostLagApplied = true;
+		int32 HostLagMs = 0;
+		if (FParse::Value(FCommandLine::Get(), TEXT("SRHostLag="), HostLagMs) && HostLagMs > 0)
+		{
+			if (APlayerController* HostPC = FindLocalController())
+			{
+				HostPC->ConsoleCommand(FString::Printf(TEXT("Net PktLag=%d"), HostLagMs));
+				HostPC->ConsoleCommand(FString::Printf(TEXT("Net PktLagVariance=%d"), FMath::Max(1, HostLagMs / 4)));
+				LogStep(TEXT("host link"), FString::Printf(TEXT("latency %d ms"), HostLagMs));
+			}
+		}
+	}
+
+	if (TotalTime > HostTimeoutSeconds)
+	{
+		Check(false, TEXT("host enemy mark check finishes in time"), TEXT("timeout"));
+		if (ShotSeq == 0)
+		{
+			PublishShot();
+		}
+		Finish();
+		return;
+	}
+
+	switch (State)
+	{
+	case 0: // Wait for both player pawns, then give the client time to rebuild its station.
+	{
+		APlayerController* LocalPC = FindLocalController();
+		APlayerController* RemotePC = FindRemoteController();
+		HostMarine = LocalPC ? Cast<ASRMarineCharacter>(LocalPC->GetPawn()) : nullptr;
+		ClientMarine = RemotePC ? Cast<ASRMarineCharacter>(RemotePC->GetPawn()) : nullptr;
+		if (!HostMarine || !ClientMarine)
+		{
+			break;
+		}
+		if (!bPlayersLogged)
+		{
+			bPlayersLogged = true;
+			StateTime = 0.0f;
+			LogStep(TEXT("players ready"), FString::Printf(TEXT("host=%s clientPawn=%s hostMarine=%s clientMarine=%s"),
+				LocalPC->GetPawn() ? *LocalPC->GetPawn()->GetName() : TEXT("none"),
+				RemotePC->GetPawn() ? *RemotePC->GetPawn()->GetName() : TEXT("none"),
+				*HostMarine->GetName(), *ClientMarine->GetName()));
+		}
+		if (StateTime < 2.5f)
+		{
+			break;
+		}
+		State = 1;
+		StateTime = 0.0f;
+		break;
+	}
+	case 1: // Wait for the host station and set up one enemy wall shot.
+	{
+		ASRStationGenerator* Generator = nullptr;
+		for (TActorIterator<ASRStationGenerator> It(GetWorld()); It; ++It)
+		{
+			Generator = *It;
+			break;
+		}
+		if (!Generator || Generator->GetCoverActors().Num() == 0 || Generator->GetBuiltParts().Num() == 0)
+		{
+			break;
+		}
+		if (StateTime < 0.5f)
+		{
+			break;
+		}
+		if (UCharacterMovementComponent* Move = HostMarine->GetCharacterMovement())
+		{
+			Move->StopMovementImmediately();
+			Move->SetMovementMode(MOVE_None);
+		}
+		if (USRCoverComponent* CoverComp = HostMarine->GetCoverComponent())
+		{
+			CoverComp->ExitCover();
+		}
+		StartLocation = HostMarine->GetActorLocation();
+		FHitResult WallHit;
+		const bool bWall = FindStationWall(HostMarine->GetPawnViewLocation(), WallHit);
+		if (!bWall)
+		{
+			Check(false, TEXT("host finds a station wall for the enemy shot"), TEXT("no tagged station wall within 4000 cm"));
+			PublishShot();
+			Finish();
+			return;
+		}
+		WallActor = WallHit.GetActor();
+		WallPoint = WallHit.ImpactPoint;
+		WallNormal = WallHit.ImpactNormal.GetSafeNormal();
+		WallComponent = WallHit.GetComponent() ? WallHit.GetComponent()->GetName() : TEXT("none");
+
+		// The enemy stands inside the room; the player Marine stands behind the real station wall.
+		const FVector MarineLocation = FVector(WallPoint.X, WallPoint.Y, StartLocation.Z) - WallNormal * 100.0f;
+		HostMarine->SetActorLocation(MarineLocation, false, nullptr, ETeleportType::TeleportPhysics);
+		EnemyLocation = FVector(WallPoint.X, WallPoint.Y, StartLocation.Z) + WallNormal * 160.0f;
+
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		Enemy = GetWorld()->SpawnActor<ASRStationImpactTestEnemy>(
+			ASRStationImpactTestEnemy::StaticClass(), EnemyLocation, FRotator::ZeroRotator, Params);
+		if (Enemy)
+		{
+			Enemy->SetEnemyArchetype(ESREnemyArchetype::AlienTrooper);
+			Enemy->BaseAimErrorDegrees = 0.0f;
+			Enemy->ApplyDifficultyMode(Enemy->GetAppliedDifficulty());
+			Enemy->AimErrorDegrees = 0.0f;
+			Enemy->FireInterval = 5.0f;
+			Enemy->CurrentAmmo = Enemy->MagazineSize;
+			Enemy->bReloading = false;
+			if (USRUtilityBrainComponent* Brain = Enemy->GetUtilityBrain())
+			{
+				Brain->bAutoEvaluate = false;
+				Brain->SetComponentTickEnabled(false);
+			}
+			if (UCharacterMovementComponent* Move = Enemy->GetCharacterMovement())
+			{
+				Move->StopMovementImmediately();
+				Move->DisableMovement();
+			}
+		}
+		const FVector MarineTarget = HostMarine->GetCapsuleComponent()
+			? HostMarine->GetCapsuleComponent()->GetComponentLocation() : HostMarine->GetActorLocation();
+		FHitResult ExpectedHit;
+		const FVector EnemyEye = Enemy ? Enemy->GetActorLocation() + FVector(0.0f, 0.0f, 50.0f) : FVector::ZeroVector;
+		bSetupOk = Enemy && TraceLine(EnemyEye, MarineTarget, Enemy, ECC_Pawn, ExpectedHit)
+			&& ExpectedHit.GetActor() == WallHit.GetActor();
+		if (bSetupOk)
+		{
+			ExpectedHitPoint = ExpectedHit.ImpactPoint;
+			ExpectedHitNormal = ExpectedHit.ImpactNormal.GetSafeNormal();
+			const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
+			MarksBefore = Pool ? Pool->GetLiveMarkCount() : 0;
+			HealthBefore = HostMarine->GetHealth();
+			ShotsBefore = Enemy->GetShotsFired();
+			Enemy->ForceAttackTarget(HostMarine);
+			Enemy->AllowOneShotNow();
+		}
+		Check(bSetupOk, TEXT("host enemy line of fire meets the station wall"),
+			FString::Printf(TEXT("enemy=%s wall=%s component=%s wallPoint=%s expectedPoint=%s marine=%s"),
+				Enemy ? *Enemy->GetName() : TEXT("none"), *GetNameSafe(WallHit.GetActor()), *WallComponent,
+				*WallPoint.ToCompactString(), *ExpectedHitPoint.ToCompactString(), *MarineLocation.ToCompactString()));
+		if (!bSetupOk)
+		{
+			PublishShot();
+			Finish();
+			return;
+		}
+		LogStep(TEXT("enemy shot setup"), FString::Printf(TEXT("enemy=%s marine=%s wall=%s expected=%s marksBefore=%d"),
+			*Enemy->GetActorLocation().ToCompactString(), *MarineLocation.ToCompactString(), *WallComponent,
+			*ExpectedHitPoint.ToCompactString(), MarksBefore));
+		State = 2;
+		StateTime = 0.0f;
+		break;
+	}
+	case 2: // Wait for the enemy shot, then check the host mark and publish the hit point.
+	{
+		const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
+		const int32 MarksAfter = Pool ? Pool->GetLiveMarkCount() : 0;
+		const bool bShotSeen = Enemy && Enemy->GetShotsFired() == ShotsBefore + 1;
+		const bool bMarkSeen = MarksAfter > MarksBefore;
+		if (!(bShotSeen && bMarkSeen) && StateTime < 3.0f)
+		{
+			break;
+		}
+		FVector NewestMark = FVector::ZeroVector;
+		const bool bHasNewest = Pool && Pool->GetNewestMarkLocation(NewestMark);
+		const float MarkDistance = bHasNewest ? FVector::Dist(NewestMark, ExpectedHitPoint) : -1.0f;
+		const float HealthAfter = HostMarine ? HostMarine->GetHealth() : -1.0f;
+		Check(bShotSeen, TEXT("host enemy fires one round"),
+			FString::Printf(TEXT("shots=%d before=%d ammo=%d/%d"), Enemy ? Enemy->GetShotsFired() : -1, ShotsBefore,
+				Enemy ? Enemy->GetCurrentAmmo() : -1, Enemy ? Enemy->GetMagazineSize() : -1));
+		Check(Enemy && FMath::IsNearlyEqual(HealthAfter, HealthBefore, 0.01f),
+			TEXT("host enemy shot stops on the station wall"),
+			FString::Printf(TEXT("targetHealth=%.1f/%.1f wall=%s"), HealthBefore, HealthAfter, *WallComponent));
+		Check((MarksAfter - MarksBefore) == 1 && bHasNewest && MarkDistance <= MaxBulletMarkDistanceCm,
+			TEXT("host sees the enemy gunshot mark on the wall"),
+			FString::Printf(TEXT("newMarks=%d newest=%s distance=%.2fcm pool=%d"), MarksAfter - MarksBefore,
+				*NewestMark.ToCompactString(), MarkDistance, MarksAfter));
+		State = 3;
+		StateTime = 0.0f;
+		break;
+	}
+	case 3: // Fire one real player projectile at the station wall and check the host mark.
+	{
+		if (StateTime < 0.25f)
+		{
+			break;
+		}
+		// Use the clear firing spot that the enemy just used, away from side geometry.
+		if (Enemy)
+		{
+			Enemy->Destroy();
+			Enemy = nullptr;
+		}
+		const FVector PlayerLocation = FVector(EnemyLocation.X, EnemyLocation.Y, HostMarine->GetActorLocation().Z);
+		HostMarine->SetActorLocation(PlayerLocation, false, nullptr, ETeleportType::TeleportPhysics);
+		FActorSpawnParameters Params;
+		Params.Owner = HostMarine;
+		Params.Instigator = HostMarine;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		PlayerWeapon = GetWorld()->SpawnActor<ASRWeaponBase>(
+			ASRTestProjectileWeapon::StaticClass(), HostMarine->GetActorTransform(), Params);
+		if (PlayerWeapon)
+		{
+			SRSetTestSpreadEnabled(PlayerWeapon, false);
+			PlayerWeapon->SetEquippedBy(HostMarine);
+		}
+		const FVector WallRight = FVector::CrossProduct(FVector::UpVector, WallNormal).GetSafeNormal();
+		const FVector AimPoint = WallPoint + WallRight * 30.0f + FVector(0.0f, 0.0f, -22.0f);
+		const FVector Eye = HostMarine->GetPawnViewLocation();
+		const FVector AimDir = (AimPoint - Eye).GetSafeNormal();
+		FHitResult PlayerTrace;
+		const bool bPlayerSetup = PlayerWeapon && !AimDir.IsNearlyZero()
+			&& TraceLine(Eye, AimPoint + AimDir * 25.0f, HostMarine, ECC_Visibility, PlayerTrace)
+			&& PlayerTrace.GetActor() && !PlayerTrace.GetActor()->IsA<APawn>()
+			&& FVector::Dist(PlayerTrace.ImpactPoint, AimPoint) <= 5.0f
+			&& FMath::Abs(FVector::DotProduct(PlayerTrace.ImpactNormal.GetSafeNormal(), WallNormal.GetSafeNormal())) >= 0.9f;
+		if (bPlayerSetup)
+		{
+			ExpectedPlayerHitPoint = PlayerTrace.ImpactPoint;
+			ExpectedPlayerHitNormal = PlayerTrace.ImpactNormal.GetSafeNormal();
+			const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
+			PlayerMarksBefore = Pool ? Pool->GetLiveMarkCount() : 0;
+			PlayerHealthBefore = HostMarine->GetHealth();
+			PlayerAmmoBefore = PlayerWeapon->GetCurrentAmmo();
+			const FRotator AimRotation = (ExpectedPlayerHitPoint - Eye).Rotation();
+			PlayerWeapon->StartFire(&AimRotation, true);
+			PlayerWeapon->StopFire();
+		}
+		Check(bPlayerSetup, TEXT("host player shot is aimed at the station wall"),
+			FString::Printf(TEXT("weapon=%s ammo=%d marine=%s aimPoint=%s tracePoint=%s hit=%s"),
+				PlayerWeapon ? *PlayerWeapon->GetName() : TEXT("none"),
+				PlayerWeapon ? PlayerWeapon->GetCurrentAmmo() : -1,
+				*PlayerLocation.ToCompactString(), *AimPoint.ToCompactString(), *PlayerTrace.ImpactPoint.ToCompactString(),
+				*GetNameSafe(PlayerTrace.GetActor())));
+		if (!bPlayerSetup)
+		{
+			PublishShot();
+			Finish();
+			return;
+		}
+		LogStep(TEXT("player shot setup"), FString::Printf(TEXT("weapon=%s expected=%s marksBefore=%d"),
+			*PlayerWeapon->GetName(), *ExpectedPlayerHitPoint.ToCompactString(), PlayerMarksBefore));
+		State = 4;
+		StateTime = 0.0f;
+		break;
+	}
+	case 4: // Wait for the player bolt mark, then publish both hit points.
+	{
+		const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
+		const int32 MarksAfter = Pool ? Pool->GetLiveMarkCount() : 0;
+		const bool bAmmoUsed = PlayerWeapon && PlayerWeapon->GetCurrentAmmo() == PlayerAmmoBefore - 1;
+		const bool bMarkSeen = MarksAfter > PlayerMarksBefore;
+		if (!(bAmmoUsed && bMarkSeen) && StateTime < 3.0f)
+		{
+			break;
+		}
+		FVector NewestMark = FVector::ZeroVector;
+		const bool bHasNewest = Pool && Pool->GetNewestMarkLocation(NewestMark);
+		const float MarkDistance = bHasNewest ? FVector::Dist(NewestMark, ExpectedPlayerHitPoint) : -1.0f;
+		const float PlayerHealthAfter = HostMarine ? HostMarine->GetHealth() : -1.0f;
+		Check(bAmmoUsed, TEXT("host player fires one round"),
+			FString::Printf(TEXT("ammo=%d before=%d weapon=%s"), PlayerWeapon ? PlayerWeapon->GetCurrentAmmo() : -1,
+				PlayerAmmoBefore, PlayerWeapon ? *PlayerWeapon->GetName() : TEXT("none")));
+		Check(HostMarine && FMath::IsNearlyEqual(PlayerHealthAfter, PlayerHealthBefore, 0.01f),
+			TEXT("host player shot stops on the station wall"),
+			FString::Printf(TEXT("targetHealth=%.1f/%.1f"), PlayerHealthBefore, PlayerHealthAfter));
+		Check((MarksAfter - PlayerMarksBefore) == 1 && bHasNewest && MarkDistance <= MaxBulletMarkDistanceCm,
+			TEXT("host sees the player gunshot mark on the wall"),
+			FString::Printf(TEXT("newMarks=%d newest=%s distance=%.2fcm pool=%d"), MarksAfter - PlayerMarksBefore,
+				*NewestMark.ToCompactString(), MarkDistance, MarksAfter));
+		State = 5;
+		StateTime = 0.0f;
+		break;
+	}
+	case 5: // Set up one real enemy shot at a station cover piece.
+	{
+		if (StateTime < 0.25f)
+		{
+			break;
+		}
+		ASRStationGenerator* Generator = nullptr;
+		for (TActorIterator<ASRStationGenerator> It(GetWorld()); It; ++It)
+		{
+			Generator = *It;
+			break;
+		}
+		float BestCoverDistSq = TNumericLimits<float>::Max();
+		if (Generator)
+		{
+			for (ASRCoverActor* Candidate : Generator->GetCoverActors())
+			{
+				if (!IsValid(Candidate) || Candidate->GetCoverType() != ESRCoverType::High)
+				{
+					continue;
+				}
+				const float DistSq = FVector::DistSquared2D(Candidate->GetCoverOrigin(), StartLocation);
+				if (DistSq < BestCoverDistSq)
+				{
+					BestCoverDistSq = DistSq;
+					Cover = Candidate;
+				}
+			}
+		}
+		bool bCoverSetup = false;
+		FVector CoverEnemyLocation = FVector::ZeroVector;
+		if (Cover)
+		{
+			const FVector Origin = Cover->GetCoverOrigin();
+			const FVector Normal = Cover->GetCoverNormal().GetSafeNormal();
+			const float GroundZ = HostMarine->GetActorLocation().Z;
+			const FVector MarineLocation = FVector(Origin.X, Origin.Y, GroundZ)
+				- Normal * (Cover->CoverDepth * 0.5f + 90.0f);
+			CoverEnemyLocation = FVector(Origin.X, Origin.Y, GroundZ)
+				+ Normal * (Cover->CoverDepth * 0.5f + 260.0f);
+			HostMarine->SetActorLocation(MarineLocation, false, nullptr, ETeleportType::TeleportPhysics);
+			const FVector MarineTarget = HostMarine->GetCapsuleComponent()
+				? HostMarine->GetCapsuleComponent()->GetComponentLocation() : HostMarine->GetActorLocation();
+			FHitResult ExpectedHit;
+			const FVector VirtualEye = CoverEnemyLocation + FVector(0.0f, 0.0f, 50.0f);
+			bCoverSetup = TraceLine(VirtualEye, MarineTarget, HostMarine, ECC_Pawn, ExpectedHit)
+				&& ExpectedHit.GetActor() == Cover;
+			if (bCoverSetup)
+			{
+				FActorSpawnParameters Params;
+				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				Enemy = GetWorld()->SpawnActor<ASRStationImpactTestEnemy>(
+					ASRStationImpactTestEnemy::StaticClass(), CoverEnemyLocation, FRotator::ZeroRotator, Params);
+				if (Enemy)
+				{
+					Enemy->SetEnemyArchetype(ESREnemyArchetype::AlienTrooper);
+					Enemy->BaseAimErrorDegrees = 0.0f;
+					Enemy->ApplyDifficultyMode(Enemy->GetAppliedDifficulty());
+					Enemy->AimErrorDegrees = 0.0f;
+					Enemy->FireInterval = 5.0f;
+					Enemy->CurrentAmmo = Enemy->MagazineSize;
+					Enemy->bReloading = false;
+					if (USRUtilityBrainComponent* Brain = Enemy->GetUtilityBrain())
+					{
+						Brain->bAutoEvaluate = false;
+						Brain->SetComponentTickEnabled(false);
+					}
+					if (UCharacterMovementComponent* Move = Enemy->GetCharacterMovement())
+					{
+						Move->StopMovementImmediately();
+						Move->SetMovementMode(MOVE_None);
+					}
+					const FVector Eye = Enemy->GetActorLocation() + FVector(0.0f, 0.0f, 50.0f);
+					FHitResult ActualHit;
+					bCoverSetup = TraceLine(Eye, MarineTarget, Enemy, ECC_Pawn, ActualHit)
+						&& ActualHit.GetActor() == Cover;
+					if (bCoverSetup)
+					{
+						ExpectedCoverHitPoint = ActualHit.ImpactPoint;
+						ExpectedCoverHitNormal = ActualHit.ImpactNormal.GetSafeNormal();
+						const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
+						CoverMarksBefore = Pool ? Pool->GetLiveMarkCount() : 0;
+						CoverHealthBefore = HostMarine->GetHealth();
+						CoverShotsBefore = Enemy->GetShotsFired();
+						Enemy->ForceAttackTarget(HostMarine);
+						Enemy->AllowOneShotNow();
+					}
+				}
+			}
+		}
+		Check(bCoverSetup, TEXT("host enemy cover line of fire meets the station cover"),
+			FString::Printf(TEXT("cover=%s component=%s enemy=%s expected=%s marine=%s"),
+				Cover ? *Cover->GetName() : TEXT("none"),
+				Cover ? *GetNameSafe(Cover->CoverMesh) : TEXT("none"),
+				Enemy ? *Enemy->GetName() : TEXT("none"), *ExpectedCoverHitPoint.ToCompactString(),
+				*HostMarine->GetActorLocation().ToCompactString()));
+		if (!bCoverSetup)
+		{
+			PublishShot();
+			Finish();
+			return;
+		}
+		LogStep(TEXT("enemy cover shot setup"), FString::Printf(TEXT("enemy=%s marine=%s cover=%s expected=%s marksBefore=%d"),
+			*Enemy->GetActorLocation().ToCompactString(), *HostMarine->GetActorLocation().ToCompactString(),
+			*Cover->GetName(), *ExpectedCoverHitPoint.ToCompactString(), CoverMarksBefore));
+		State = 6;
+		StateTime = 0.0f;
+		break;
+	}
+	case 6: // Wait for the enemy cover shot, then check the host cover mark and publish all hit points.
+	{
+		const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
+		const int32 MarksAfter = Pool ? Pool->GetLiveMarkCount() : 0;
+		const bool bShotSeen = Enemy && Enemy->GetShotsFired() == CoverShotsBefore + 1;
+		const bool bMarkSeen = MarksAfter > CoverMarksBefore;
+		if (!(bShotSeen && bMarkSeen) && StateTime < 3.0f)
+		{
+			break;
+		}
+		FVector NewestMark = FVector::ZeroVector;
+		const bool bHasNewest = Pool && Pool->GetNewestMarkLocation(NewestMark);
+		const float MarkDistance = bHasNewest ? FVector::Dist(NewestMark, ExpectedCoverHitPoint) : -1.0f;
+		const float HealthAfter = HostMarine ? HostMarine->GetHealth() : -1.0f;
+		Check(bShotSeen, TEXT("host enemy cover shot fires one round"),
+			FString::Printf(TEXT("shots=%d before=%d ammo=%d/%d"), Enemy ? Enemy->GetShotsFired() : -1, CoverShotsBefore,
+				Enemy ? Enemy->GetCurrentAmmo() : -1, Enemy ? Enemy->GetMagazineSize() : -1));
+		Check(Enemy && FMath::IsNearlyEqual(HealthAfter, CoverHealthBefore, 0.01f),
+			TEXT("host enemy cover shot stops on the station cover"),
+			FString::Printf(TEXT("targetHealth=%.1f/%.1f cover=%s"), CoverHealthBefore, HealthAfter,
+				Cover ? *Cover->GetName() : TEXT("none")));
+		Check((MarksAfter - CoverMarksBefore) == 1 && bHasNewest && MarkDistance <= MaxBulletMarkDistanceCm,
+			TEXT("host sees the enemy cover gunshot mark"),
+			FString::Printf(TEXT("newMarks=%d newest=%s distance=%.2fcm pool=%d"), MarksAfter - CoverMarksBefore,
+				*NewestMark.ToCompactString(), MarkDistance, MarksAfter));
+		State = 7;
+		StateTime = 0.0f;
+		break;
+	}
+	case 7: // Set up one real enemy shot at the client player's Marine behind the station wall.
+	{
+		if (StateTime < 0.25f)
+		{
+			break;
+		}
+		if (Enemy)
+		{
+			Enemy->Destroy();
+			Enemy = nullptr;
+		}
+		if (!ClientMarine || !WallActor.IsValid())
+		{
+			Check(false, TEXT("host finds the client player Marine and station wall"),
+				FString::Printf(TEXT("clientMarine=%s wall=%s"), *GetNameSafe(ClientMarine), *GetNameSafe(WallActor.Get())));
+			PublishShot();
+			Finish();
+			return;
+		}
+		if (UCharacterMovementComponent* Move = ClientMarine->GetCharacterMovement())
+		{
+			Move->StopMovementImmediately();
+			Move->SetMovementMode(MOVE_None);
+		}
+		if (USRCoverComponent* CoverComp = ClientMarine->GetCoverComponent())
+		{
+			CoverComp->ExitCover();
+		}
+		const FVector WallTangent = FVector::CrossProduct(FVector::UpVector, WallNormal).GetSafeNormal();
+		const FVector ClientPlanePoint = WallPoint + WallTangent * 45.0f;
+		const FVector ClientMarineLocation = FVector(ClientPlanePoint.X, ClientPlanePoint.Y, StartLocation.Z)
+			- WallNormal * 100.0f;
+		const FVector ClientEnemyLocation = FVector(ClientPlanePoint.X, ClientPlanePoint.Y, StartLocation.Z)
+			+ WallNormal * 160.0f;
+		ClientMarine->SetActorLocation(ClientMarineLocation, false, nullptr, ETeleportType::TeleportPhysics);
+		Enemy = SpawnEnemyAt(ClientEnemyLocation);
+		const FVector ClientTarget = ClientMarine->GetCapsuleComponent()
+			? ClientMarine->GetCapsuleComponent()->GetComponentLocation() : ClientMarine->GetActorLocation();
+		const FVector EnemyEye = Enemy ? Enemy->GetActorLocation() + FVector(0.0f, 0.0f, 50.0f) : FVector::ZeroVector;
+		FHitResult ExpectedHit;
+		const bool bClientSetup = Enemy && TraceLine(EnemyEye, ClientTarget, Enemy, ECC_Pawn, ExpectedHit)
+			&& ExpectedHit.GetActor() == WallActor.Get();
+		if (bClientSetup)
+		{
+			ExpectedClientHitPoint = ExpectedHit.ImpactPoint;
+			ExpectedClientHitNormal = ExpectedHit.ImpactNormal.GetSafeNormal();
+			const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
+			ClientMarksBefore = Pool ? Pool->GetLiveMarkCount() : 0;
+			ClientHealthBefore = ClientMarine->GetHealth();
+			ClientShotsBefore = Enemy->GetShotsFired();
+			Enemy->ForceAttackTarget(ClientMarine);
+			Enemy->AllowOneShotNow();
+		}
+		Check(bClientSetup, TEXT("host enemy line of fire meets the wall in front of the client player"),
+			FString::Printf(TEXT("enemy=%s wall=%s expected=%s clientMarine=%s"),
+				Enemy ? *Enemy->GetName() : TEXT("none"), *GetNameSafe(WallActor.Get()),
+				*ExpectedClientHitPoint.ToCompactString(), *ClientMarineLocation.ToCompactString()));
+		if (!bClientSetup)
+		{
+			PublishShot();
+			Finish();
+			return;
+		}
+		LogStep(TEXT("client player shot setup"), FString::Printf(
+			TEXT("enemy=%s clientMarine=%s expected=%s marksBefore=%d"),
+			*Enemy->GetActorLocation().ToCompactString(), *ClientMarineLocation.ToCompactString(),
+			*ExpectedClientHitPoint.ToCompactString(), ClientMarksBefore));
+		State = 8;
+		StateTime = 0.0f;
+		break;
+	}
+	case 8: // Wait for the enemy shot at the client player, then publish all hit points.
+	{
+		const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
+		const int32 MarksAfter = Pool ? Pool->GetLiveMarkCount() : 0;
+		const bool bShotSeen = Enemy && Enemy->GetShotsFired() == ClientShotsBefore + 1;
+		const bool bMarkSeen = MarksAfter > ClientMarksBefore;
+		if (!(bShotSeen && bMarkSeen) && StateTime < 3.0f)
+		{
+			break;
+		}
+		FVector NewestMark = FVector::ZeroVector;
+		const bool bHasNewest = Pool && Pool->GetNewestMarkLocation(NewestMark);
+		const float MarkDistance = bHasNewest ? FVector::Dist(NewestMark, ExpectedClientHitPoint) : -1.0f;
+		const float HealthAfter = ClientMarine ? ClientMarine->GetHealth() : -1.0f;
+		Check(bShotSeen, TEXT("host enemy targeting client player fires one round"),
+			FString::Printf(TEXT("shots=%d before=%d ammo=%d/%d"), Enemy ? Enemy->GetShotsFired() : -1, ClientShotsBefore,
+				Enemy ? Enemy->GetCurrentAmmo() : -1, Enemy ? Enemy->GetMagazineSize() : -1));
+		Check(ClientMarine && FMath::IsNearlyEqual(HealthAfter, ClientHealthBefore, 0.01f),
+			TEXT("host enemy shot at client player stops on the station wall"),
+			FString::Printf(TEXT("clientHealth=%.1f/%.1f wall=%s"), ClientHealthBefore, HealthAfter, *WallComponent));
+		Check((MarksAfter - ClientMarksBefore) == 1 && bHasNewest && MarkDistance <= MaxBulletMarkDistanceCm,
+			TEXT("host sees the enemy mark from the shot at the client player"),
+			FString::Printf(TEXT("newMarks=%d newest=%s distance=%.2fcm pool=%d"), MarksAfter - ClientMarksBefore,
+				*NewestMark.ToCompactString(), MarkDistance, MarksAfter));
+		PublishShot();
+		Finish();
+		break;
+	}
+	default:
+		break;
+	}
+}
+
+ASRNetEnemyMarkObserver::ASRNetEnemyMarkObserver()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickInterval = 0.0f;
+}
+
+void ASRNetEnemyMarkObserver::LogStep(const FString& Step, const FString& Detail)
+{
+	const FString Line = FString::Printf(TEXT("STEP  %5.2fs  %-24s %s"), TotalTime, *Step, *Detail);
+	Results.Add(Line);
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[NetEnemyMarkObserve] %s"), *Line);
+}
+
+void ASRNetEnemyMarkObserver::Check(bool bCondition, const FString& Step, const FString& Detail)
+{
+	++Checks;
+	if (!bCondition)
+	{
+		++Failures;
+	}
+	const FString Line = FString::Printf(TEXT("%s  %-64s %s"), bCondition ? TEXT("PASS") : TEXT("FAIL"), *Step, *Detail);
+	Results.Add(Line);
+	if (bCondition)
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[NetEnemyMarkObserve] %s"), *Line);
+	}
+	else
+	{
+		UE_LOG(LogAetherwakeEmpires, Error, TEXT("[NetEnemyMarkObserve] %s"), *Line);
+	}
+}
+
+void ASRNetEnemyMarkObserver::Finish()
+{
+	if (bFinished)
+	{
+		return;
+	}
+	bFinished = true;
+	const FString Summary = FString::Printf(TEXT("RESULT: %s (%d checks, %d failed)"),
+		Failures == 0 ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
+	Results.Add(Summary);
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[NetEnemyMarkObserve] %s"), *Summary);
+	const FString Path = FPaths::ProjectSavedDir() / TEXT("NetEnemyMarkClientReport.txt");
+	FFileHelper::SaveStringToFile(FString::Join(Results, TEXT("\n")) + TEXT("\n"), *Path);
+	if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+	{
+		UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, false);
+	}
+}
+
+void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (bFinished)
+	{
+		return;
+	}
+	TotalTime += DeltaSeconds;
+
+	// Optional simulated latency and packet loss on the client's link.
+	if (!bLossApplied && GetNetMode() == NM_Client)
+	{
+		bLossApplied = true;
+		int32 RequestedLoss = 0;
+		if (FParse::Value(FCommandLine::Get(), TEXT("SRLoss="), RequestedLoss) && RequestedLoss > 0)
+		{
+			if (APlayerController* LossPC = UGameplayStatics::GetPlayerController(this, 0))
+			{
+				LossPC->ConsoleCommand(FString::Printf(TEXT("Net PktLoss=%d"), RequestedLoss));
+				LogStep(TEXT("client link"), FString::Printf(TEXT("packet loss %d percent"), RequestedLoss));
+			}
+		}
+	}
+	if (!bLagApplied && GetNetMode() == NM_Client)
+	{
+		bLagApplied = true;
+		int32 RequestedLag = 0;
+		if (FParse::Value(FCommandLine::Get(), TEXT("SRLag="), RequestedLag) && RequestedLag > 0)
+		{
+			if (APlayerController* LagPC = UGameplayStatics::GetPlayerController(this, 0))
+			{
+				LagPC->ConsoleCommand(FString::Printf(TEXT("Net PktLag=%d"), RequestedLag));
+				LagPC->ConsoleCommand(FString::Printf(TEXT("Net PktLagVariance=%d"), FMath::Max(1, RequestedLag / 4)));
+				LogStep(TEXT("client link"), FString::Printf(TEXT("latency %d ms"), RequestedLag));
+			}
+		}
+	}
+
+	if (TotalTime > ClientTimeoutSeconds)
+	{
+		Check(false, TEXT("client enemy mark check finishes in time"), TEXT("timeout"));
+		Finish();
+		return;
+	}
+
+	if (!HostTest)
+	{
+		for (TActorIterator<ASRNetEnemyMarkTest> It(GetWorld()); It; ++It)
+		{
+			HostTest = *It;
+			break;
+		}
+	}
+	if (!HostTest)
+	{
+		return;
+	}
+
+	if (!bSentReady)
+	{
+		ASRStationGenerator* Generator = nullptr;
+		for (TActorIterator<ASRStationGenerator> It(GetWorld()); It; ++It)
+		{
+			Generator = *It;
+			break;
+		}
+		// Client cover actors replicate on their own; the generator's rebuilt collision parts are
+		// the shared geometry that the bullet mark trace needs on this machine.
+		if (!Generator || Generator->GetBuiltParts().Num() == 0)
+		{
+			ReadyWaitTime += DeltaSeconds;
+			if (ReadyWaitTime > ClientReadyTimeoutSeconds)
+			{
+				Check(false, TEXT("client station is ready before the enemy shot"), TEXT("no replicated station geometry"));
+				Finish();
+			}
+			return;
+		}
+		const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
+		BaselineMarks = Pool ? Pool->GetLiveMarkCount() : 0;
+		bSentReady = true;
+		LogStep(TEXT("client ready"), FString::Printf(TEXT("stationParts=%d baselineMarks=%d hostTest=%s"),
+			Generator->GetBuiltParts().Num(), BaselineMarks, *HostTest->GetName()));
+		return;
+	}
+
+	if (HostTest->GetShotSeq() <= 0)
+	{
+		return;
+	}
+	if (ExpectedShotSeq <= 0)
+	{
+		ExpectedShotSeq = HostTest->GetShotSeq();
+		ExpectedHitPoint = HostTest->GetExpectedHitPoint();
+		ExpectedHitNormal = HostTest->GetExpectedHitNormal();
+		ExpectedPlayerHitPoint = HostTest->GetExpectedPlayerHitPoint();
+		ExpectedPlayerHitNormal = HostTest->GetExpectedPlayerHitNormal();
+		ExpectedCoverHitPoint = HostTest->GetExpectedCoverHitPoint();
+		ExpectedCoverHitNormal = HostTest->GetExpectedCoverHitNormal();
+		ExpectedClientHitPoint = HostTest->GetExpectedClientHitPoint();
+		ExpectedClientHitNormal = HostTest->GetExpectedClientHitNormal();
+		LogStep(TEXT("shot published"), FString::Printf(
+			TEXT("seq=%d enemyWall=%s enemyCover=%s clientPlayerWall=%s playerWall=%s"),
+			ExpectedShotSeq, *ExpectedHitPoint.ToCompactString(), *ExpectedCoverHitPoint.ToCompactString(),
+			*ExpectedClientHitPoint.ToCompactString(), *ExpectedPlayerHitPoint.ToCompactString()));
+	}
+
+	const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
+	const int32 LiveMarks = Pool ? Pool->GetLiveMarkCount() : 0;
+	if (LiveMarks < BaselineMarks + 4 && TotalTime < ClientTimeoutSeconds - 1.0f)
+	{
+		return;
+	}
+	TArray<FVector> LiveLocations;
+	if (Pool)
+	{
+		Pool->GetLiveMarkLocations(LiveLocations);
+	}
+	auto NearestDistance = [&LiveLocations](const FVector& Point)
+	{
+		float Best = -1.0f;
+		for (const FVector& Live : LiveLocations)
+		{
+			const float Distance = FVector::Dist(Live, Point);
+			Best = Best < 0.0f ? Distance : FMath::Min(Best, Distance);
+		}
+		return Best;
+	};
+	const float EnemyDistance = NearestDistance(ExpectedHitPoint);
+	const float CoverDistance = NearestDistance(ExpectedCoverHitPoint);
+	const float PlayerDistance = NearestDistance(ExpectedPlayerHitPoint);
+	const float ClientDistance = NearestDistance(ExpectedClientHitPoint);
+	Check(Pool != nullptr && LiveMarks >= BaselineMarks + 4, TEXT("client receives all four gunshot marks"),
+		FString::Printf(TEXT("baseline=%d live=%d pool=%s"), BaselineMarks, LiveMarks, Pool ? *Pool->GetName() : TEXT("none")));
+	Check(EnemyDistance >= 0.0f && EnemyDistance <= MaxBulletMarkDistanceCm,
+		TEXT("client enemy wall mark sits on the station wall hit point"),
+		FString::Printf(TEXT("expectedPoint=%s distance=%.2fcm live=%d"),
+			*ExpectedHitPoint.ToCompactString(), EnemyDistance, LiveMarks));
+	Check(CoverDistance >= 0.0f && CoverDistance <= MaxBulletMarkDistanceCm,
+		TEXT("client enemy cover mark sits on the station cover hit point"),
+		FString::Printf(TEXT("expectedPoint=%s distance=%.2fcm live=%d"),
+			*ExpectedCoverHitPoint.ToCompactString(), CoverDistance, LiveMarks));
+	Check(PlayerDistance >= 0.0f && PlayerDistance <= MaxBulletMarkDistanceCm,
+		TEXT("client player mark sits on the station wall hit point"),
+		FString::Printf(TEXT("expectedPoint=%s distance=%.2fcm live=%d"),
+			*ExpectedPlayerHitPoint.ToCompactString(), PlayerDistance, LiveMarks));
+	Check(ClientDistance >= 0.0f && ClientDistance <= MaxBulletMarkDistanceCm,
+		TEXT("client receives the mark from the enemy shot at the client player"),
+		FString::Printf(TEXT("expectedPoint=%s distance=%.2fcm live=%d"),
+			*ExpectedClientHitPoint.ToCompactString(), ClientDistance, LiveMarks));
+	Finish();
+}

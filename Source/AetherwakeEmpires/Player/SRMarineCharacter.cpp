@@ -707,7 +707,7 @@ void ASRMarineCharacter::Multicast_PlayVaultAnimation_Implementation(float Durat
 	PlayVaultAnimation(DurationSeconds);
 }
 
-void ASRMarineCharacter::ApplyProjectileImpactFallbackLocal(const FVector_NetQuantize& End, const FVector_NetQuantizeNormal& HitNormal)
+void ASRMarineCharacter::ApplyProjectileImpactFallbackLocal(const FVector_NetQuantize& TracerStart, const FVector_NetQuantize& End, const FVector_NetQuantizeNormal& HitNormal)
 {
 	UWorld* World = GetWorld();
 	if (!World || World->GetNetMode() == NM_DedicatedServer)
@@ -717,15 +717,15 @@ void ASRMarineCharacter::ApplyProjectileImpactFallbackLocal(const FVector_NetQua
 	static const bool bLogImpactNet = FParse::Param(FCommandLine::Get(), TEXT("SRNetProjectileTest"))
 		|| FParse::Param(FCommandLine::Get(), TEXT("SRNetProjectileObserver"));
 	if (ASRImpactEffect* ImpactEffect = ASRImpactEffect::SpawnProjectileImpactVisuals(
-		World, this, GetPawnViewLocation(), End, HitNormal))
+		World, this, TracerStart, End, HitNormal))
 	{
 		++ProjectileImpactFallbackSpawnCount;
 		if (bLogImpactNet)
 		{
 			UE_LOG(LogAetherwakeEmpires, Warning,
-				TEXT("[SRImpactNet] fallback impact effect spawned: marine=%s effect=%s netMode=%d fallbackCount=%d end=%s t=%.3f"),
+				TEXT("[SRImpactNet] fallback impact effect spawned: marine=%s effect=%s netMode=%d fallbackCount=%d tracerStart=%s end=%s t=%.3f"),
 				*GetName(), *ImpactEffect->GetName(), static_cast<int32>(World->GetNetMode()), ProjectileImpactFallbackSpawnCount,
-				*End.ToCompactString(), World->GetTimeSeconds());
+				*TracerStart.ToCompactString(), *End.ToCompactString(), World->GetTimeSeconds());
 		}
 		static const bool bEndImpactBeforeScan = FParse::Param(FCommandLine::Get(), TEXT("SREndImpactBeforeScan"));
 		if (bEndImpactBeforeScan)
@@ -741,7 +741,7 @@ void ASRMarineCharacter::ApplyProjectileImpactFallbackLocal(const FVector_NetQua
 	}
 }
 
-void ASRMarineCharacter::MulticastProjectileImpact_Implementation(ASRWeaponBase* Weapon, FVector_NetQuantize End, FVector_NetQuantizeNormal HitNormal)
+void ASRMarineCharacter::MulticastProjectileImpact_Implementation(ASRWeaponBase* Weapon, FVector_NetQuantize TracerStart, FVector_NetQuantize End, FVector_NetQuantizeNormal HitNormal)
 {
 	UWorld* World = GetWorld();
 	ASRWeaponBase* LiveWeapon = IsValid(Weapon) ? Weapon : nullptr;
@@ -774,11 +774,11 @@ void ASRMarineCharacter::MulticastProjectileImpact_Implementation(ASRWeaponBase*
 	if (bLogImpactNet)
 	{
 		UE_LOG(LogAetherwakeEmpires, Warning,
-			TEXT("[SRImpactNet] marine multicast missing weapon fallback: marine=%s netMode=%d auth=%d end=%s t=%.3f"),
+			TEXT("[SRImpactNet] marine multicast missing weapon fallback: marine=%s netMode=%d auth=%d tracerStart=%s end=%s t=%.3f"),
 			*GetName(), static_cast<int32>(World->GetNetMode()), HasAuthority() ? 1 : 0,
-			*End.ToCompactString(), World->GetTimeSeconds());
+			*TracerStart.ToCompactString(), *End.ToCompactString(), World->GetTimeSeconds());
 	}
-	ApplyProjectileImpactFallbackLocal(End, HitNormal);
+	ApplyProjectileImpactFallbackLocal(TracerStart, End, HitNormal);
 }
 
 void ASRMarineCharacter::ApplyLoadout(const FSRLoadoutPreset& Preset)

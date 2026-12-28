@@ -367,9 +367,9 @@ public:
 	UFUNCTION(NetMulticast, Reliable)
 	void Multicast_PlayVaultAnimation(float DurationSeconds, bool bSkipOwnerEcho);
 
-	/** Reliable impact route through this Marine's actor channel; applies the effect on the given local weapon copy, or with no weapon when the pointer is gone. */
+	/** Reliable impact route through this Marine's actor channel; applies the effect on the given local weapon copy, or at TracerStart when the pointer is gone. */
 	UFUNCTION(NetMulticast, Reliable)
-	void MulticastProjectileImpact(ASRWeaponBase* Weapon, FVector_NetQuantize End, FVector_NetQuantizeNormal HitNormal);
+	void MulticastProjectileImpact(ASRWeaponBase* Weapon, FVector_NetQuantize TracerStart, FVector_NetQuantize End, FVector_NetQuantizeNormal HitNormal);
 
 	/** Local count of impact effects shown without a live weapon pointer. */
 	int32 GetProjectileImpactFallbackSpawnCount() const { return ProjectileImpactFallbackSpawnCount; }
@@ -710,7 +710,7 @@ protected:
 	/** Local only: counts local fallback impact effects after the passed weapon was destroyed. */
 	int32 ProjectileImpactFallbackSpawnCount = 0;
 
-	void ApplyProjectileImpactFallbackLocal(const FVector_NetQuantize& End, const FVector_NetQuantizeNormal& HitNormal);
+	void ApplyProjectileImpactFallbackLocal(const FVector_NetQuantize& TracerStart, const FVector_NetQuantize& End, const FVector_NetQuantizeNormal& HitNormal);
 
 
 	// --------------------------------------------------------- enhanced input

@@ -24,6 +24,7 @@
 #include "Tests/SRNetWeaponTest.h"
 #include "Tests/SRNetProjectileObserver.h"
 #include "Tests/SRNetProjectileTest.h"
+#include "Tests/SRBulletMarkPoolCheck.h"
 #include "Tests/SRNetEnemyMarkTest.h"
 #include "Tests/SRNetTestSwitch.h"
 #include "Tests/SRProjectileSelfTest.h"
@@ -96,6 +97,7 @@ namespace
 			TEXT("SRFiringRange"),
 			TEXT("SRImpactSurfaceCheck"),
 			TEXT("SRStationImpactCheck"),
+			TEXT("SRBulletMarkPoolCheck"),
 			TEXT("SRNetCoverTest"),
 			TEXT("SRNetObserver"),
 			TEXT("SRNetProjectileObserver"),
@@ -337,6 +339,10 @@ void USRTestSessionSubsystem::SpawnServerHarness(UWorld& World)
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRStationImpactCheck")))
 	{
 		Spawn(ASRStationImpactCheck::StaticClass(), TEXT("Station impact check harness spawned."));
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SRBulletMarkPoolCheck")))
+	{
+		Spawn(ASRBulletMarkPoolCheck::StaticClass(), TEXT("Bullet mark pool check harness spawned."));
 	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRNetCoverTest")))
 	{
