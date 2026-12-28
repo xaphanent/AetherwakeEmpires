@@ -514,22 +514,44 @@ bool ASRWeaponHoldCaptureTest::CheckAllWeaponModels(FString& OutDetail) const
 	return Loaded == Weapons.Num() && LongAxisOk == Weapons.Num();
 }
 
+// Real finger bones of each enemy rig's source model, recorded once from the source rigs
+// (the skin joints of each rig task GLB). The shared skeleton adds the missing shared finger
+// bones as unweighted placeholders when the imports are normalized; those placeholders are
+// not in these lists. The audit uses these recorded lists, so it does not read the generated
+// rig GLBs or state files under Saved/.
+// - Five-digit rigs record all 30 finger bones: thumb, index, middle, ring and pinky, three
+//   bones each, left hand and right hand.
+// - The Boss has 4-digit hands (thumb, index, middle, ring): 24 bones, no pinky bones.
+// - The Heavy arms end in gun arms: no finger bones.
+static const TCHAR* const GSourceFingerBonesFiveDigits = TEXT(
+	"thumb_01_l thumb_02_l thumb_03_l index_01_l index_02_l index_03_l middle_01_l middle_02_l middle_03_l "
+	"ring_01_l ring_02_l ring_03_l pinky_01_l pinky_02_l pinky_03_l "
+	"thumb_01_r thumb_02_r thumb_03_r index_01_r index_02_r index_03_r middle_01_r middle_02_r middle_03_r "
+	"ring_01_r ring_02_r ring_03_r pinky_01_r pinky_02_r pinky_03_r");
+static const TCHAR* const GSourceFingerBonesFourDigits = TEXT(
+	"thumb_01_l thumb_02_l thumb_03_l index_01_l index_02_l index_03_l middle_01_l middle_02_l middle_03_l "
+	"ring_01_l ring_02_l ring_03_l "
+	"thumb_01_r thumb_02_r thumb_03_r index_01_r index_02_r index_03_r middle_01_r middle_02_r middle_03_r "
+	"ring_01_r ring_02_r ring_03_r");
+static const TCHAR* const GSourceFingerBonesNone = TEXT("");
+
 struct FEnemyRigMaterialPair
 {
 	const TCHAR* RigName;
 	const TCHAR* StaticMeshPath;
+	const TCHAR* SourceFingerBones;
 };
 
 static const FEnemyRigMaterialPair GEnemyRigMaterialPairs[] = {
-	{ TEXT("SK_Chr_AlienRobot_Trooper"), TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_Trooper.SM_Chr_AlienRobot_Trooper") },
-	{ TEXT("SK_Chr_AlienRobot_Marksman"), TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_Marksman.SM_Chr_AlienRobot_Marksman") },
-	{ TEXT("SK_Chr_AlienRobot_Heavy"), TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_Heavy.SM_Chr_AlienRobot_Heavy") },
-	{ TEXT("SK_Chr_AlienRobot_Miniboss"), TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_MiniBoss.SM_Chr_AlienRobot_MiniBoss") },
-	{ TEXT("SK_Chr_AlienRobot_Boss"), TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_Boss.SM_Chr_AlienRobot_Boss") },
-	{ TEXT("SK_Chr_Pirate_Raider"), TEXT("/Game/Characters/PirateEnemies/SM_Chr_Pirate_Raider.SM_Chr_Pirate_Raider") },
-	{ TEXT("SK_Chr_Pirate_Gunner"), TEXT("/Game/Characters/PirateEnemies/SM_Chr_Pirate_Gunner.SM_Chr_Pirate_Gunner") },
-	{ TEXT("SK_Chr_Pirate_Brute"), TEXT("/Game/Characters/PirateEnemies/SM_Chr_Pirate_Brute.SM_Chr_Pirate_Brute") },
-	{ TEXT("SK_Chr_Pirate_Captain"), TEXT("/Game/Characters/PirateEnemies/SM_Chr_Pirate_Captain.SM_Chr_Pirate_Captain") }
+	{ TEXT("SK_Chr_AlienRobot_Trooper"), TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_Trooper.SM_Chr_AlienRobot_Trooper"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_AlienRobot_Marksman"), TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_Marksman.SM_Chr_AlienRobot_Marksman"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_AlienRobot_Heavy"), TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_Heavy.SM_Chr_AlienRobot_Heavy"), GSourceFingerBonesNone },
+	{ TEXT("SK_Chr_AlienRobot_Miniboss"), TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_MiniBoss.SM_Chr_AlienRobot_MiniBoss"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_AlienRobot_Boss"), TEXT("/Game/Characters/AlienRobots/SM_Chr_AlienRobot_Boss.SM_Chr_AlienRobot_Boss"), GSourceFingerBonesFourDigits },
+	{ TEXT("SK_Chr_Pirate_Raider"), TEXT("/Game/Characters/PirateEnemies/SM_Chr_Pirate_Raider.SM_Chr_Pirate_Raider"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_Pirate_Gunner"), TEXT("/Game/Characters/PirateEnemies/SM_Chr_Pirate_Gunner.SM_Chr_Pirate_Gunner"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_Pirate_Brute"), TEXT("/Game/Characters/PirateEnemies/SM_Chr_Pirate_Brute.SM_Chr_Pirate_Brute"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_Pirate_Captain"), TEXT("/Game/Characters/PirateEnemies/SM_Chr_Pirate_Captain.SM_Chr_Pirate_Captain"), GSourceFingerBonesFiveDigits }
 };
 
 static const TCHAR* FindEnemyStaticMeshPath(const FString& RigName)
@@ -623,61 +645,8 @@ static FEnemyMaterialInfo ReadEnemyMaterialInfo(UMaterialInterface* Material)
 	return Info;
 }
 
-// Real finger bones of each enemy rig's source model, recorded once from the source rigs
-// (the skin joints of each rig task GLB). The shared skeleton adds the missing shared finger
-// bones as unweighted placeholders when the imports are normalized; those placeholders are
-// not in these lists. The audit uses these recorded lists, so it does not read the generated
-// rig GLBs or state files under Saved/.
-// - Five-digit rigs record all 30 finger bones: thumb, index, middle, ring and pinky, three
-//   bones each, left hand and right hand.
-// - The Boss has 4-digit hands (thumb, index, middle, ring): 24 bones, no pinky bones.
-// - The Heavy arms end in gun arms: no finger bones.
-static const TCHAR* const GSourceFingerBonesFiveDigits = TEXT(
-	"thumb_01_l thumb_02_l thumb_03_l index_01_l index_02_l index_03_l middle_01_l middle_02_l middle_03_l "
-	"ring_01_l ring_02_l ring_03_l pinky_01_l pinky_02_l pinky_03_l "
-	"thumb_01_r thumb_02_r thumb_03_r index_01_r index_02_r index_03_r middle_01_r middle_02_r middle_03_r "
-	"ring_01_r ring_02_r ring_03_r pinky_01_r pinky_02_r pinky_03_r");
-static const TCHAR* const GSourceFingerBonesFourDigits = TEXT(
-	"thumb_01_l thumb_02_l thumb_03_l index_01_l index_02_l index_03_l middle_01_l middle_02_l middle_03_l "
-	"ring_01_l ring_02_l ring_03_l "
-	"thumb_01_r thumb_02_r thumb_03_r index_01_r index_02_r index_03_r middle_01_r middle_02_r middle_03_r "
-	"ring_01_r ring_02_r ring_03_r");
-static const TCHAR* const GSourceFingerBonesNone = TEXT("");
-
-struct FEnemyRigSourceFingerRecord
-{
-	const TCHAR* RigName;
-	const TCHAR* SourceFingerBones;
-};
-
-static const FEnemyRigSourceFingerRecord GEnemyRigSourceFingerRecords[] = {
-	{ TEXT("SK_Chr_AlienRobot_Trooper"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_AlienRobot_Marksman"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_AlienRobot_Heavy"), GSourceFingerBonesNone },
-	{ TEXT("SK_Chr_AlienRobot_Miniboss"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_AlienRobot_Boss"), GSourceFingerBonesFourDigits },
-	{ TEXT("SK_Chr_Pirate_Raider"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_Pirate_Gunner"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_Pirate_Brute"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_Pirate_Captain"), GSourceFingerBonesFiveDigits }
-};
-
-// Returns the recorded source finger bone list of one enemy rig (space separated), or
-// nullptr when the rig has no record.
-static const FEnemyRigSourceFingerRecord* FindEnemyRigSourceFingerRecord(const FString& RigName)
-{
-	for (const FEnemyRigSourceFingerRecord& Record : GEnemyRigSourceFingerRecords)
-	{
-		if (RigName == Record.RigName)
-		{
-			return &Record;
-		}
-	}
-	return nullptr;
-}
-
 // Finger weight audit rule. Each rig is checked against its recorded list of real source
-// finger bones (GEnemyRigSourceFingerRecords). The shared enemy skeleton has 30 finger bones;
+// finger bones (GEnemyRigMaterialPairs). The shared enemy skeleton has 30 finger bones;
 // normalize_shared_skeleton.js adds the bones a source rig lacks as unweighted placeholders,
 // and those placeholders are not in the recorded list, so they need no weight.
 // - A rig must weight every recorded source finger bone. Five-digit rigs record 30 bones and
@@ -705,21 +674,9 @@ FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
 	for (const FEnemyRigMaterialPair& Pair : GEnemyRigMaterialPairs)
 	{
 		const FString RigName(Pair.RigName);
-		const FEnemyRigSourceFingerRecord* SourceRecord = FindEnemyRigSourceFingerRecord(RigName);
-		if (!SourceRecord)
-		{
-			Recorded += FString::Printf(TEXT("%s=no-recorded-source-fingers "), *RigName);
-			Problems += FString::Printf(TEXT("%s=no-recorded-source-fingers "), *RigName);
-			continue;
-		}
-		FString SourceList(SourceRecord->SourceFingerBones);
+		FString SourceList(Pair.SourceFingerBones);
 		TArray<FString> SourceBoneList;
 		SourceList.ParseIntoArray(SourceBoneList, TEXT(" "), true);
-		TSet<FString> SourceBones;
-		for (const FString& SourceBone : SourceBoneList)
-		{
-			SourceBones.Add(SourceBone);
-		}
 		const FString MeshPath = FString::Printf(TEXT("/Game/Characters/EnemyRigs/%s.%s"), *RigName, *RigName);
 		const USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, *MeshPath);
 		if (!Mesh)
@@ -735,7 +692,7 @@ FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
 		FString UnweightedSource;
 		for (int32 Index = 0; Index < FingerNames.Num(); ++Index)
 		{
-			if (!SourceBones.Contains(FingerNames[Index]))
+			if (!SourceBoneList.Contains(FingerNames[Index]))
 			{
 				continue;
 			}
@@ -795,7 +752,7 @@ FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
 			FString WeightedPlaceholders;
 			for (int32 Index = 0; Index < FingerNames.Num(); ++Index)
 			{
-				if (!SourceBones.Contains(FingerNames[Index]) && BoneWeights[Index] >= MinWeightedFingerBoneWeight)
+				if (!SourceBoneList.Contains(FingerNames[Index]) && BoneWeights[Index] >= MinWeightedFingerBoneWeight)
 				{
 					WeightedPlaceholders += FingerNames[Index] + TEXT(" ");
 				}
