@@ -10,9 +10,9 @@ class UStaticMeshComponent;
 class UWorld;
 
 /**
- * Capped pool of local bullet marks. One instanced mesh component and one shared material hold
- * up to MaxMarks dark marks, so sustained fire does not spawn an actor and two dynamic materials
- * per hit. The oldest mark is overwritten when the pool is full; marks expire after 30 s.
+ * Capped pool of local bullet marks. One instanced plane component and one shared bullet-hole
+ * material hold up to MaxMarks impact marks, so sustained fire does not spawn an actor and two
+ * dynamic materials per hit. The oldest mark is overwritten when the pool is full; marks expire after 30 s.
  */
 UCLASS()
 class AETHERWAKEEMPIRES_API ASRBulletMarkPool : public AActor

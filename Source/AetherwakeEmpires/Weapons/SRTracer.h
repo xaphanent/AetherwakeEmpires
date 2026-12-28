@@ -18,9 +18,11 @@ public:
 	void InitTracer(const FVector& Start, const FVector& End);
 
 	FVector GetTracerStart() const { return TracerStart; }
+	FVector GetTracerEnd() const { return TracerEnd; }
 
 protected:
 	FVector TracerStart = FVector::ZeroVector;
+	FVector TracerEnd = FVector::ZeroVector;
 
 	UPROPERTY(VisibleAnywhere, Category = "Tracer")
 	TObjectPtr<UStaticMeshComponent> TracerMesh;

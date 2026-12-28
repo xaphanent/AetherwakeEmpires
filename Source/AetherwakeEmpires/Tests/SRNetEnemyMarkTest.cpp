@@ -2,16 +2,25 @@
 
 #include "AI/SRUtilityBrainComponent.h"
 #include "AetherwakeEmpires.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Cover/SRCoverActor.h"
 #include "Cover/SRCoverComponent.h"
 #include "Cover/SRCoverTypes.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/HUD.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
+#include "Misc/CommandLine.h"
+#include "UnrealClient.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/FileHelper.h"
@@ -36,7 +45,8 @@ namespace
 	constexpr float ClientTimeoutSeconds = 70.0f;
 	constexpr float ClientReadyTimeoutSeconds = 40.0f;
 
-	void RecordNewTracers(const UWorld* World, TArray<TWeakObjectPtr<AActor>>& Seen, TArray<FVector>& OutStarts)
+	void RecordNewTracers(const UWorld* World, TArray<TWeakObjectPtr<AActor>>& Seen, TArray<FVector>& OutStarts,
+		TArray<ASRTracer*>* OutNewTracers = nullptr)
 	{
 		if (!World)
 		{
@@ -52,6 +62,10 @@ namespace
 			}
 			Seen.Add(Key);
 			OutStarts.Add(Tracer->GetTracerStart());
+			if (OutNewTracers)
+			{
+				OutNewTracers->Add(Tracer);
+			}
 		}
 	}
 
@@ -72,6 +86,150 @@ namespace
 	}
 }
 
+void FTracerCapture::Begin(UWorld* World, AActor* Owner, APlayerController* LocalPC, ASRTracer* Tracer,
+	const FString& InFile, const TFunction<void(bool, const FString&)>& CheckFn)
+{
+	File = InFile;
+	if (!Tracer || !World || !Owner || !LocalPC || !GEngine || !GEngine->GameViewport)
+	{
+		CheckFn(false, FString::Printf(TEXT("file=%s no windowed game viewport"), *File));
+		bActive = false;
+		return;
+	}
+	PinnedTracer = Tracer;
+	// Keep the short tracer visible long enough to switch the camera and take the frame.
+	Tracer->SetLifeSpan(4.0f);
+	bActive = true;
+	bRequested = false;
+	WarmupTime = 0.0f;
+	RequestTime = 0.0f;
+
+	const FVector Start = Tracer->GetTracerStart();
+	const FVector End = Tracer->GetTracerEnd();
+	const FVector Axis = (End - Start).GetSafeNormal();
+	FVector Side = FVector::CrossProduct(FVector::UpVector, Axis).GetSafeNormal();
+	if (Side.IsNearlyZero())
+	{
+		Side = FVector::RightVector;
+	}
+	const FVector Mid = (Start + End) * 0.5f;
+	// Stand beside the shot line, inside the room, so the enemy, weapon, full tracer line
+	// and wall impact all show clearly in profile.
+	const FVector CamPos = Mid + Side * 205.0f - Axis * 25.0f + FVector(0.0f, 0.0f, 35.0f);
+	const FVector LookAt = Mid + FVector(0.0f, 0.0f, 10.0f);
+	const FRotator CamRot = (LookAt - CamPos).Rotation();
+	if (!Camera.IsValid())
+	{
+		FActorSpawnParameters Params;
+		Params.Owner = Owner;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		Camera.Reset(World->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), CamPos, CamRot, Params));
+	}
+	if (Camera.IsValid())
+	{
+		Camera->SetActorLocationAndRotation(CamPos, CamRot);
+		if (UCameraComponent* CameraComp = Camera->GetCameraComponent())
+		{
+			CameraComp->SetFieldOfView(55.0f);
+			CameraComp->PostProcessSettings.bOverride_AutoExposureMinBrightness = true;
+			CameraComp->PostProcessSettings.bOverride_AutoExposureMaxBrightness = true;
+			CameraComp->PostProcessSettings.AutoExposureMinBrightness = 6.3f;
+			CameraComp->PostProcessSettings.AutoExposureMaxBrightness = 6.3f;
+			CameraComp->PostProcessBlendWeight = 1.0f;
+		}
+	}
+	if (!Light.IsValid())
+	{
+		Light.Reset(NewObject<UPointLightComponent>(Owner, TEXT("TracerCaptureLight")));
+		Light->SetMobility(EComponentMobility::Movable);
+		Light->SetIntensityUnits(ELightUnits::Candelas);
+		Light->SetAttenuationRadius(800.0f);
+		Light->SetSourceRadius(12.0f);
+		Light->SetCastShadows(false);
+		Light->RegisterComponent();
+	}
+	if (Light.IsValid())
+	{
+		const float Dist = static_cast<float>(FVector::Dist(CamPos, Mid));
+		Light->SetWorldLocation(CamPos + FVector(0.0f, 0.0f, 20.0f));
+		Light->SetIntensity(0.0007f * Dist * Dist);
+		Light->SetVisibility(true);
+	}
+	if (Camera.IsValid())
+	{
+		LocalPC->SetViewTarget(Camera.Get());
+		if (AHUD* Hud = LocalPC->GetHUD())
+		{
+			bHudWasShown = Hud->bShowHUD != 0;
+			Hud->bShowHUD = false;
+		}
+	}
+}
+
+void FTracerCapture::Tick(float DeltaSeconds, APlayerController* LocalPC,
+	const TFunction<void(bool, const FString&)>& CheckFn)
+{
+	if (!bActive)
+	{
+		return;
+	}
+	const FString FullPath = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / File);
+	if (!bRequested)
+	{
+		WarmupTime += DeltaSeconds;
+		if (WarmupTime >= 0.10f)
+		{
+			IFileManager::Get().Delete(*FullPath, false, true, true);
+			FScreenshotRequest::RequestScreenshot(FullPath, false, false);
+			RequestTime = 0.0f;
+			bRequested = true;
+		}
+		return;
+	}
+	RequestTime += DeltaSeconds;
+	const int64 Bytes = IFileManager::Get().FileSize(*FullPath);
+	const bool bRequestDone = !FScreenshotRequest::IsScreenshotRequested();
+	if ((bRequestDone && Bytes > 0 && RequestTime >= 0.25f) || RequestTime > 3.0f)
+	{
+		CheckFn(bRequestDone && Bytes > 0,
+			FString::Printf(TEXT("file=%s bytes=%lld camera=%s tracerStart=%s tracerEnd=%s"), *FullPath, Bytes,
+				Camera.IsValid() ? *Camera->GetActorLocation().ToCompactString() : TEXT("none"),
+				PinnedTracer.IsValid() ? *PinnedTracer->GetTracerStart().ToCompactString() : TEXT("none"),
+				PinnedTracer.IsValid() ? *PinnedTracer->GetTracerEnd().ToCompactString() : TEXT("none")));
+		Restore(LocalPC);
+	}
+}
+
+void FTracerCapture::Restore(APlayerController* LocalPC)
+{
+	if (!bActive)
+	{
+		return;
+	}
+	bActive = false;
+	if (Light.IsValid())
+	{
+		Light->SetVisibility(false);
+	}
+	if (LocalPC)
+	{
+		if (AHUD* Hud = LocalPC->GetHUD())
+		{
+			Hud->bShowHUD = bHudWasShown;
+		}
+		if (APawn* Pawn = LocalPC->GetPawn())
+		{
+			LocalPC->SetViewTarget(Pawn);
+		}
+	}
+	if (PinnedTracer.IsValid())
+	{
+		PinnedTracer->SetLifeSpan(0.05f);
+	}
+	PinnedTracer = nullptr;
+	bRequested = false;
+}
+
 ASRNetEnemyMarkTest::ASRNetEnemyMarkTest()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -79,6 +237,7 @@ ASRNetEnemyMarkTest::ASRNetEnemyMarkTest()
 	bReplicates = true;
 	bAlwaysRelevant = true;
 	SetReplicates(true);
+	bCaptureTracer = FParse::Param(FCommandLine::Get(), TEXT("SRNetEnemyMarkCapture"));
 }
 
 void ASRNetEnemyMarkTest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -281,7 +440,32 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 	}
 	TotalTime += DeltaSeconds;
 	StateTime += DeltaSeconds;
-	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts);
+	TArray<ASRTracer*> NewTracers;
+	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts, &NewTracers);
+	if (bCaptureTracer && !bCaptureAttempted && HasAuthority())
+	{
+		for (ASRTracer* Tracer : NewTracers)
+		{
+			if (IsValid(Tracer) && (ExpectedEnemyMuzzle.IsNearlyZero()
+				|| FVector::Dist(Tracer->GetTracerStart(), ExpectedEnemyMuzzle) <= MaxTracerMuzzleDistanceCm))
+			{
+				bCaptureAttempted = true;
+				TracerCapture.Begin(GetWorld(), this, FindLocalController(), Tracer, TEXT("NetEnemyMarkHostTracer.png"),
+					[this](bool bOk, const FString& Detail)
+					{
+						Check(bOk, TEXT("host enemy wall tracer screenshot saved"), Detail);
+					});
+				break;
+			}
+		}
+	}
+	if (TracerCapture.IsActive())
+	{
+		TracerCapture.Tick(DeltaSeconds, FindLocalController(), [this](bool bOk, const FString& Detail)
+		{
+			Check(bOk, TEXT("host enemy wall tracer screenshot saved"), Detail);
+		});
+	}
 
 	// Optional simulated latency and packet loss on the host's link to the client.
 	if (!bHostLossApplied && GetNetMode() != NM_Client)
@@ -416,10 +600,6 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 			{
 				Enemy->SetActorRotation(FRotator(0.0f, FireDirection.Rotation().Yaw, 0.0f));
 			}
-			ExpectedEnemyMuzzle = Enemy->GetEnemyWeapon()
-				? Enemy->GetEnemyWeapon()->GetMuzzleLocation() : FVector::ZeroVector;
-			Enemy->ForceAttackTarget(HostMarine);
-			Enemy->AllowOneShotNow();
 		}
 		Check(bSetupOk, TEXT("host enemy line of fire meets the station wall"),
 			FString::Printf(TEXT("enemy=%s wall=%s component=%s wallPoint=%s expectedPoint=%s marine=%s"),
@@ -438,8 +618,33 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 		StateTime = 0.0f;
 		break;
 	}
-	case 2: // Wait for the enemy shot, then check the host mark and publish the hit point.
+	case 2: // Let the weapon mount in the enemy's hand, fire, then check the host mark.
 	{
+		if (!bWallShotArmed)
+		{
+			if (StateTime < 0.25f)
+			{
+				break;
+			}
+			if (Enemy && HostMarine)
+			{
+				const FVector MarineTarget = HostMarine->GetCapsuleComponent()
+					? HostMarine->GetCapsuleComponent()->GetComponentLocation() : HostMarine->GetActorLocation();
+				const FVector EnemyEye = Enemy->GetActorLocation() + FVector(0.0f, 0.0f, 50.0f);
+				const FVector FireDirection = (MarineTarget - EnemyEye).GetSafeNormal();
+				if (!FireDirection.IsNearlyZero())
+				{
+					Enemy->SetActorRotation(FRotator(0.0f, FireDirection.Rotation().Yaw, 0.0f));
+				}
+				ExpectedEnemyMuzzle = Enemy->GetEnemyWeapon()
+					? Enemy->GetEnemyWeapon()->GetMuzzleLocation() : FVector::ZeroVector;
+				ForceNetUpdate();
+				Enemy->ForceAttackTarget(HostMarine);
+				Enemy->AllowOneShotNow();
+			}
+			bWallShotArmed = true;
+			break;
+		}
 		const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
 		const int32 MarksAfter = Pool ? Pool->GetLiveMarkCount() : 0;
 		const bool bShotSeen = Enemy && Enemy->GetShotsFired() == ShotsBefore + 1;
@@ -788,6 +993,7 @@ ASRNetEnemyMarkObserver::ASRNetEnemyMarkObserver()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.TickInterval = 0.0f;
+	bCaptureTracer = FParse::Param(FCommandLine::Get(), TEXT("SRNetEnemyMarkCapture"));
 }
 
 void ASRNetEnemyMarkObserver::LogStep(const FString& Step, const FString& Detail)
@@ -843,7 +1049,34 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 		return;
 	}
 	TotalTime += DeltaSeconds;
-	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts);
+	TArray<ASRTracer*> NewTracers;
+	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts, &NewTracers);
+	APlayerController* LocalPC = UGameplayStatics::GetPlayerController(this, 0);
+	if (bCaptureTracer && !bCaptureAttempted)
+	{
+		const FVector Muzzle = HostTest ? HostTest->GetExpectedEnemyMuzzle() : FVector::ZeroVector;
+		for (ASRTracer* Tracer : NewTracers)
+		{
+			if (IsValid(Tracer) && (Muzzle.IsNearlyZero()
+				|| FVector::Dist(Tracer->GetTracerStart(), Muzzle) <= MaxTracerMuzzleDistanceCm))
+			{
+				bCaptureAttempted = true;
+				TracerCapture.Begin(GetWorld(), this, LocalPC, Tracer, TEXT("NetEnemyMarkClientTracer.png"),
+					[this](bool bOk, const FString& Detail)
+					{
+						Check(bOk, TEXT("client enemy wall tracer screenshot saved"), Detail);
+					});
+				break;
+			}
+		}
+	}
+	if (TracerCapture.IsActive())
+	{
+		TracerCapture.Tick(DeltaSeconds, LocalPC, [this](bool bOk, const FString& Detail)
+		{
+			Check(bOk, TEXT("client enemy wall tracer screenshot saved"), Detail);
+		});
+	}
 
 	// Optional simulated latency and packet loss on the client's link.
 	if (!bLossApplied && GetNetMode() == NM_Client)

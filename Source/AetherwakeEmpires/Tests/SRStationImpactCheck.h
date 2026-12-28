@@ -71,6 +71,7 @@ private:
 		bool bEnemy;
 		bool bCover;
 		bool bProjectile;
+		const TCHAR* CaptureFile;
 	};
 
 	void BeginWorld();
@@ -79,6 +80,7 @@ private:
 	void EvaluateShot(bool bFirst);
 	void BeginSecondShot();
 	void BeginMarkCapture();
+	void EndMarkCapture();
 	void CleanupEnemy();
 	void CleanupTarget();
 	void Finish();
@@ -131,7 +133,7 @@ private:
 	bool bSetupOk = false;
 
 	TArray<FCase> Cases;
-	FCase Current = { TEXT("player bolt"), TEXT("wall"), false, false, true };
+	FCase Current = { TEXT("player bolt"), TEXT("wall"), false, false, true, nullptr };
 	EPhase Phase = EPhase::WaitForWorld;
 	float PhaseTime = 0.0f;
 	float PhaseDuration = 0.0f;
@@ -141,8 +143,7 @@ private:
 	bool bWorldStarted = false;
 	bool bCaptureMark = false;
 	bool bMarkCaptureRequested = false;
-	int32 MarksCaptured = 0;
-	FString MarkCaptureFile;
+	bool bHudWasShown = false;
 	float MarkCaptureRequestTime = 0.0f;
 
 	// Per-shot bookkeeping.
@@ -157,8 +158,6 @@ private:
 	FVector ShotHitPoint = FVector::ZeroVector;
 	FVector ShotHitNormal = FVector::ZeroVector;
 	FString ShotHitComponent;
-	FDelegateHandle ShotHandle;
-	FDelegateHandle SpawnHandle;
 	TWeakObjectPtr<ASRProjectile> ShotProjectile;
 	int32 BoltsSpawned = 0;
 	bool bProjectileHit = false;

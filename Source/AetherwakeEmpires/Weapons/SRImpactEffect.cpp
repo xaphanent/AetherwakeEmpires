@@ -31,10 +31,17 @@ ASRBulletMarkPool::ASRBulletMarkPool()
 	MarkMesh->SetCanEverAffectNavigation(false);
 	MarkMesh->ComponentTags.Add(FName(TEXT("BulletMark")));
 
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-	if (SphereMesh.Succeeded())
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> PlaneMesh(TEXT("/Engine/BasicShapes/Plane.Plane"));
+	if (PlaneMesh.Succeeded())
 	{
-		MarkMesh->SetStaticMesh(SphereMesh.Object);
+		MarkMesh->SetStaticMesh(PlaneMesh.Object);
+	}
+
+	// Load the impact material with the class so its shader is ready before the first shot lands.
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> ImpactMaterial(TEXT("/Game/Materials/M_BulletImpact.M_BulletImpact"));
+	if (ImpactMaterial.Succeeded())
+	{
+		MarkMesh->SetMaterial(0, ImpactMaterial.Object);
 	}
 
 	SlotTransforms.SetNum(MaxMarks);
@@ -49,9 +56,14 @@ void ASRBulletMarkPool::BeginPlay()
 	SetActorTickEnabled(false);
 
 	// One shared material for the whole pool, not one dynamic material per mark.
+	// The procedural material draws the soot splat, crater, bare rim and cracks on a flat plane.
 	if (MarkMesh)
 	{
-		if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+		if (UMaterialInterface* ImpactMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_BulletImpact.M_BulletImpact")))
+		{
+			MarkMesh->SetMaterial(0, ImpactMaterial);
+		}
+		else if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
 		{
 			if (UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(BaseMaterial, this))
 			{
@@ -156,8 +168,13 @@ bool ASRBulletMarkPool::AddBulletMark(const FVector& ImpactLocation, const FVect
 	}
 	ExpireMarks();
 
-	const FTransform MarkTransform(Normal.Rotation(), ImpactLocation + Normal * 0.3f,
-		FVector(0.006f, 0.095f, 0.095f));
+	// The plane mesh faces +Z. A 6-7.5 cm plane holds a small bullet hole and tight soot smudge.
+	// Turn it to the surface normal and spin it so repeated hits do not look identical.
+	const float MarkSize = FMath::FRandRange(0.06f, 0.075f);
+	const float Spin = FMath::FRandRange(0.0f, 2.0f * PI);
+	const FQuat Orientation = FQuat::FindBetweenNormals(FVector::UpVector, Normal) * FQuat(FVector::UpVector, Spin);
+	const FTransform MarkTransform(Orientation, ImpactLocation + Normal * 0.3f,
+		FVector(MarkSize, MarkSize, 1.0f));
 	int32 Slot = INDEX_NONE;
 	for (int32 Index = 0; Index < InstanceCount; ++Index)
 	{

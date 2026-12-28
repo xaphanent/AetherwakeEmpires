@@ -1,15 +1,44 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Camera/CameraActor.h"
+#include "Components/PointLightComponent.h"
 #include "GameFramework/Actor.h"
+#include "UObject/StrongObjectPtr.h"
 #include "SRNetEnemyMarkTest.generated.h"
 
+class ACameraActor;
+class APlayerController;
 class ASRMarineCharacter;
 class ASRCoverActor;
 class ASRStationGenerator;
 class ASRStationImpactTestEnemy;
+class ASRTracer;
 class ASRWeaponBase;
+class UPointLightComponent;
+class UWorld;
 struct FHitResult;
+
+/** Pins the first enemy wall tracer briefly, takes one side-camera frame, then restores the view. */
+struct FTracerCapture
+{
+	void Begin(UWorld* World, AActor* Owner, APlayerController* LocalPC, ASRTracer* Tracer, const FString& InFile,
+		const TFunction<void(bool, const FString&)>& CheckFn);
+	void Tick(float DeltaSeconds, APlayerController* LocalPC, const TFunction<void(bool, const FString&)>& CheckFn);
+	void Restore(APlayerController* LocalPC);
+	bool IsActive() const { return bActive; }
+
+private:
+	TStrongObjectPtr<ACameraActor> Camera;
+	TStrongObjectPtr<UPointLightComponent> Light;
+	TWeakObjectPtr<ASRTracer> PinnedTracer;
+	FString File;
+	float WarmupTime = 0.0f;
+	float RequestTime = 0.0f;
+	bool bActive = false;
+	bool bRequested = false;
+	bool bHudWasShown = false;
+};
 
 /**
  * Host half of the two-player gunshot mark check on L_Station.
@@ -91,9 +120,13 @@ protected:
 	int32 Checks = 0;
 	int32 Failures = 0;
 	bool bPlayersLogged = false;
+	bool bWallShotArmed = false;
 	bool bHostLagApplied = false;
 	bool bHostLossApplied = false;
 	bool bFinished = false;
+	FTracerCapture TracerCapture;
+	bool bCaptureTracer = false;
+	bool bCaptureAttempted = false;
 	int32 ShotsBefore = 0;
 	int32 MarksBefore = 0;
 	int32 PlayerMarksBefore = 0;
@@ -146,6 +179,9 @@ protected:
 	FVector ExpectedEnemyMuzzle = FVector::ZeroVector;
 	TArray<FVector> ObservedTracerStarts;
 	TArray<TWeakObjectPtr<AActor>> SeenTracers;
+	FTracerCapture TracerCapture;
+	bool bCaptureTracer = false;
+	bool bCaptureAttempted = false;
 	bool bSentReady = false;
 	bool bLagApplied = false;
 	bool bLossApplied = false;

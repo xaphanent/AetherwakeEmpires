@@ -16,6 +16,7 @@
 #include "EngineUtils.h"
 #include "Game/SRShootTarget.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/HUD.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
@@ -136,16 +137,7 @@ bool ASRStationImpactCheck::FindStationWall(const FVector& Eye, FHitResult& OutH
 		const float Yaw = Index * 15.0f;
 		const FVector Direction = FRotator(0.0f, Yaw, 0.0f).Vector();
 		FHitResult Hit;
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(SRStationImpactWallSearch), true, Marine.Get());
-		if (TestWeapon)
-		{
-			Params.AddIgnoredActor(TestWeapon);
-		}
-		if (ProjectileWeapon)
-		{
-			Params.AddIgnoredActor(ProjectileWeapon);
-		}
-		if (!World->LineTraceSingleByChannel(Hit, Eye, Eye + Direction * 4000.0f, ECC_Visibility, Params))
+		if (!TraceLine(Eye, Eye + Direction * 4000.0f, Marine.Get(), nullptr, ECC_Visibility, Hit))
 		{
 			continue;
 		}
@@ -254,9 +246,8 @@ void ASRStationImpactCheck::BeginMarkCapture()
 {
 	UWorld* World = GetWorld();
 	APlayerController* LocalPC = PC.Get();
-	if (!World || !LocalPC || !Marine.IsValid() || !GEngine || !GEngine->GameViewport)
+	if (!World || !LocalPC || !Marine.IsValid() || !GEngine || !GEngine->GameViewport || !Current.CaptureFile)
 	{
-		MarksCaptured = 4;
 		LogStep(TEXT("mark capture"), TEXT("skipped: no windowed game viewport"));
 		BeginSecondShot();
 		return;
@@ -306,14 +297,37 @@ void ASRStationImpactCheck::BeginMarkCapture()
 	if (CaptureCamera)
 	{
 		LocalPC->SetViewTarget(CaptureCamera);
+		if (AHUD* Hud = LocalPC->GetHUD())
+		{
+			bHudWasShown = Hud->bShowHUD != 0;
+			Hud->bShowHUD = false;
+		}
 	}
-	MarkCaptureFile = Current.bEnemy
-		? (Current.bCover ? TEXT("StationImpactMarkEnemyCover.png") : TEXT("StationImpactMarkEnemyWall.png"))
-		: (Current.bCover ? TEXT("StationImpactMarkCover.png") : TEXT("StationImpactMark.png"));
 	bMarkCaptureRequested = false;
 	LogStep(TEXT("mark capture"), FString::Printf(TEXT("camera=%s looking at mark=%s normal=%s file=%s"),
-		*CamPos.ToCompactString(), *Hit.ToCompactString(), *Normal.ToCompactString(), *MarkCaptureFile));
+		*CamPos.ToCompactString(), *Hit.ToCompactString(), *Normal.ToCompactString(), Current.CaptureFile));
 	BeginPhase(EPhase::MarkCaptureWait, 0.0f);
+}
+
+void ASRStationImpactCheck::EndMarkCapture()
+{
+	if (CaptureLight)
+	{
+		CaptureLight->SetVisibility(false);
+	}
+	if (APlayerController* LocalPC = PC.Get())
+	{
+		if (AHUD* Hud = LocalPC->GetHUD())
+		{
+			Hud->bShowHUD = bHudWasShown;
+		}
+		if (Marine.IsValid())
+		{
+			LocalPC->SetViewTarget(Marine.Get());
+		}
+	}
+	bMarkCaptureRequested = false;
+	BeginSecondShot();
 }
 
 void ASRStationImpactCheck::BeginWorld()
@@ -409,12 +423,12 @@ void ASRStationImpactCheck::BeginWorld()
 	}
 
 	Cases = {
-		{ TEXT("player bolt"), TEXT("wall"), false, false, true },
-		{ TEXT("player bolt"), TEXT("cover"), false, true, true },
-		{ TEXT("player hitscan"), TEXT("wall"), false, false, false },
-		{ TEXT("player hitscan"), TEXT("cover"), false, true, false },
-		{ TEXT("enemy"), TEXT("wall"), true, false, false },
-		{ TEXT("enemy"), TEXT("cover"), true, true, false }
+		{ TEXT("player bolt"), TEXT("wall"), false, false, true, TEXT("StationImpactMark.png") },
+		{ TEXT("player bolt"), TEXT("cover"), false, true, true, TEXT("StationImpactMarkCover.png") },
+		{ TEXT("player hitscan"), TEXT("wall"), false, false, false, nullptr },
+		{ TEXT("player hitscan"), TEXT("cover"), false, true, false, nullptr },
+		{ TEXT("enemy"), TEXT("wall"), true, false, false, TEXT("StationImpactMarkEnemyWall.png") },
+		{ TEXT("enemy"), TEXT("cover"), true, true, false, TEXT("StationImpactMarkEnemyCover.png") }
 	};
 	CaseIndex = 0;
 	BeginPhase(EPhase::NextCase, 0.12f);
@@ -597,7 +611,8 @@ void ASRStationImpactCheck::SetupCase()
 				bSetupOk = true;
 				break;
 			}
-			if (bSetupOk)
+			bSetupOk = false;
+			if (EnemyLocation != FVector::ZeroVector)
 			{
 				Enemy = SpawnEnemyAt(EnemyLocation);
 				if (Enemy)
@@ -612,15 +627,7 @@ void ASRStationImpactCheck::SetupCase()
 						ExpectedComponent = ActualHit.GetComponent() ? ActualHit.GetComponent()->GetName() : TEXT("none");
 						bSetupOk = true;
 					}
-					else
-					{
-						bSetupOk = false;
-					}
 					Enemy->ForceAttackTarget(LocalMarine);
-				}
-				else
-				{
-					bSetupOk = false;
 				}
 			}
 		}
@@ -686,32 +693,7 @@ void ASRStationImpactCheck::StartShot()
 		return;
 	}
 
-	if (Current.bProjectile)
-	{
-		ASRWeaponBase* Weapon = ProjectileWeapon;
-		if (!Weapon)
-		{
-			return;
-		}
-		FRotator Aim = (AimPoint - LocalMarine->GetPawnViewLocation()).Rotation();
-		Aim.Roll = 0.0f;
-		LocalPC->SetControlRotation(Aim);
-		ProjectileAmmoBefore = Weapon->GetCurrentAmmo();
-		SpawnHandle = Weapon->OnProjectileSpawned.AddUObject(this, &ASRStationImpactCheck::OnProjectileSpawned);
-		Weapon->StartFire(&Aim, true);
-		Weapon->StopFire();
-		if (SpawnHandle.IsValid())
-		{
-			Weapon->OnProjectileSpawned.Remove(SpawnHandle);
-			SpawnHandle.Reset();
-		}
-		ProjectileAmmoAfter = Weapon->GetCurrentAmmo();
-		return;
-	}
-
-	ASRWeaponBase* Weapon = TestWeapon;
-	AmmoBefore = 0;
-	AmmoAfter = 0;
+	ASRWeaponBase* Weapon = Current.bProjectile ? ProjectileWeapon.Get() : TestWeapon.Get();
 	if (!Weapon)
 	{
 		return;
@@ -719,15 +701,21 @@ void ASRStationImpactCheck::StartShot()
 	FRotator Aim = (AimPoint - LocalMarine->GetPawnViewLocation()).Rotation();
 	Aim.Roll = 0.0f;
 	LocalPC->SetControlRotation(Aim);
+	if (Current.bProjectile)
+	{
+		ProjectileAmmoBefore = Weapon->GetCurrentAmmo();
+		const FDelegateHandle Handle = Weapon->OnProjectileSpawned.AddUObject(this, &ASRStationImpactCheck::OnProjectileSpawned);
+		Weapon->StartFire(&Aim, true);
+		Weapon->StopFire();
+		Weapon->OnProjectileSpawned.Remove(Handle);
+		ProjectileAmmoAfter = Weapon->GetCurrentAmmo();
+		return;
+	}
 	AmmoBefore = Weapon->GetCurrentAmmo();
-	ShotHandle = Weapon->OnShotResolved.AddUObject(this, &ASRStationImpactCheck::OnShotResolved);
+	const FDelegateHandle Handle = Weapon->OnShotResolved.AddUObject(this, &ASRStationImpactCheck::OnShotResolved);
 	Weapon->StartFire(&Aim, true);
 	Weapon->StopFire();
-	if (ShotHandle.IsValid())
-	{
-		Weapon->OnShotResolved.Remove(ShotHandle);
-		ShotHandle.Reset();
-	}
+	Weapon->OnShotResolved.Remove(Handle);
 	AmmoAfter = Weapon->GetCurrentAmmo();
 }
 
@@ -980,9 +968,7 @@ void ASRStationImpactCheck::Tick(float DeltaSeconds)
 		if (PhaseTime >= PhaseDuration)
 		{
 			EvaluateShot(true);
-			const bool bCaptureCase = (!Current.bEnemy && Current.bProjectile && CaseIndex < 2)
-				|| (Current.bEnemy && (CaseIndex == 4 || CaseIndex == 5));
-			if (bCaptureMark && MarksCaptured < 4 && bCaptureCase)
+			if (bCaptureMark && Current.CaptureFile)
 			{
 				BeginMarkCapture();
 				break;
@@ -1025,7 +1011,7 @@ void ASRStationImpactCheck::Tick(float DeltaSeconds)
 
 	case EPhase::MarkCaptureWait:
 	{
-		const FString FullPath = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / MarkCaptureFile);
+		const FString FullPath = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / Current.CaptureFile);
 		if (!bMarkCaptureRequested)
 		{
 			if (PhaseTime >= 0.5f && CaptureCamera)
@@ -1038,8 +1024,7 @@ void ASRStationImpactCheck::Tick(float DeltaSeconds)
 			else if (PhaseTime > 4.0f)
 			{
 				Check(false, TEXT("mark screenshot saved from the in-game camera"), TEXT("camera was not ready"));
-				++MarksCaptured;
-				BeginSecondShot();
+				EndMarkCapture();
 			}
 			break;
 		}
@@ -1053,20 +1038,7 @@ void ASRStationImpactCheck::Tick(float DeltaSeconds)
 					*FullPath, Bytes, TotalTime - MarkCaptureRequestTime,
 					CaptureCamera ? *CaptureCamera->GetActorLocation().ToCompactString() : TEXT("none"),
 					*ExpectedHitPoint.ToCompactString()));
-			if (CaptureLight)
-			{
-				CaptureLight->SetVisibility(false);
-			}
-			if (APlayerController* LocalPC = PC.Get())
-			{
-				if (Marine.IsValid())
-				{
-					LocalPC->SetViewTarget(Marine.Get());
-				}
-			}
-			++MarksCaptured;
-			bMarkCaptureRequested = false;
-			BeginSecondShot();
+			EndMarkCapture();
 		}
 		break;
 	}

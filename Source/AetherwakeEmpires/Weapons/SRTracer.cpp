@@ -36,6 +36,7 @@ void ASRTracer::InitTracer(const FVector& Start, const FVector& End)
 	}
 
 	TracerStart = Start;
+	TracerEnd = End;
 	SetActorLocation((Start + End) * 0.5f);
 	SetActorRotation(FRotationMatrix::MakeFromZ(Delta).Rotator());
 

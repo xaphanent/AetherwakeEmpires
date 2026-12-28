@@ -12,19 +12,18 @@ $Project = Join-Path $ProjectRoot "AetherwakeEmpires.uproject"
 $Logs = Join-Path $ProjectRoot "Saved\Logs"
 $Log = Join-Path $Logs "StationImpactCheck.log"
 $Report = Join-Path $ProjectRoot "Saved\StationImpactReport.txt"
-$MarkFrame = Join-Path $ProjectRoot "Saved\StationImpactMark.png"
-$CoverMarkFrame = Join-Path $ProjectRoot "Saved\StationImpactMarkCover.png"
-$EnemyWallMarkFrame = Join-Path $ProjectRoot "Saved\StationImpactMarkEnemyWall.png"
-$EnemyCoverMarkFrame = Join-Path $ProjectRoot "Saved\StationImpactMarkEnemyCover.png"
+$Frames = @(
+    (Join-Path $ProjectRoot "Saved\StationImpactMark.png"),
+    (Join-Path $ProjectRoot "Saved\StationImpactMarkCover.png"),
+    (Join-Path $ProjectRoot "Saved\StationImpactMarkEnemyWall.png"),
+    (Join-Path $ProjectRoot "Saved\StationImpactMarkEnemyCover.png")
+)
 $RenderArgs = if ($CaptureMark) { @("-windowed", "-ResX=1280", "-ResY=720", "-SRImpactMarkCapture") } else { @("-nullrhi") }
 
 New-Item -ItemType Directory -Force -Path $Logs | Out-Null
 Remove-Item $Report -ErrorAction SilentlyContinue
 if ($CaptureMark) {
-    Remove-Item $MarkFrame -ErrorAction SilentlyContinue
-    Remove-Item $CoverMarkFrame -ErrorAction SilentlyContinue
-    Remove-Item $EnemyWallMarkFrame -ErrorAction SilentlyContinue
-    Remove-Item $EnemyCoverMarkFrame -ErrorAction SilentlyContinue
+    Remove-Item $Frames -ErrorAction SilentlyContinue
 }
 
 $RunArgs = @("`"$Project`"", "`"/Game/Maps/L_Station`"", "-game") + $RenderArgs + @(
@@ -40,7 +39,7 @@ Write-Host ""
 if (Test-Path $Report) { Get-Content $Report } else { Write-Host "no report written; see $Log" }
 Write-Host ""
 if ($CaptureMark) {
-    foreach ($Frame in @($MarkFrame, $CoverMarkFrame, $EnemyWallMarkFrame, $EnemyCoverMarkFrame)) {
+    foreach ($Frame in $Frames) {
         if (Test-Path $Frame) { Write-Host "frame saved: $Frame" } else { Write-Host "frame missing: $Frame" }
     }
 }
@@ -48,7 +47,7 @@ if ($CaptureMark) {
 if (-not (Test-Path $Report)) { exit 1 }
 if ((Get-Content $Report -Raw) -notmatch "RESULT: PASS") { exit 1 }
 if ($CaptureMark) {
-    foreach ($Frame in @($MarkFrame, $CoverMarkFrame, $EnemyWallMarkFrame, $EnemyCoverMarkFrame)) {
+    foreach ($Frame in $Frames) {
         if (-not (Test-Path $Frame)) { exit 1 }
     }
 }
