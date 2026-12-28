@@ -13,6 +13,7 @@
 #include "Components/PointLightComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Cover/SRCoverActor.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
@@ -651,6 +652,11 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 		bEnemyPoseFrozen = false;
 		// Keep the Marine and the spawned enemies damageable until the 2.5 s first-shot
 		// delay has passed, so the check proves the enemies still deal normal damage.
+		EnemyFired.Init(0, Enemies.Num());
+		EnemyFiredCount = 0;
+		EnemyFirstShotDelay = 0.0f;
+		EnemyLastShotDelay = 0.0f;
+		EnemyFirstDamageDelay = 0.0f;
 		EnemyState = Enemies.Num() > 0 ? 4 : 3;
 		PhaseTime = 0.0f;
 		break;
@@ -661,13 +667,41 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 		const float Delay = TotalTime - EnemyLastPressTime;
 		const bool bMarineAlive = Marine.IsValid() && Marine->IsAlive();
 		const bool bDamageSeen = Health < EnemySpawnHealth;
-		if (bDamageSeen || !bMarineAlive || Delay >= 5.0f)
+		if (bDamageSeen && EnemyFirstDamageDelay <= 0.0f)
+		{
+			EnemyFirstDamageDelay = Delay;
+		}
+		for (int32 FiredIndex = 0; FiredIndex < Enemies.Num(); ++FiredIndex)
+		{
+			const ASREnemyCharacter* Enemy = Enemies[FiredIndex].Get();
+			if (Enemy && Enemy->GetShotsFired() > 0 && EnemyFired.IsValidIndex(FiredIndex) && EnemyFired[FiredIndex] == 0)
+			{
+				EnemyFired[FiredIndex] = 1;
+				++EnemyFiredCount;
+				if (EnemyFirstShotDelay <= 0.0f)
+				{
+					EnemyFirstShotDelay = Delay;
+				}
+				EnemyLastShotDelay = Delay;
+				const int32 Archetype = static_cast<int32>(Enemy->GetEnemyArchetype());
+				const TCHAR* Label = (Archetype >= 0 && Archetype < LabelCount) ? ArchetypeLabels[Archetype] : TEXT("Enemy");
+				LogStep(TEXT("enemy shot"), FString::Printf(TEXT("%s %s firstShot=%.2f s shots=%d"),
+					*Enemy->GetName(), Label, Delay, Enemy->GetShotsFired()));
+			}
+		}
+		const bool bAllFired = Enemies.Num() > 0 && EnemyFiredCount == Enemies.Num();
+		if (bAllFired || !bMarineAlive || Delay >= 5.0f)
 		{
 			const float Damage = bDamageSeen ? EnemySpawnHealth - Health : 0.0f;
-			Check(bDamageSeen && bMarineAlive && Delay >= 2.45f,
+			const float DamageDelay = EnemyFirstDamageDelay > 0.0f ? EnemyFirstDamageDelay : Delay;
+			Check(bDamageSeen && bMarineAlive && DamageDelay >= 2.45f,
 				TEXT("T-key spawned enemies deal damage after the 2.5 s first-shot delay"),
 				FString::Printf(TEXT("delay=%.2f s spawnHealth=%.0f health=%.0f damage=%.0f marineAlive=%d"),
-					Delay, EnemySpawnHealth, Health, Damage, bMarineAlive ? 1 : 0));
+					DamageDelay, EnemySpawnHealth, Health, Damage, bMarineAlive ? 1 : 0));
+			Check(Enemies.Num() == SpawnPresses && bAllFired && EnemyFirstShotDelay >= 2.45f,
+				TEXT("every T-spawned enemy fires after the 2.5 s first-shot delay"),
+				FString::Printf(TEXT("fired=%d/%d firstShot=%.2f s lastShot=%.2f s"),
+					EnemyFiredCount, Enemies.Num(), EnemyFirstShotDelay, EnemyLastShotDelay));
 			// Normal hit damage: enemy shot damage cut by the Marine's armor resistance.
 			// All T-spawned enemies share the same difficulty attack damage.
 			const float Resist = Marine.IsValid()
@@ -687,13 +721,126 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 				TEXT("Marine takes normal enemy hit damage after the delay"),
 				FString::Printf(TEXT("damage=%.0f smallestHit=%.0f hitsAtLeast=%.1f armorResist=%.2f marineAlive=%d"),
 					Damage, NormalHit, NormalHit > 0.0f ? Damage / NormalHit : 0.0f, Resist, bMarineAlive ? 1 : 0));
-			// Capture aid starts after the damage check: the Marine stays damageable and
+			EnemyShotsAtExtraPress.Reset();
+			ExtraEnemies.Reset();
+			EnemyCountAtExtraPress = Enemies.Num();
+			EnemyExtraSpawned = 0;
+			EnemyResumedShotsAfterExtra = 0;
+			EnemyResumedDelayAfterExtra = 0.0f;
+			EnemyExtraPressCount = 0;
+			bExtraTPressStarted = false;
+			bExtraTKeyDown = false;
+			bExtraSpawnChecked = false;
+			ExtraTReleaseTime = 0.0f;
+			ExtraTNextPressTime = 0.0f;
+			ExtraTPressTime = 0.0f;
+			EnemyState = 5;
+			PhaseTime = 0.0f;
+		}
+		break;
+	}
+	case 5:
+	{
+		// Repeated T presses after the full burst show the cap and hold rule: they add
+		// no extra enemies and do not extend the first-shot hold of the ten enemies.
+		constexpr int32 ExtraPresses = 3;
+		if (!bExtraTPressStarted)
+		{
+			bExtraTPressStarted = true;
+			for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : Enemies)
+			{
+				const ASREnemyCharacter* Enemy = EnemyPtr.Get();
+				EnemyShotsAtExtraPress.Add(Enemy ? Enemy->GetShotsFired() : 0);
+			}
+			LogStep(TEXT("spawn key"), FString::Printf(TEXT("%d extra T presses after %d-enemy burst"), ExtraPresses, EnemyCountAtExtraPress));
+		}
+		if (bExtraTKeyDown && TotalTime >= ExtraTReleaseTime)
+		{
+			SRTestInput::SendKey(PC, EKeys::T, false);
+			bExtraTKeyDown = false;
+			ExtraTNextPressTime = TotalTime + 0.07f;
+		}
+		if (!bExtraTKeyDown && EnemyExtraPressCount < ExtraPresses && TotalTime >= ExtraTNextPressTime)
+		{
+			SRTestInput::SendKey(PC, EKeys::T, true);
+			bExtraTKeyDown = true;
+			ExtraTReleaseTime = TotalTime + 0.03f;
+			ExtraTPressTime = TotalTime;
+			++EnemyExtraPressCount;
+			LogStep(TEXT("spawn key"), FString::Printf(TEXT("extra T press %d/%d after burst"), EnemyExtraPressCount, ExtraPresses));
+		}
+		const float ExtraDelay = ExtraTPressTime > 0.0f ? TotalTime - ExtraTPressTime : 0.0f;
+		if (!bExtraSpawnChecked && EnemyExtraPressCount == ExtraPresses && !bExtraTKeyDown && ExtraDelay >= 0.25f)
+		{
+			bExtraSpawnChecked = true;
+			int32 WorldEnemyCount = 0;
+			ExtraEnemies.Reset();
+			for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
+			{
+				++WorldEnemyCount;
+				bool bWasInBurst = false;
+				for (const TWeakObjectPtr<ASREnemyCharacter>& Entry : Enemies)
+				{
+					if (Entry.Get() == *It)
+					{
+						bWasInBurst = true;
+						break;
+					}
+				}
+				if (!bWasInBurst)
+				{
+					ExtraEnemies.Add(*It);
+				}
+			}
+			EnemyExtraSpawned = FMath::Max(0, WorldEnemyCount - EnemyCountAtExtraPress);
+			Check(EnemyCountAtExtraPress == SpawnPresses && EnemyExtraPressCount == ExtraPresses
+				&& EnemyExtraSpawned == 0 && ExtraEnemies.Num() == 0,
+				TEXT("repeated T presses after the full burst add no extra enemies"),
+				FString::Printf(TEXT("spawned=%d->%d extra=%d presses=%d cap=%d"),
+					EnemyCountAtExtraPress, WorldEnemyCount, EnemyExtraSpawned, EnemyExtraPressCount, SpawnPresses));
+		}
+		for (int32 ExtraIndex = 0; ExtraIndex < Enemies.Num(); ++ExtraIndex)
+		{
+			const ASREnemyCharacter* Enemy = Enemies[ExtraIndex].Get();
+			if (Enemy && EnemyShotsAtExtraPress.IsValidIndex(ExtraIndex)
+				&& Enemy->GetShotsFired() > EnemyShotsAtExtraPress[ExtraIndex])
+			{
+				if (EnemyResumedShotsAfterExtra == 0)
+				{
+					EnemyResumedDelayAfterExtra = ExtraDelay;
+				}
+				++EnemyResumedShotsAfterExtra;
+				EnemyShotsAtExtraPress[ExtraIndex] = Enemy->GetShotsFired();
+			}
+		}
+		const bool bExtraPressesDone = EnemyExtraPressCount == ExtraPresses && !bExtraTKeyDown;
+		if (bExtraPressesDone && bExtraSpawnChecked
+			&& (EnemyResumedShotsAfterExtra > 0 || ExtraDelay >= 2.45f))
+		{
+			Check(EnemyCountAtExtraPress == SpawnPresses && EnemyResumedShotsAfterExtra > 0
+				&& EnemyResumedDelayAfterExtra < 2.45f,
+				TEXT("repeated T presses after the full burst do not extend the enemy hold"),
+				FString::Printf(TEXT("resumed=%d/%d firstShotAfterPress=%.2f s holdLimit=2.45 s"),
+					EnemyResumedShotsAfterExtra, EnemyCountAtExtraPress, EnemyResumedDelayAfterExtra));
+			// Capture aid starts after the hold check: the Marine stays damageable and
 			// only the spawned enemies hold their fire while the hand frames are taken.
 			for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : Enemies)
 			{
 				if (ASREnemyCharacter* Enemy = EnemyPtr.Get())
 				{
 					Enemy->DelayAttack(60.0f);
+				}
+			}
+			for (const TWeakObjectPtr<ASREnemyCharacter>& ExtraPtr : ExtraEnemies)
+			{
+				if (ASREnemyCharacter* Extra = ExtraPtr.Get())
+				{
+					Extra->DelayAttack(60.0f);
+					Extra->SetActorHiddenInGame(true);
+					if (ASRWeaponBase* ExtraWeapon = Extra->GetEnemyWeapon())
+					{
+						ExtraWeapon->SetActorHiddenInGame(true);
+					}
 				}
 			}
 			EnemyState = 2;
@@ -813,6 +960,192 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 			EnemyView == 0 ? TEXT("front-right") : TEXT("right side"), *EnemyHandDetail(Enemy)));
 		break;
 	}
+	case 6:
+	{
+		// Second ten-press burst outside the open start lane, beside a station cover piece
+		// at a room wall. The old burst is removed first so the count is clean.
+		if (!bNearCoverStarted)
+		{
+			bNearCoverStarted = true;
+			ASRCoverActor* BestCover = nullptr;
+			float BestDistSq = -1.0f;
+			if (Generator.IsValid())
+			{
+				for (ASRCoverActor* Cover : Generator->GetCoverActors())
+				{
+					if (!IsValid(Cover) || Cover->CoverHeight > 115.0f)
+					{
+						continue;
+					}
+					const float DistSq = FVector::DistSquared2D(Cover->GetCoverOrigin(), EnemyStartLocation);
+					if (DistSq > BestDistSq)
+					{
+						BestDistSq = DistSq;
+						BestCover = Cover;
+					}
+				}
+				if (!BestCover)
+				{
+					for (ASRCoverActor* Cover : Generator->GetCoverActors())
+					{
+						if (IsValid(Cover))
+						{
+							BestCover = Cover;
+							break;
+						}
+					}
+				}
+			}
+			NearCoverName.Reset();
+			NearCoverHeight = 0.0f;
+			NearCoverDistance = 0.0f;
+			NearCoverFromStart = 0.0f;
+			NearCoverHealth = Marine.IsValid() ? Marine->GetHealth() : 0.0f;
+			if (BestCover && Marine.IsValid())
+			{
+				const FVector Origin = BestCover->GetCoverOrigin();
+				const FVector Normal = BestCover->GetCoverNormal().GetSafeNormal2D();
+				const float CoverHalfDepth = BestCover->CoverDepth * 0.5f;
+				FVector Spot = Origin + Normal * (CoverHalfDepth + 90.0f);
+				Spot.Z = Origin.Z + BestCover->BodyCentreHeight + 1.0f;
+				const FRotator FaceCover(0.0f, (-Normal).Rotation().Yaw, 0.0f);
+				Marine->SetActorLocationAndRotation(Spot, FaceCover, false, nullptr, ETeleportType::TeleportPhysics);
+				if (APlayerController* CoverPC = GetPC())
+				{
+					CoverPC->SetControlRotation(FaceCover);
+				}
+				NearCoverName = BestCover->GetActorNameOrLabel();
+				NearCoverHeight = BestCover->CoverHeight;
+				NearCoverDistance = 90.0f;
+				NearCoverFromStart = FVector::Dist2D(Spot, EnemyStartLocation);
+				NearCoverHealth = Marine->GetHealth();
+			}
+			const bool bNearCover = BestCover && NearCoverDistance > 0.0f && NearCoverDistance <= 150.0f
+				&& NearCoverFromStart > 500.0f;
+			Check(bNearCover, TEXT("near-cover spawn check runs beside station cover and walls"),
+				FString::Printf(TEXT("cover=%s height=%.0f coverGap=%.0f fromStart=%.0f location=(%.0f, %.0f, %.0f)"),
+					NearCoverName.IsEmpty() ? TEXT("none") : *NearCoverName, NearCoverHeight, NearCoverDistance, NearCoverFromStart,
+					Marine.IsValid() ? Marine->GetActorLocation().X : 0.0f, Marine.IsValid() ? Marine->GetActorLocation().Y : 0.0f,
+					Marine.IsValid() ? Marine->GetActorLocation().Z : 0.0f));
+			LogStep(TEXT("near cover"), FString::Printf(TEXT("cover=%s height=%.0f gap=%.0f fromStart=%.0f facing cover"),
+				NearCoverName.IsEmpty() ? TEXT("none") : *NearCoverName, NearCoverHeight, NearCoverDistance, NearCoverFromStart));
+			EnemyPressCount = 0;
+			bEnemyKeyDown = false;
+			EnemyKeyReleaseTime = 0.0f;
+			EnemyNextPressTime = 0.0f;
+			EnemyLastPressTime = 0.0f;
+			bNearCoverSpawnChecked = false;
+			NearCoverFired.Reset();
+			NearCoverFiredCount = 0;
+			NearCoverFirstShotDelay = 0.0f;
+			NearCoverLastShotDelay = 0.0f;
+			PhaseTime = 0.0f;
+			break;
+		}
+		if (bEnemyKeyDown && TotalTime >= EnemyKeyReleaseTime)
+		{
+			SRTestInput::SendKey(PC, EKeys::T, false);
+			bEnemyKeyDown = false;
+			EnemyNextPressTime = TotalTime + 0.07f;
+		}
+		if (!bEnemyKeyDown && EnemyPressCount < SpawnPresses && PhaseTime >= 0.2f && TotalTime >= EnemyNextPressTime)
+		{
+			SRTestInput::SendKey(PC, EKeys::T, true);
+			bEnemyKeyDown = true;
+			EnemyKeyReleaseTime = TotalTime + 0.03f;
+			EnemyLastPressTime = TotalTime;
+			++EnemyPressCount;
+			LogStep(TEXT("near cover key"), FString::Printf(TEXT("T press %d/%d near cover"), EnemyPressCount, SpawnPresses));
+		}
+		if (EnemyPressCount >= SpawnPresses && !bEnemyKeyDown)
+		{
+			EnemyState = 7;
+			PhaseTime = 0.0f;
+		}
+		break;
+	}
+	case 7:
+	{
+		if (PhaseTime < 0.5f)
+		{
+			break;
+		}
+		if (!bNearCoverSpawnChecked)
+		{
+			bNearCoverSpawnChecked = true;
+			Enemies.Reset();
+			TArray<int32> ArchetypeCounts;
+			ArchetypeCounts.Init(0, LabelCount);
+			for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
+			{
+				Enemies.Add(*It);
+				const int32 Archetype = static_cast<int32>(It->GetEnemyArchetype());
+				if (Archetype >= 0 && Archetype < LabelCount)
+				{
+					++ArchetypeCounts[Archetype];
+				}
+			}
+			Enemies.Sort([](const TWeakObjectPtr<ASREnemyCharacter>& A, const TWeakObjectPtr<ASREnemyCharacter>& B)
+			{
+				return A.IsValid() && B.IsValid()
+					&& static_cast<int32>(A->GetEnemyArchetype()) < static_cast<int32>(B->GetEnemyArchetype());
+			});
+			int32 DistinctArchetypes = 0;
+			for (const int32 Count : ArchetypeCounts)
+			{
+				DistinctArchetypes += Count > 0 ? 1 : 0;
+			}
+			const int32 ExpectedArchetypes = FMath::Min(SpawnPresses, LabelCount);
+			const int32 BossCount = ArchetypeCounts[static_cast<int32>(ESREnemyArchetype::AlienBoss)];
+			const bool bBossSpawned = SpawnPresses < LabelCount || BossCount > 0;
+			const float Health = Marine.IsValid() ? Marine->GetHealth() : 0.0f;
+			const bool bMarineAlive = Marine.IsValid() && Marine->IsAlive();
+			Check(Enemies.Num() == SpawnPresses && DistinctArchetypes == ExpectedArchetypes && bBossSpawned,
+				TEXT("ten T presses spawn the burst and Boss near cover"),
+				FString::Printf(TEXT("spawned=%d presses=%d archetypes=%d/%d boss=%d cover=%s height=%.0f coverGap=%.0f fromStart=%.0f"),
+					Enemies.Num(), SpawnPresses, DistinctArchetypes, ExpectedArchetypes, BossCount,
+					NearCoverName.IsEmpty() ? TEXT("none") : *NearCoverName, NearCoverHeight, NearCoverDistance, NearCoverFromStart));
+			Check(bMarineAlive && Health >= NearCoverHealth - 0.01f,
+				TEXT("Marine stays alive and undamaged during the near-cover burst"),
+				FString::Printf(TEXT("health=%.0f spawnHealth=%.0f marineAlive=%d"),
+					Health, NearCoverHealth, bMarineAlive ? 1 : 0));
+			NearCoverFired.Init(0, Enemies.Num());
+			NearCoverFiredCount = 0;
+			NearCoverFirstShotDelay = 0.0f;
+			NearCoverLastShotDelay = 0.0f;
+		}
+		const float Delay = TotalTime - EnemyLastPressTime;
+		for (int32 FiredIndex = 0; FiredIndex < Enemies.Num(); ++FiredIndex)
+		{
+			const ASREnemyCharacter* Enemy = Enemies[FiredIndex].Get();
+			if (Enemy && Enemy->GetShotsFired() > 0 && NearCoverFired.IsValidIndex(FiredIndex) && NearCoverFired[FiredIndex] == 0)
+			{
+				NearCoverFired[FiredIndex] = 1;
+				++NearCoverFiredCount;
+				if (NearCoverFirstShotDelay <= 0.0f)
+				{
+					NearCoverFirstShotDelay = Delay;
+				}
+				NearCoverLastShotDelay = Delay;
+				const int32 Archetype = static_cast<int32>(Enemy->GetEnemyArchetype());
+				const TCHAR* Label = (Archetype >= 0 && Archetype < LabelCount) ? ArchetypeLabels[Archetype] : TEXT("Enemy");
+				LogStep(TEXT("near cover shot"), FString::Printf(TEXT("%s %s firstShot=%.2f s shots=%d"),
+					*Enemy->GetName(), Label, Delay, Enemy->GetShotsFired()));
+			}
+		}
+		const bool bAllFired = Enemies.Num() > 0 && NearCoverFiredCount == Enemies.Num();
+		const bool bMarineAlive = Marine.IsValid() && Marine->IsAlive();
+		if (bAllFired || !bMarineAlive || Delay >= 5.0f)
+		{
+			Check(Enemies.Num() == SpawnPresses && bAllFired && NearCoverFirstShotDelay >= 2.45f,
+				TEXT("every near-cover T-spawned enemy fires after the 2.5 s first-shot delay"),
+				FString::Printf(TEXT("fired=%d/%d firstShot=%.2f s lastShot=%.2f s marineAlive=%d"),
+					NearCoverFiredCount, Enemies.Num(), NearCoverFirstShotDelay, NearCoverLastShotDelay,
+					bMarineAlive ? 1 : 0));
+			Finish();
+		}
+		break;
+	}
 	default:
 	{
 		for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : Enemies)
@@ -829,7 +1162,36 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 		Check(Enemies.Num() > 0 && EnemyFrames == Enemies.Num() * 2 && EnemyFrameFailures == 0,
 			TEXT("hand frames saved for every spawned enemy"),
 			FString::Printf(TEXT("saved=%d/%d failed=%d StationEnemyHand_*.png"), EnemyFrames, Enemies.Num() * 2, EnemyFrameFailures));
-		Finish();
+		UWorld* World = GetWorld();
+		auto DestroyOldEnemy = [World](ASREnemyCharacter* Old)
+		{
+			if (!World || !IsValid(Old))
+			{
+				return;
+			}
+			if (ASRWeaponBase* OldWeapon = Old->GetEnemyWeapon())
+			{
+				OldWeapon->SetActorHiddenInGame(false);
+				if (OldWeapon->GetOwner() == Old)
+				{
+					World->DestroyActor(OldWeapon);
+				}
+			}
+			World->DestroyActor(Old);
+		};
+		for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : Enemies)
+		{
+			DestroyOldEnemy(EnemyPtr.Get());
+		}
+		for (const TWeakObjectPtr<ASREnemyCharacter>& ExtraPtr : ExtraEnemies)
+		{
+			DestroyOldEnemy(ExtraPtr.Get());
+		}
+		Enemies.Reset();
+		ExtraEnemies.Reset();
+		bNearCoverStarted = false;
+		EnemyState = 6;
+		PhaseTime = 0.0f;
 		break;
 	}
 	}
@@ -920,6 +1282,7 @@ void ASRStationHandCheck::Tick(float DeltaSeconds)
 				Marine->ToggleFlashlight();
 			}
 			PC->SetControlRotation(FRotator(0.0f, 0.0f, 0.0f));
+			EnemyStartLocation = Marine->GetActorLocation();
 			LogStep(TEXT("spawn"), FString::Printf(TEXT("location=(%.0f, %.0f, %.0f) flashlight=%d spawnKeys=%d"),
 				Marine->GetActorLocation().X, Marine->GetActorLocation().Y, Marine->GetActorLocation().Z,
 				Marine->IsFlashlightOn() ? 1 : 0, SpawnPresses));
