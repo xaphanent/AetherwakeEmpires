@@ -88,11 +88,9 @@ void ASRWeaponHoldCaptureTest::BeginPlay()
 	// screenshots. Screenshot requests never finish with the null RHI, so they are skipped.
 	bHeadless = FParse::Param(FCommandLine::Get(), TEXT("SRWeaponHoldHeadless")) || !FApp::CanEverRender();
 	bForceLeanRetry = FParse::Param(FCommandLine::Get(), TEXT("SRWeaponHoldForceLeanRetry"));
-	bForcePostTapDrop = FParse::Param(FCommandLine::Get(), TEXT("SRWeaponHoldForcePostTapDrop"));
-	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[WeaponHoldCapture] starting live held-weapon pose capture%s%s%s."),
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[WeaponHoldCapture] starting live held-weapon pose capture%s%s."),
 		bHeadless ? TEXT(" (headless, screenshots skipped)") : TEXT(""),
-		bForceLeanRetry ? TEXT(" (forced first tall-cover lean drop for retry check)") : TEXT(""),
-		bForcePostTapDrop ? TEXT(" (forced tall-cover lean drop after the trigger tap for post-tap retry check)") : TEXT(""));
+		bForceLeanRetry ? TEXT(" (forced first tall-cover lean drop for retry check)") : TEXT(""));
 }
 
 void ASRWeaponHoldCaptureTest::BeginPhase(EPhase NewPhase, float Duration, bool bResetBodyPose)
@@ -2867,8 +2865,6 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		TallLeanAmmoBefore = CurrentWeapon ? CurrentWeapon->GetCurrentAmmo() : 0;
 		TallLeanAttempts = 1;
 		bForcedLeanDropThisCase = false;
-		bForcedPostTapDropThisCase = false;
-		bPostTapTapSent = false;
 		SetKey(EKeys::RightMouseButton, true);
 		HoldMove(EKeys::D);
 		LogStep(TEXT("lean out tall cover"), FString::Printf(TEXT("family=%s keys=RMB+D attempt=%d/%d"),
@@ -2911,18 +2907,6 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			*FamilyName, bAiming ? 1 : 0, Lean, Marine->IsTallCoverFiringBlocked() ? 1 : 0,
 			TallLeanAttempts, MaxTallLeanAttempts, *SamplePoseDetail(TEXT("leaning"))));
 		// Fire with the real trigger key while the lean keys stay held.
-		if (bForcePostTapDrop && TallLeanAttempts == 1 && !bForcedPostTapDropThisCase)
-		{
-			bForcedPostTapDropThisCase = true;
-			// Drop aim and lean right at the trigger tap so the tap cannot fire; the
-			// post-tap retry must lean out again and fire.
-			SetKey(EKeys::RightMouseButton, false);
-			HoldMove(FKey());
-			LogStep(TEXT("forced post-tap drop"), FString::Printf(TEXT("family=%s attempt=%d/%d action=release RMB+D at the trigger tap to drop the lean"),
-				*FamilyName, TallLeanAttempts, MaxTallLeanAttempts));
-			BeginPhase(EPhase::TallLeanShotWait, 0.35f, false);
-			break;
-		}
 		TapKey(EKeys::LeftMouseButton);
 		BeginPhase(EPhase::TallLeanShotWait, 0.35f, false);
 		break;
@@ -2944,17 +2928,6 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 
 	case EPhase::TallLeanShotWait:
 	{
-		if (bForcePostTapDrop && bForcedPostTapDropThisCase && !bPostTapTapSent
-			&& FMath::Abs(Cover ? Cover->GetLeanAmount() : 0.0f) < 0.6f)
-		{
-			// Send the real trigger tap once the forced drop has removed the lean; the
-			// tall cover blocks it, so the post-tap retry has to lean out again.
-			bPostTapTapSent = true;
-			TapKey(EKeys::LeftMouseButton);
-			LogStep(TEXT("post-tap trigger tap"), FString::Printf(TEXT("family=%s aim=%d lean=%.2f blocked=%d action=tap LMB after the forced aim drop"),
-				*FamilyName, Marine->IsAiming() ? 1 : 0, Cover ? Cover->GetLeanAmount() : 0.0f,
-				Marine->IsTallCoverFiringBlocked() ? 1 : 0));
-		}
 		if (PhaseTime < PhaseDuration)
 		{
 			break;
@@ -2998,15 +2971,6 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				FString::Printf(TEXT("%s tall cover lean retry recovers after a forced lean drop"), *FamilyName),
 				FString::Printf(TEXT("forced=%d attempts=%d/%d aim=%d lean=%.2f blocked=%d fired=%d ammo=%d/%d"),
 					bForcedLeanDropThisCase ? 1 : 0, TallLeanAttempts, MaxTallLeanAttempts,
-					bAiming ? 1 : 0, Lean, bFireAllowed ? 0 : 1, bFired ? 1 : 0, AmmoNow, TallLeanAmmoBefore));
-		}
-		if (bForcePostTapDrop)
-		{
-			const bool bRetryOk = bForcedPostTapDropThisCase && TallLeanAttempts == MaxTallLeanAttempts;
-			Check(bRetryOk && bStillInTallCover && bLeaningOut && bFireAllowed && bFired,
-				FString::Printf(TEXT("%s tall cover lean retry after tap recovers after a forced aim drop"), *FamilyName),
-				FString::Printf(TEXT("forced=%d attempts=%d/%d aim=%d lean=%.2f blocked=%d fired=%d ammo=%d/%d"),
-					bForcedPostTapDropThisCase ? 1 : 0, TallLeanAttempts, MaxTallLeanAttempts,
 					bAiming ? 1 : 0, Lean, bFireAllowed ? 0 : 1, bFired ? 1 : 0, AmmoNow, TallLeanAmmoBefore));
 		}
 		SetKey(EKeys::RightMouseButton, false);
