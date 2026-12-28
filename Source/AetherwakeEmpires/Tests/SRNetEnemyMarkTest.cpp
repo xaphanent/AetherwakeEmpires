@@ -22,14 +22,54 @@
 #include "Tests/SRStationImpactCheck.h"
 #include "Tests/SRTestWeapons.h"
 #include "Weapons/SRImpactEffect.h"
+#include "Weapons/SRTracer.h"
 #include "Weapons/SRWeaponBase.h"
 
 namespace
 {
 	constexpr float MaxBulletMarkDistanceCm = 3.0f;
+	// The player bolt leaves from the weapon muzzle while the aim trace runs from the eye,
+	// so its wall hit sits a few centimeters from the traced point. Keep a safe margin here.
+	constexpr float MaxPlayerBulletMarkDistanceCm = 6.0f;
+	constexpr float MaxTracerMuzzleDistanceCm = 3.0f;
 	constexpr float HostTimeoutSeconds = 90.0f;
 	constexpr float ClientTimeoutSeconds = 70.0f;
 	constexpr float ClientReadyTimeoutSeconds = 40.0f;
+
+	void RecordNewTracers(const UWorld* World, TArray<TWeakObjectPtr<AActor>>& Seen, TArray<FVector>& OutStarts)
+	{
+		if (!World)
+		{
+			return;
+		}
+		for (TActorIterator<ASRTracer> It(const_cast<UWorld*>(World)); It; ++It)
+		{
+			ASRTracer* Tracer = *It;
+			const TWeakObjectPtr<AActor> Key(Tracer);
+			if (!IsValid(Tracer) || Seen.Contains(Key))
+			{
+				continue;
+			}
+			Seen.Add(Key);
+			OutStarts.Add(Tracer->GetTracerStart());
+		}
+	}
+
+	float NearestTracerStartDistance(const TArray<FVector>& Starts, const FVector& Point, FVector& OutNearest)
+	{
+		float Best = -1.0f;
+		OutNearest = FVector::ZeroVector;
+		for (const FVector& Start : Starts)
+		{
+			const float Distance = FVector::Dist(Start, Point);
+			if (Best < 0.0f || Distance < Best)
+			{
+				Best = Distance;
+				OutNearest = Start;
+			}
+		}
+		return Best;
+	}
 }
 
 ASRNetEnemyMarkTest::ASRNetEnemyMarkTest()
@@ -49,6 +89,7 @@ void ASRNetEnemyMarkTest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedPlayerHitPoint);
 	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedCoverHitPoint);
 	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedClientHitPoint);
+	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedEnemyMuzzle);
 }
 
 void ASRNetEnemyMarkTest::LogStep(const FString& Step, const FString& Detail)
@@ -240,6 +281,7 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 	}
 	TotalTime += DeltaSeconds;
 	StateTime += DeltaSeconds;
+	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts);
 
 	// Optional simulated latency and packet loss on the host's link to the client.
 	if (!bHostLossApplied && GetNetMode() != NM_Client)
@@ -369,6 +411,13 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 			MarksBefore = Pool ? Pool->GetLiveMarkCount() : 0;
 			HealthBefore = HostMarine->GetHealth();
 			ShotsBefore = Enemy->GetShotsFired();
+			const FVector FireDirection = (MarineTarget - EnemyEye).GetSafeNormal();
+			if (!FireDirection.IsNearlyZero())
+			{
+				Enemy->SetActorRotation(FRotator(0.0f, FireDirection.Rotation().Yaw, 0.0f));
+			}
+			ExpectedEnemyMuzzle = Enemy->GetEnemyWeapon()
+				? Enemy->GetEnemyWeapon()->GetMuzzleLocation() : FVector::ZeroVector;
 			Enemy->ForceAttackTarget(HostMarine);
 			Enemy->AllowOneShotNow();
 		}
@@ -413,6 +462,12 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 			TEXT("host sees the enemy gunshot mark on the wall"),
 			FString::Printf(TEXT("newMarks=%d newest=%s distance=%.2fcm pool=%d"), MarksAfter - MarksBefore,
 				*NewestMark.ToCompactString(), MarkDistance, MarksAfter));
+		FVector TracerStart = FVector::ZeroVector;
+		const float TracerDistance = NearestTracerStartDistance(ObservedTracerStarts, ExpectedEnemyMuzzle, TracerStart);
+		Check(Enemy && Enemy->GetEnemyWeapon() && TracerDistance >= 0.0f && TracerDistance <= MaxTracerMuzzleDistanceCm,
+			TEXT("host enemy wall tracer starts at the enemy weapon muzzle"),
+			FString::Printf(TEXT("muzzle=%s tracerStart=%s distance=%.2fcm observed=%d"),
+				*ExpectedEnemyMuzzle.ToCompactString(), *TracerStart.ToCompactString(), TracerDistance, ObservedTracerStarts.Num()));
 		State = 3;
 		StateTime = 0.0f;
 		break;
@@ -501,7 +556,7 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 		Check(HostMarine && FMath::IsNearlyEqual(PlayerHealthAfter, PlayerHealthBefore, 0.01f),
 			TEXT("host player shot stops on the station wall"),
 			FString::Printf(TEXT("targetHealth=%.1f/%.1f"), PlayerHealthBefore, PlayerHealthAfter));
-		Check((MarksAfter - PlayerMarksBefore) == 1 && bHasNewest && MarkDistance <= MaxBulletMarkDistanceCm,
+		Check((MarksAfter - PlayerMarksBefore) == 1 && bHasNewest && MarkDistance <= MaxPlayerBulletMarkDistanceCm,
 			TEXT("host sees the player gunshot mark on the wall"),
 			FString::Printf(TEXT("newMarks=%d newest=%s distance=%.2fcm pool=%d"), MarksAfter - PlayerMarksBefore,
 				*NewestMark.ToCompactString(), MarkDistance, MarksAfter));
@@ -788,6 +843,7 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 		return;
 	}
 	TotalTime += DeltaSeconds;
+	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts);
 
 	// Optional simulated latency and packet loss on the client's link.
 	if (!bLossApplied && GetNetMode() == NM_Client)
@@ -877,6 +933,7 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 		ExpectedPlayerHitPoint = HostTest->GetExpectedPlayerHitPoint();
 		ExpectedCoverHitPoint = HostTest->GetExpectedCoverHitPoint();
 		ExpectedClientHitPoint = HostTest->GetExpectedClientHitPoint();
+		ExpectedEnemyMuzzle = HostTest->GetExpectedEnemyMuzzle();
 		LogStep(TEXT("shot published"), FString::Printf(
 			TEXT("seq=%d enemyWall=%s enemyCover=%s clientPlayerWall=%s playerWall=%s"),
 			ExpectedShotSeq, *ExpectedHitPoint.ToCompactString(), *ExpectedCoverHitPoint.ToCompactString(),
@@ -918,7 +975,7 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 		TEXT("client enemy cover mark sits on the station cover hit point"),
 		FString::Printf(TEXT("expectedPoint=%s distance=%.2fcm live=%d"),
 			*ExpectedCoverHitPoint.ToCompactString(), CoverDistance, LiveMarks));
-	Check(PlayerDistance >= 0.0f && PlayerDistance <= MaxBulletMarkDistanceCm,
+	Check(PlayerDistance >= 0.0f && PlayerDistance <= MaxPlayerBulletMarkDistanceCm,
 		TEXT("client player mark sits on the station wall hit point"),
 		FString::Printf(TEXT("expectedPoint=%s distance=%.2fcm live=%d"),
 			*ExpectedPlayerHitPoint.ToCompactString(), PlayerDistance, LiveMarks));
@@ -926,5 +983,11 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 		TEXT("client receives the mark from the enemy shot at the client player"),
 		FString::Printf(TEXT("expectedPoint=%s distance=%.2fcm live=%d"),
 			*ExpectedClientHitPoint.ToCompactString(), ClientDistance, LiveMarks));
+	FVector TracerStart = FVector::ZeroVector;
+	const float TracerDistance = NearestTracerStartDistance(ObservedTracerStarts, ExpectedEnemyMuzzle, TracerStart);
+	Check(TracerDistance >= 0.0f && TracerDistance <= MaxTracerMuzzleDistanceCm,
+		TEXT("client enemy wall tracer starts at the enemy weapon muzzle"),
+		FString::Printf(TEXT("muzzle=%s tracerStart=%s distance=%.2fcm observed=%d"),
+			*ExpectedEnemyMuzzle.ToCompactString(), *TracerStart.ToCompactString(), TracerDistance, ObservedTracerStarts.Num()));
 	Finish();
 }

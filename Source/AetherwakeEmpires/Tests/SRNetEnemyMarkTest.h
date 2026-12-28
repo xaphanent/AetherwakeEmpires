@@ -36,6 +36,7 @@ public:
 	FVector GetExpectedPlayerHitPoint() const { return ExpectedPlayerHitPoint; }
 	FVector GetExpectedCoverHitPoint() const { return ExpectedCoverHitPoint; }
 	FVector GetExpectedClientHitPoint() const { return ExpectedClientHitPoint; }
+	FVector GetExpectedEnemyMuzzle() const { return ExpectedEnemyMuzzle; }
 
 protected:
 	void Check(bool bCondition, const FString& Step, const FString& Detail);
@@ -78,7 +79,12 @@ protected:
 	UPROPERTY(Replicated)
 	FVector ExpectedClientHitPoint = FVector::ZeroVector;
 
+	UPROPERTY(Replicated)
+	FVector ExpectedEnemyMuzzle = FVector::ZeroVector;
+
 	TArray<FString> Results;
+	TArray<FVector> ObservedTracerStarts;
+	TArray<TWeakObjectPtr<AActor>> SeenTracers;
 	float TotalTime = 0.0f;
 	float StateTime = 0.0f;
 	int32 State = 0;
@@ -137,6 +143,9 @@ protected:
 	FVector ExpectedPlayerHitPoint = FVector::ZeroVector;
 	FVector ExpectedCoverHitPoint = FVector::ZeroVector;
 	FVector ExpectedClientHitPoint = FVector::ZeroVector;
+	FVector ExpectedEnemyMuzzle = FVector::ZeroVector;
+	TArray<FVector> ObservedTracerStarts;
+	TArray<TWeakObjectPtr<AActor>> SeenTracers;
 	bool bSentReady = false;
 	bool bLagApplied = false;
 	bool bLossApplied = false;
