@@ -1032,7 +1032,9 @@ with the muzzle toward the deck. The Kubold rifle run, backpedal and sprint clip
 0.32 m fore-end hold (`d = 0.32`). The clips were rebuilt and re-imported.
 
 All latest saved hold capture reports have 165 checks: Light, Medium and Heavy (12-27
-windowed reruns) each read **PASS (165 checks, 0 failed)**. The Boss and MiniBoss hand
+windowed reruns) each read **PASS (165 checks, 0 failed)**. The four new idle pose checks
+(`Pistol`, `Rifle`, `Shotgun` and `Sniper idle hold pose is active`) raise each report from
+161 to 165 checks. The Boss and MiniBoss hand
 closeups pass and use the live `anim=AS_Combat_Stance state=Combat` pose with all rigs
 visible. The weapon-hold gaps on every tier are: Boss torso
 +18.8 cm and Boss shoulder/arm +13.3 cm (`bandVerts=97`, front bone `upperarm_l`),
