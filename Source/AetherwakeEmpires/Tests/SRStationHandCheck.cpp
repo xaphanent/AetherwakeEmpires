@@ -637,6 +637,10 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 				ArchetypeCounts[static_cast<int32>(ESREnemyArchetype::AlienBoss)],
 				bMarineAlive ? 1 : 0, Marine.IsValid() ? Marine->GetHealth() : 0.0f));
 		EnemySpawnHealth = Marine.IsValid() ? Marine->GetHealth() : 0.0f;
+		const float SpawnMaxHealth = Marine.IsValid() ? Marine->GetMaxHealth() : 0.0f;
+		Check(SpawnMaxHealth > 0.0f && EnemySpawnHealth >= SpawnMaxHealth - 0.01f,
+			TEXT("Marine is at full health when the spawn check runs"),
+			FString::Printf(TEXT("spawnHealth=%.0f maxHealth=%.0f"), EnemySpawnHealth, SpawnMaxHealth));
 		for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : Enemies)
 		{
 			if (const ASREnemyCharacter* Enemy = EnemyPtr.Get())
@@ -663,10 +667,30 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 		const bool bDamageSeen = Health < EnemySpawnHealth;
 		if (bDamageSeen || !bMarineAlive || Delay >= 5.0f)
 		{
+			const float Damage = bDamageSeen ? EnemySpawnHealth - Health : 0.0f;
 			Check(bDamageSeen && bMarineAlive && Delay >= 2.45f,
-				TEXT("T-key spawned enemies deal normal damage after the 2.5 s delay"),
+				TEXT("T-key spawned enemies deal damage after the 2.5 s first-shot delay"),
 				FString::Printf(TEXT("delay=%.2f s spawnHealth=%.0f health=%.0f damage=%.0f marineAlive=%d"),
-					Delay, EnemySpawnHealth, Health, bDamageSeen ? EnemySpawnHealth - Health : 0.0f, bMarineAlive ? 1 : 0));
+					Delay, EnemySpawnHealth, Health, Damage, bMarineAlive ? 1 : 0));
+			// Normal hit damage: enemy shot damage cut by the Marine's armor resistance.
+			const float Resist = Marine.IsValid()
+				? FMath::Clamp(Marine->GetLoadoutDamageResistance(), 0.0f, 0.95f) : 0.0f;
+			float NormalHit = 0.0f;
+			for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : Enemies)
+			{
+				if (const ASREnemyCharacter* Enemy = EnemyPtr.Get())
+				{
+					const float Hit = FMath::Max(0.0f, Enemy->GetAttackDamage()) * (1.0f - Resist);
+					if (Hit > 0.0f && (NormalHit <= 0.0f || Hit < NormalHit))
+					{
+						NormalHit = Hit;
+					}
+				}
+			}
+			Check(bMarineAlive && NormalHit > 0.0f && Damage + 0.01f >= NormalHit,
+				TEXT("Marine takes normal enemy hit damage after the delay"),
+				FString::Printf(TEXT("damage=%.0f smallestHit=%.0f hitsAtLeast=%.1f armorResist=%.2f marineAlive=%d"),
+					Damage, NormalHit, NormalHit > 0.0f ? Damage / NormalHit : 0.0f, Resist, bMarineAlive ? 1 : 0));
 			// Capture aid starts after the damage check: the Marine stays damageable and
 			// only the spawned enemies hold their fire while the hand frames are taken.
 			for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : Enemies)

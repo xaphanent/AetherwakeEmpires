@@ -83,6 +83,9 @@ public:
 	float GetMaxHealth() const;
 
 	UFUNCTION(BlueprintPure, Category = "Marine")
+	float GetLoadoutDamageResistance() const { return LoadoutDamageResistance; }
+
+	UFUNCTION(BlueprintPure, Category = "Marine")
 	ESRArmorTier GetArmorTier() const { return ArmorTier; }
 
 	UFUNCTION(BlueprintPure, Category = "Marine")
