@@ -12,13 +12,13 @@ class ASRWeaponBase;
 struct FHitResult;
 
 /**
- * Host half of the two-player enemy gunshot mark check on L_Station.
+ * Host half of the two-player gunshot mark check on L_Station.
  *
- * The client observer calls Server_ClientReady after its replicated station is ready. The host
- * then aims a real enemy at a player Marine behind a station wall, lets the enemy fire one shot
- * through its normal shooting path, checks the host mark, and publishes the expected wall hit
- * point so the client can compare its own mark. Writes Saved/NetEnemyMarkHostReport.txt and stays
- * up until the run script stops it.
+ * The host waits for the client station to be ready, then fires four real shots: an enemy wall
+ * shot, a host player wall shot, an enemy cover shot, and an enemy wall shot at the client
+ * player's Marine. It checks each host mark and publishes the hit points so the client observer
+ * can compare its own four marks. Writes Saved/NetEnemyMarkHostReport.txt and stays up until the
+ * run script stops it.
  */
 UCLASS()
 class AETHERWAKEEMPIRES_API ASRNetEnemyMarkTest : public AActor
@@ -33,13 +33,9 @@ public:
 
 	int32 GetShotSeq() const { return ShotSeq; }
 	FVector GetExpectedHitPoint() const { return ExpectedHitPoint; }
-	FVector GetExpectedHitNormal() const { return ExpectedHitNormal; }
 	FVector GetExpectedPlayerHitPoint() const { return ExpectedPlayerHitPoint; }
-	FVector GetExpectedPlayerHitNormal() const { return ExpectedPlayerHitNormal; }
 	FVector GetExpectedCoverHitPoint() const { return ExpectedCoverHitPoint; }
-	FVector GetExpectedCoverHitNormal() const { return ExpectedCoverHitNormal; }
 	FVector GetExpectedClientHitPoint() const { return ExpectedClientHitPoint; }
-	FVector GetExpectedClientHitNormal() const { return ExpectedClientHitNormal; }
 
 protected:
 	void Check(bool bCondition, const FString& Step, const FString& Detail);
@@ -74,25 +70,13 @@ protected:
 	FVector ExpectedHitPoint = FVector::ZeroVector;
 
 	UPROPERTY(Replicated)
-	FVector ExpectedHitNormal = FVector::ZeroVector;
-
-	UPROPERTY(Replicated)
 	FVector ExpectedPlayerHitPoint = FVector::ZeroVector;
-
-	UPROPERTY(Replicated)
-	FVector ExpectedPlayerHitNormal = FVector::ZeroVector;
 
 	UPROPERTY(Replicated)
 	FVector ExpectedCoverHitPoint = FVector::ZeroVector;
 
 	UPROPERTY(Replicated)
-	FVector ExpectedCoverHitNormal = FVector::ZeroVector;
-
-	UPROPERTY(Replicated)
 	FVector ExpectedClientHitPoint = FVector::ZeroVector;
-
-	UPROPERTY(Replicated)
-	FVector ExpectedClientHitNormal = FVector::ZeroVector;
 
 	TArray<FString> Results;
 	float TotalTime = 0.0f;
@@ -104,7 +88,6 @@ protected:
 	bool bHostLagApplied = false;
 	bool bHostLossApplied = false;
 	bool bFinished = false;
-	bool bSetupOk = false;
 	int32 ShotsBefore = 0;
 	int32 MarksBefore = 0;
 	int32 PlayerMarksBefore = 0;
@@ -151,13 +134,9 @@ protected:
 	int32 BaselineMarks = 0;
 	int32 ExpectedShotSeq = 0;
 	FVector ExpectedHitPoint = FVector::ZeroVector;
-	FVector ExpectedHitNormal = FVector::ZeroVector;
 	FVector ExpectedPlayerHitPoint = FVector::ZeroVector;
-	FVector ExpectedPlayerHitNormal = FVector::ZeroVector;
 	FVector ExpectedCoverHitPoint = FVector::ZeroVector;
-	FVector ExpectedCoverHitNormal = FVector::ZeroVector;
 	FVector ExpectedClientHitPoint = FVector::ZeroVector;
-	FVector ExpectedClientHitNormal = FVector::ZeroVector;
 	bool bSentReady = false;
 	bool bLagApplied = false;
 	bool bLossApplied = false;

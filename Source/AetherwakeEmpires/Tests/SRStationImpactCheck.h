@@ -35,8 +35,9 @@ public:
  * second shot at the same spot still hits the surface past the existing mark, and that
  * player hitscan and bolt shots do not damage a target placed behind the surface. Writes
  * Saved/StationImpactReport.txt. Add -SRImpactMarkCapture in a windowed run to move a camera
- * close to the first wall and cover hits, save Saved/StationImpactMark.png and
- * Saved/StationImpactMarkCover.png, and check that both frames exist.
+ * close to the player and enemy wall and cover marks, save Saved/StationImpactMark.png,
+ * Saved/StationImpactMarkCover.png, Saved/StationImpactMarkEnemyWall.png and
+ * Saved/StationImpactMarkEnemyCover.png, and check that all four frames exist.
  *
  * Start with -SRStationImpactCheck on /Game/Maps/L_Station (headless or windowed).
  */
@@ -90,8 +91,6 @@ private:
 	ASRShootTarget* SpawnTargetBehind(const FVector& SurfacePoint, const FVector& ShotDir);
 	bool TraceLine(const FVector& Start, const FVector& End, const AActor* IgnoreA, const AActor* IgnoreB,
 		ECollisionChannel Channel, FHitResult& OutHit) const;
-	int32 GetMarkCount() const;
-	bool IsMarkPoolCollisionFree() const;
 
 	void OnShotResolved(float TimeSeconds, float AimPitch, float Spread, bool bHit, const FHitResult& Hit);
 	void OnProjectileSpawned(ASRProjectile* Projectile);

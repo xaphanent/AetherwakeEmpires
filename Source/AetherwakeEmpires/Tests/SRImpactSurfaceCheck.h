@@ -64,8 +64,6 @@ private:
 	void Finish();
 	void Check(bool bCondition, const FString& Step, const FString& Detail);
 	void LogStep(const FString& Step, const FString& Detail);
-	void CollectMarks();
-	int32 CountNewMarksNear(const FVector& HitPoint, FVector& OutNearest, float& OutDistance) const;
 
 	void OnShotResolved(float TimeSeconds, float AimPitch, float Spread, bool bHit, const FHitResult& Hit);
 	void OnProjectileSpawned(ASRProjectile* Projectile);
@@ -89,7 +87,6 @@ private:
 	FDelegateHandle SpawnHandle;
 
 	TArray<FCase> Cases;
-	FCase Case = { TEXT("hitscan"), TEXT("wall"), true, ESurface::Wall };
 	EPhase Phase = EPhase::WaitForWorld;
 	int32 CaseIndex = 0;
 	float TotalTime = 0.0f;
@@ -99,7 +96,6 @@ private:
 	bool bWorldStarted = false;
 
 	FVector Eye = FVector::ZeroVector;
-	FVector Forward = FVector(1.0f, 0.0f, 0.0f);
 	FVector FrontPoint = FVector::ZeroVector;
 	float FrontX = 0.0f;
 	FRotator CaseAim = FRotator::ZeroRotator;

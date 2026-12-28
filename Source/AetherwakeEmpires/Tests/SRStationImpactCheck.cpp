@@ -97,35 +97,6 @@ void ASRStationImpactCheck::Check(bool bCondition, const FString& Step, const FS
 	}
 }
 
-int32 ASRStationImpactCheck::GetMarkCount() const
-{
-	const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
-	return Pool ? Pool->GetLiveMarkCount() : 0;
-}
-
-bool ASRStationImpactCheck::IsMarkPoolCollisionFree() const
-{
-	const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
-	if (!Pool)
-	{
-		return false;
-	}
-	if (Pool->GetActorEnableCollision())
-	{
-		return false;
-	}
-	TArray<UPrimitiveComponent*> Primitives;
-	Pool->GetComponents(Primitives);
-	for (const UPrimitiveComponent* Primitive : Primitives)
-	{
-		if (Primitive && Primitive->GetCollisionEnabled() != ECollisionEnabled::NoCollision)
-		{
-			return false;
-		}
-	}
-	return Primitives.Num() > 0;
-}
-
 bool ASRStationImpactCheck::TraceLine(const FVector& Start, const FVector& End, const AActor* IgnoreA, const AActor* IgnoreB,
 	ECollisionChannel Channel, FHitResult& OutHit) const
 {
@@ -886,9 +857,9 @@ void ASRStationImpactCheck::EvaluateShot(bool bFirst)
 		? Label + TEXT(" leaves a gunshot mark on the hit surface")
 		: Label + TEXT(" hits the surface past the existing mark");
 	Check(bMarkOk, MarkLabel,
-		FString::Printf(TEXT("newMarks=%d newest=%s distance=%.2fcm pool=%d/%d collisionFree=%d"),
+		FString::Printf(TEXT("newMarks=%d newest=%s distance=%.2fcm pool=%d/%d"),
 			MarkCountAfter - MarkCountBefore, *NewestMark.ToCompactString(), MarkDistance,
-			MarkCountAfter, ASRBulletMarkPool::MaxMarks, IsMarkPoolCollisionFree() ? 1 : 0));
+			MarkCountAfter, ASRBulletMarkPool::MaxMarks));
 
 	bool bTargetOk = true;
 	if (!Current.bEnemy)

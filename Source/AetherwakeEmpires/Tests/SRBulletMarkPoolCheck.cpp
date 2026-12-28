@@ -221,10 +221,10 @@ void ASRBulletMarkPoolCheck::Tick(float DeltaSeconds)
 	}
 
 	const double Elapsed = World->GetTimeSeconds() - LastMarkTime;
-	if (!bCheckedBeforeExpiry && Elapsed >= EarlyExpiryCheckSeconds && Elapsed < ExpiryCheckSeconds)
+	if (!bCheckedBeforeExpiry && Elapsed >= EarlyExpiryCheckSeconds)
 	{
 		bCheckedBeforeExpiry = true;
-		Check(Pool->GetLiveMarkCount() == ASRBulletMarkPool::MaxMarks,
+		Check(Elapsed < ExpiryCheckSeconds && Pool->GetLiveMarkCount() == ASRBulletMarkPool::MaxMarks,
 			TEXT("marks stay live before the 30 s life ends"),
 			FString::Printf(TEXT("elapsed=%.2fs live=%d/%d"), Elapsed,
 				Pool->GetLiveMarkCount(), ASRBulletMarkPool::MaxMarks));

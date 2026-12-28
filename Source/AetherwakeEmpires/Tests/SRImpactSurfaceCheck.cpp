@@ -30,6 +30,7 @@ namespace
 	constexpr float CoverHalfWidthCm = 100.0f;
 	constexpr float CoverDepthCm = 40.0f;
 	constexpr float MaxBulletMarkDistanceCm = 3.0f;
+	const FVector ShotForward(1.0f, 0.0f, 0.0f);
 }
 
 ASRImpactSurfaceCheck::ASRImpactSurfaceCheck()
@@ -164,12 +165,6 @@ void ASRImpactSurfaceCheck::CleanupTarget()
 	}
 }
 
-void ASRImpactSurfaceCheck::CollectMarks()
-{
-	const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
-	MarkCountBefore = Pool ? Pool->GetLiveMarkCount() : 0;
-}
-
 void ASRImpactSurfaceCheck::SetupCase()
 {
 	CleanupTarget();
@@ -184,21 +179,20 @@ void ASRImpactSurfaceCheck::SetupCase()
 		return;
 	}
 
-	Case = Cases[CaseIndex];
+	const FCase& Current = Cases[CaseIndex];
 	Eye = LocalMarine->GetPawnViewLocation();
-	Forward = FVector(1.0f, 0.0f, 0.0f);
-	FrontPoint = Eye + Forward * ShotDistanceCm;
+	FrontPoint = Eye + ShotForward * ShotDistanceCm;
 	FrontX = FrontPoint.X;
 
 	FActorSpawnParameters Params;
 	Params.Owner = this;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
-	if (Case.Surface == ESurface::Wall)
+	if (Current.Surface == ESurface::Wall)
 	{
 		UStaticMesh* CubeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 		AActor* Wall = CubeMesh
-			? World->SpawnActor<AActor>(AActor::StaticClass(), FTransform(FrontPoint + Forward * (WallThicknessCm * 0.5f)), Params)
+			? World->SpawnActor<AActor>(AActor::StaticClass(), FTransform(FrontPoint + ShotForward * (WallThicknessCm * 0.5f)), Params)
 			: nullptr;
 		if (Wall)
 		{
@@ -210,7 +204,7 @@ void ASRImpactSurfaceCheck::SetupCase()
 			WallMesh->SetGenerateOverlapEvents(false);
 			Wall->SetRootComponent(WallMesh);
 			WallMesh->RegisterComponent();
-			WallMesh->SetWorldLocation(FrontPoint + Forward * (WallThicknessCm * 0.5f));
+			WallMesh->SetWorldLocation(FrontPoint + ShotForward * (WallThicknessCm * 0.5f));
 			WallMesh->SetWorldScale3D(FVector(WallThicknessCm / 100.0f, TargetHalfWidthCm * 2.0f / 100.0f, WallHeightCm / 100.0f));
 			TargetActor = Wall;
 		}
@@ -232,7 +226,7 @@ void ASRImpactSurfaceCheck::SetupCase()
 		}
 	}
 
-	const FString Base = FString::Printf(TEXT("%s at %s"), Case.Mode, Case.SurfaceName);
+	const FString Base = FString::Printf(TEXT("%s at %s"), Current.Mode, Current.SurfaceName);
 	if (!TargetActor)
 	{
 		Check(false, Base + TEXT(" target spawns"), TEXT("the wall or cover actor could not spawn"));
@@ -251,10 +245,10 @@ void ASRImpactSurfaceCheck::SetupCase()
 	PreflightParams.AddIgnoredActor(ProjectileWeapon);
 	FHitResult PreflightHit;
 	const bool bPreflightHit = World->LineTraceSingleByChannel(
-		PreflightHit, Eye, Eye + Forward * (ShotDistanceCm + 100.0f), ECC_Visibility, PreflightParams);
+		PreflightHit, Eye, Eye + ShotForward * (ShotDistanceCm + 100.0f), ECC_Visibility, PreflightParams);
 	LogStep(TEXT("setup case"), FString::Printf(
 		TEXT("case=%d/%d %s at %s target=%s frontX=%.1f eye=%s preHit=%s preX=%.1f"),
-		CaseIndex + 1, Cases.Num(), Case.Mode, Case.SurfaceName,
+		CaseIndex + 1, Cases.Num(), Current.Mode, Current.SurfaceName,
 		*TargetActor->GetName(), FrontX, *Eye.ToCompactString(),
 		bPreflightHit && PreflightHit.GetActor() ? *PreflightHit.GetActor()->GetName() : TEXT("none"),
 		bPreflightHit ? static_cast<float>(PreflightHit.ImpactPoint.X) : -9999.0f));
@@ -276,9 +270,10 @@ void ASRImpactSurfaceCheck::SetupCase()
 	ProjectileAmmoAfter = 0;
 	CaseProjectile = nullptr;
 
-	CollectMarks();
+	const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(World);
+	MarkCountBefore = Pool ? Pool->GetLiveMarkCount() : 0;
 
-	if (Case.bHitscan)
+	if (Current.bHitscan)
 	{
 		FireHitscan();
 		BeginPhase(EPhase::HitscanSettle, 0.12f);
@@ -363,29 +358,6 @@ void ASRImpactSurfaceCheck::OnProjectileHit(ASRProjectile* Projectile, AActor* H
 	ProjectileHitPoint = HitPoint;
 }
 
-int32 ASRImpactSurfaceCheck::CountNewMarksNear(const FVector& HitPoint, FVector& OutNearest, float& OutDistance) const
-{
-	OutNearest = FVector::ZeroVector;
-	OutDistance = TNumericLimits<float>::Max();
-	const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
-	if (!Pool)
-	{
-		return 0;
-	}
-	TArray<FVector> Locations;
-	Pool->GetLiveMarkLocations(Locations);
-	for (const FVector& Location : Locations)
-	{
-		const float Dist = FVector::Dist(Location, HitPoint);
-		if (Dist < OutDistance)
-		{
-			OutDistance = Dist;
-			OutNearest = Location;
-		}
-	}
-	return Pool->GetLiveMarkCount() - MarkCountBefore;
-}
-
 void ASRImpactSurfaceCheck::EvaluateCase()
 {
 	if (!Cases.IsValidIndex(CaseIndex))
@@ -434,7 +406,7 @@ void ASRImpactSurfaceCheck::EvaluateCase()
 	const float SurfaceOffset = bHitRecorded ? static_cast<float>(HitPoint.X - FrontX) : -9999.0f;
 	const float MinSurfaceOffset = bHitscan ? -1.0f : -12.5f;
 	const float MaxSurfaceOffset = bHitscan ? 0.75f : 2.0f;
-	const float NormalDot = bHitscan ? static_cast<float>(FVector::DotProduct(ShotHitNormal, -Forward)) : 1.0f;
+	const float NormalDot = bHitscan ? static_cast<float>(FVector::DotProduct(ShotHitNormal, -ShotForward)) : 1.0f;
 	const bool bBoltStopped = bHitscan || (!CaseProjectile.IsValid() && LiveProjectiles == 0 && MaxProjectileX <= FrontX + 2.0f);
 	const bool bStopOk = bHitTarget && SurfaceOffset >= MinSurfaceOffset && SurfaceOffset <= MaxSurfaceOffset
 		&& NormalDot >= 0.9f && bBoltStopped;
@@ -444,17 +416,18 @@ void ASRImpactSurfaceCheck::EvaluateCase()
 			(!bHitscan && CaseProjectile.IsValid()) ? 1 : 0, LiveProjectiles,
 			LiveProjectiles > 0 ? MaxProjectileX : FrontX));
 
-	FVector NearestMark = FVector::ZeroVector;
-	float MarkDistance = -1.0f;
-	const int32 NewMarks = CountNewMarksNear(HitPoint, NearestMark, MarkDistance);
-	const bool bMarkOk = bHitTarget && NewMarks >= 1
-		&& MarkDistance >= 0.0f && MarkDistance <= MaxBulletMarkDistanceCm;
 	const ASRBulletMarkPool* MarkPool = ASRBulletMarkPool::Find(World);
+	const int32 LiveMarks = MarkPool ? MarkPool->GetLiveMarkCount() : 0;
+	const int32 NewMarks = LiveMarks - MarkCountBefore;
+	FVector NewestMark = FVector::ZeroVector;
+	const bool bHasNewest = MarkPool && MarkPool->GetNewestMarkLocation(NewestMark);
+	const float MarkDistance = bHasNewest ? FVector::Dist(NewestMark, HitPoint) : -1.0f;
+	const bool bMarkOk = bHitTarget && NewMarks >= 1 && bHasNewest
+		&& MarkDistance <= MaxBulletMarkDistanceCm;
 	Check(bMarkOk, Base + TEXT(" spawns a bullet mark on the hit"),
-		FString::Printf(TEXT("newMarks=%d nearest=%s distance=%.2fcm poolMarks=%d/%d impact=%s"),
-			NewMarks, *NearestMark.ToCompactString(), MarkDistance,
-			MarkPool ? MarkPool->GetLiveMarkCount() : 0, ASRBulletMarkPool::MaxMarks,
-			*HitPoint.ToCompactString()));
+		FString::Printf(TEXT("newMarks=%d newest=%s distance=%.2fcm poolMarks=%d/%d impact=%s"),
+			NewMarks, *NewestMark.ToCompactString(), MarkDistance,
+			LiveMarks, ASRBulletMarkPool::MaxMarks, *HitPoint.ToCompactString()));
 
 	LogStep(Base + TEXT(" result"), FString::Printf(
 		TEXT("fired=%d hit=%d stop=%d mark=%d surfaceX=%.1f hitX=%.1f"),
@@ -554,9 +527,10 @@ void ASRImpactSurfaceCheck::Tick(float DeltaSeconds)
 		}
 		if (PhaseTime > 4.0f)
 		{
+			const FCase& Current = Cases[CaseIndex];
 			LogStep(TEXT("projectile timeout"), FString::Printf(
 				TEXT("case=%d/%d %s at %s boltsSpawned=%d boltAlive=%d"),
-				CaseIndex + 1, Cases.Num(), Case.Mode, Case.SurfaceName, BoltsSpawned,
+				CaseIndex + 1, Cases.Num(), Current.Mode, Current.SurfaceName, BoltsSpawned,
 				CaseProjectile.IsValid() ? 1 : 0));
 			EvaluateCase();
 		}

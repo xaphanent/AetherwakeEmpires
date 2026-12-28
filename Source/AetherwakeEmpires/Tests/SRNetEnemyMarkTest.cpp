@@ -46,13 +46,9 @@ void ASRNetEnemyMarkTest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ASRNetEnemyMarkTest, ShotSeq);
 	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedHitPoint);
-	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedHitNormal);
 	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedPlayerHitPoint);
-	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedPlayerHitNormal);
 	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedCoverHitPoint);
-	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedCoverHitNormal);
 	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedClientHitPoint);
-	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedClientHitNormal);
 }
 
 void ASRNetEnemyMarkTest::LogStep(const FString& Step, const FString& Detail)
@@ -159,7 +155,7 @@ ASRStationImpactTestEnemy* ASRNetEnemyMarkTest::SpawnEnemyAt(const FVector& Loca
 	if (UCharacterMovementComponent* Move = NewEnemy->GetCharacterMovement())
 	{
 		Move->StopMovementImmediately();
-		Move->DisableMovement();
+		Move->SetMovementMode(MOVE_None);
 	}
 	return NewEnemy;
 }
@@ -215,8 +211,8 @@ void ASRNetEnemyMarkTest::PublishShot()
 	ShotSeq = 1;
 	ForceNetUpdate();
 	UE_LOG(LogAetherwakeEmpires, Warning,
-		TEXT("[NetEnemyMarkHost] published shot seq=%d point=%s normal=%s t=%.3f"),
-		ShotSeq, *ExpectedHitPoint.ToCompactString(), *ExpectedHitNormal.ToCompactString(),
+		TEXT("[NetEnemyMarkHost] published shot seq=%d point=%s t=%.3f"),
+		ShotSeq, *ExpectedHitPoint.ToCompactString(),
 		GetWorld() ? GetWorld()->GetTimeSeconds() : -1.0f);
 }
 
@@ -359,40 +355,16 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 		HostMarine->SetActorLocation(MarineLocation, false, nullptr, ETeleportType::TeleportPhysics);
 		EnemyLocation = FVector(WallPoint.X, WallPoint.Y, StartLocation.Z) + WallNormal * 160.0f;
 
-		FActorSpawnParameters Params;
-		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		Enemy = GetWorld()->SpawnActor<ASRStationImpactTestEnemy>(
-			ASRStationImpactTestEnemy::StaticClass(), EnemyLocation, FRotator::ZeroRotator, Params);
-		if (Enemy)
-		{
-			Enemy->SetEnemyArchetype(ESREnemyArchetype::AlienTrooper);
-			Enemy->BaseAimErrorDegrees = 0.0f;
-			Enemy->ApplyDifficultyMode(Enemy->GetAppliedDifficulty());
-			Enemy->AimErrorDegrees = 0.0f;
-			Enemy->FireInterval = 5.0f;
-			Enemy->CurrentAmmo = Enemy->MagazineSize;
-			Enemy->bReloading = false;
-			if (USRUtilityBrainComponent* Brain = Enemy->GetUtilityBrain())
-			{
-				Brain->bAutoEvaluate = false;
-				Brain->SetComponentTickEnabled(false);
-			}
-			if (UCharacterMovementComponent* Move = Enemy->GetCharacterMovement())
-			{
-				Move->StopMovementImmediately();
-				Move->DisableMovement();
-			}
-		}
+		Enemy = SpawnEnemyAt(EnemyLocation);
 		const FVector MarineTarget = HostMarine->GetCapsuleComponent()
 			? HostMarine->GetCapsuleComponent()->GetComponentLocation() : HostMarine->GetActorLocation();
 		FHitResult ExpectedHit;
 		const FVector EnemyEye = Enemy ? Enemy->GetActorLocation() + FVector(0.0f, 0.0f, 50.0f) : FVector::ZeroVector;
-		bSetupOk = Enemy && TraceLine(EnemyEye, MarineTarget, Enemy, ECC_Pawn, ExpectedHit)
-			&& ExpectedHit.GetActor() == WallHit.GetActor();
+		const bool bSetupOk = Enemy && TraceLine(EnemyEye, MarineTarget, Enemy, ECC_Pawn, ExpectedHit)
+			&& ExpectedHit.GetActor() == WallActor.Get();
 		if (bSetupOk)
 		{
 			ExpectedHitPoint = ExpectedHit.ImpactPoint;
-			ExpectedHitNormal = ExpectedHit.ImpactNormal.GetSafeNormal();
 			const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
 			MarksBefore = Pool ? Pool->GetLiveMarkCount() : 0;
 			HealthBefore = HostMarine->GetHealth();
@@ -483,7 +455,6 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 		if (bPlayerSetup)
 		{
 			ExpectedPlayerHitPoint = PlayerTrace.ImpactPoint;
-			ExpectedPlayerHitNormal = PlayerTrace.ImpactNormal.GetSafeNormal();
 			const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
 			PlayerMarksBefore = Pool ? Pool->GetLiveMarkCount() : 0;
 			PlayerHealthBefore = HostMarine->GetHealth();
@@ -587,29 +558,9 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 				&& ExpectedHit.GetActor() == Cover;
 			if (bCoverSetup)
 			{
-				FActorSpawnParameters Params;
-				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-				Enemy = GetWorld()->SpawnActor<ASRStationImpactTestEnemy>(
-					ASRStationImpactTestEnemy::StaticClass(), CoverEnemyLocation, FRotator::ZeroRotator, Params);
+				Enemy = SpawnEnemyAt(CoverEnemyLocation);
 				if (Enemy)
 				{
-					Enemy->SetEnemyArchetype(ESREnemyArchetype::AlienTrooper);
-					Enemy->BaseAimErrorDegrees = 0.0f;
-					Enemy->ApplyDifficultyMode(Enemy->GetAppliedDifficulty());
-					Enemy->AimErrorDegrees = 0.0f;
-					Enemy->FireInterval = 5.0f;
-					Enemy->CurrentAmmo = Enemy->MagazineSize;
-					Enemy->bReloading = false;
-					if (USRUtilityBrainComponent* Brain = Enemy->GetUtilityBrain())
-					{
-						Brain->bAutoEvaluate = false;
-						Brain->SetComponentTickEnabled(false);
-					}
-					if (UCharacterMovementComponent* Move = Enemy->GetCharacterMovement())
-					{
-						Move->StopMovementImmediately();
-						Move->SetMovementMode(MOVE_None);
-					}
 					const FVector Eye = Enemy->GetActorLocation() + FVector(0.0f, 0.0f, 50.0f);
 					FHitResult ActualHit;
 					bCoverSetup = TraceLine(Eye, MarineTarget, Enemy, ECC_Pawn, ActualHit)
@@ -617,7 +568,6 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 					if (bCoverSetup)
 					{
 						ExpectedCoverHitPoint = ActualHit.ImpactPoint;
-						ExpectedCoverHitNormal = ActualHit.ImpactNormal.GetSafeNormal();
 						const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
 						CoverMarksBefore = Pool ? Pool->GetLiveMarkCount() : 0;
 						CoverHealthBefore = HostMarine->GetHealth();
@@ -721,7 +671,6 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 		if (bClientSetup)
 		{
 			ExpectedClientHitPoint = ExpectedHit.ImpactPoint;
-			ExpectedClientHitNormal = ExpectedHit.ImpactNormal.GetSafeNormal();
 			const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
 			ClientMarksBefore = Pool ? Pool->GetLiveMarkCount() : 0;
 			ClientHealthBefore = ClientMarine->GetHealth();
@@ -925,13 +874,9 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 	{
 		ExpectedShotSeq = HostTest->GetShotSeq();
 		ExpectedHitPoint = HostTest->GetExpectedHitPoint();
-		ExpectedHitNormal = HostTest->GetExpectedHitNormal();
 		ExpectedPlayerHitPoint = HostTest->GetExpectedPlayerHitPoint();
-		ExpectedPlayerHitNormal = HostTest->GetExpectedPlayerHitNormal();
 		ExpectedCoverHitPoint = HostTest->GetExpectedCoverHitPoint();
-		ExpectedCoverHitNormal = HostTest->GetExpectedCoverHitNormal();
 		ExpectedClientHitPoint = HostTest->GetExpectedClientHitPoint();
-		ExpectedClientHitNormal = HostTest->GetExpectedClientHitNormal();
 		LogStep(TEXT("shot published"), FString::Printf(
 			TEXT("seq=%d enemyWall=%s enemyCover=%s clientPlayerWall=%s playerWall=%s"),
 			ExpectedShotSeq, *ExpectedHitPoint.ToCompactString(), *ExpectedCoverHitPoint.ToCompactString(),
