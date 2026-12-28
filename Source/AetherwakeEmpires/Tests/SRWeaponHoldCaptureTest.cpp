@@ -65,6 +65,9 @@ static constexpr float TallLeanRetryPause = 0.12f;
 // The pistol reference hold needs extra time after Idle or Sprint activates so both arm chains
 // finish blending before the frame is taken and the hold is measured.
 static constexpr float PistolReferenceHoldSettleSeconds = 0.30f;
+// Fresh ticks plus this much time with the pose active before the idle and sprint checks sample
+// the reference holds, so a slow frame cannot measure an arm blend on its first tick.
+static constexpr float ReferenceCheckSettleSeconds = 0.12f;
 
 ASRWeaponHoldCaptureTest::ASRWeaponHoldCaptureTest()
 {
@@ -79,8 +82,10 @@ void ASRWeaponHoldCaptureTest::BeginPlay()
 	// Headless mode (-SRWeaponHoldHeadless, or no renderer at all): the checks run without
 	// screenshots. Screenshot requests never finish with the null RHI, so they are skipped.
 	bHeadless = FParse::Param(FCommandLine::Get(), TEXT("SRWeaponHoldHeadless")) || !FApp::CanEverRender();
-	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[WeaponHoldCapture] starting live held-weapon pose capture%s."),
-		bHeadless ? TEXT(" (headless, screenshots skipped)") : TEXT(""));
+	bForceLeanRetry = FParse::Param(FCommandLine::Get(), TEXT("SRWeaponHoldForceLeanRetry"));
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[WeaponHoldCapture] starting live held-weapon pose capture%s%s."),
+		bHeadless ? TEXT(" (headless, screenshots skipped)") : TEXT(""),
+		bForceLeanRetry ? TEXT(" (forced first tall-cover lean drop for retry check)") : TEXT(""));
 }
 
 void ASRWeaponHoldCaptureTest::BeginPhase(EPhase NewPhase, float Duration, bool bResetBodyPose)
@@ -1814,6 +1819,10 @@ void ASRWeaponHoldCaptureTest::StartWeaponCase()
 	IdleHoldStateTime = 0.0f;
 	SprintHoldTicks = 0;
 	SprintHoldStateTime = 0.0f;
+	IdleCheckTicks = 0;
+	IdleCheckStateTime = 0.0f;
+	SprintCheckTicks = 0;
+	SprintCheckStateTime = 0.0f;
 	BeginPhase(EPhase::IdleSettle, 0.65f);
 }
 
@@ -2058,6 +2067,20 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	SprintHoldStateTime = SprintHoldTicks > 1 ? SprintHoldStateTime + DeltaSeconds : 0.0f;
 	const bool bSprintHoldSettled = SprintHoldTicks > 2 && SprintHoldStateTime >= HoldSettleSeconds;
 
+	// A second short gate inside the idle and sprint wait phases keeps slow frames from
+	// sampling an arm blend: the check needs fresh ticks and elapsed time with the pose active.
+	const bool bIdleCheckTick = (Phase == EPhase::IdleShotWait || Phase == EPhase::IdleFrontShotWait
+		|| Phase == EPhase::IdleSideShotWait) && CurrentWeapon && Anim && Marine.IsValid()
+		&& Anim->GetCurrentPose() == ESRWeaponHeldPose::Idle && IsBodyStateActive(TEXT("Idle"));
+	IdleCheckTicks = bIdleCheckTick ? IdleCheckTicks + 1 : 0;
+	IdleCheckStateTime = IdleCheckTicks > 1 ? IdleCheckStateTime + DeltaSeconds : 0.0f;
+	const bool bIdleCheckSettled = IdleCheckTicks > 2 && IdleCheckStateTime >= ReferenceCheckSettleSeconds;
+	const bool bSprintCheckTick = Phase == EPhase::SprintShotWait && CurrentWeapon && Anim && Marine.IsValid()
+		&& Anim->GetCurrentPose() == ESRWeaponHeldPose::LocomotionSprint && IsBodyStateActive(TEXT("Sprint"));
+	SprintCheckTicks = bSprintCheckTick ? SprintCheckTicks + 1 : 0;
+	SprintCheckStateTime = SprintCheckTicks > 1 ? SprintCheckStateTime + DeltaSeconds : 0.0f;
+	const bool bSprintCheckSettled = SprintCheckTicks > 2 && SprintCheckStateTime >= ReferenceCheckSettleSeconds;
+
 	if (CurrentWeapon && Anim)
 	{
 		const ESRWeaponHeldPose Pose = Anim->GetCurrentPose();
@@ -2204,7 +2227,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	case EPhase::IdleFrontShotWait:
 	case EPhase::IdleShotWait:
 	{
-		if (!ShotFinished() || PhaseTime < 0.12f)
+		if (!ShotFinished() || PhaseTime < 0.12f || !bIdleCheckSettled)
 		{
 			break;
 		}
@@ -2447,7 +2470,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	case EPhase::SprintShotWait:
 	{
 		// Wait for the screenshot request to finish and for the sprint PNG to be fully on disk.
-		if (!ShotFinished() || PhaseTime < 0.08f)
+		if (!ShotFinished() || PhaseTime < 0.08f || !bSprintCheckSettled)
 		{
 			break;
 		}
@@ -2827,6 +2850,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		// right (D). The shot is blocked at rest above; the next phases check it fires here.
 		TallLeanAmmoBefore = CurrentWeapon ? CurrentWeapon->GetCurrentAmmo() : 0;
 		TallLeanAttempts = 1;
+		bForcedLeanDropThisCase = false;
 		SetKey(EKeys::RightMouseButton, true);
 		HoldMove(EKeys::D);
 		LogStep(TEXT("lean out tall cover"), FString::Printf(TEXT("family=%s keys=RMB+D attempt=%d/%d"),
@@ -2837,6 +2861,15 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 
 	case EPhase::TallLeanOut:
 	{
+		if (bForceLeanRetry && TallLeanAttempts == 1 && !bForcedLeanDropThisCase)
+		{
+			bForcedLeanDropThisCase = true;
+			SetKey(EKeys::RightMouseButton, false);
+			HoldMove(FKey());
+			LogStep(TEXT("forced lean drop"), FString::Printf(TEXT("family=%s attempt=%d/%d action=release RMB+D to force the first tall-cover lean attempt to fail"),
+				*FamilyName, TallLeanAttempts, MaxTallLeanAttempts));
+			break;
+		}
 		if (PhaseTime < PhaseDuration)
 		{
 			break;
@@ -2917,6 +2950,15 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				Anim ? *Anim->GetCurrentPoseName() : TEXT("none"),
 				WallCover.IsValid() ? *WallCover->GetActorNameOrLabel() : TEXT("none"),
 				*WeaponMountDetail(CurrentWeapon, Anim)));
+		if (bForceLeanRetry)
+		{
+			const bool bRetryOk = bForcedLeanDropThisCase && TallLeanAttempts == MaxTallLeanAttempts;
+			Check(bRetryOk && bStillInTallCover && bLeaningOut && bFireAllowed && bFired,
+				FString::Printf(TEXT("%s tall cover lean retry recovers after a forced lean drop"), *FamilyName),
+				FString::Printf(TEXT("forced=%d attempts=%d/%d aim=%d lean=%.2f blocked=%d fired=%d ammo=%d/%d"),
+					bForcedLeanDropThisCase ? 1 : 0, TallLeanAttempts, MaxTallLeanAttempts,
+					bAiming ? 1 : 0, Lean, bFireAllowed ? 0 : 1, bFired ? 1 : 0, AmmoNow, TallLeanAmmoBefore));
+		}
 		SetKey(EKeys::RightMouseButton, false);
 		HoldMove(FKey());
 		if (Cover)

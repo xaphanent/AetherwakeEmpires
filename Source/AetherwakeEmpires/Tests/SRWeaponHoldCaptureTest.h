@@ -252,6 +252,12 @@ protected:
 	/** Fresh ticks and time with the sprint pose active before the sprint hold is sampled. */
 	int32 SprintHoldTicks = 0;
 	float SprintHoldStateTime = 0.0f;
+	/** Fresh ticks and time in the idle wait phases before the idle checks sample the hold. */
+	int32 IdleCheckTicks = 0;
+	float IdleCheckStateTime = 0.0f;
+	/** Fresh ticks and time in the sprint wait phase before the sprint checks sample the hold. */
+	int32 SprintCheckTicks = 0;
+	float SprintCheckStateTime = 0.0f;
 	float SprintMinAimDot = 1.0f;
 	float SprintMaxAbsPitch = 0.0f;
 	bool bLocomotionAimSampled = false;
@@ -278,6 +284,8 @@ protected:
 	FSampleRange TallRightCurl;
 	int32 TallLeanAmmoBefore = 0;
 	int32 TallLeanAttempts = 0;
+	bool bForceLeanRetry = false;
+	bool bForcedLeanDropThisCase = false;
 	bool bIdlePoseOk = false;
 	bool bWalkBodySeen = false;
 	bool bRunBodySeen = false;
