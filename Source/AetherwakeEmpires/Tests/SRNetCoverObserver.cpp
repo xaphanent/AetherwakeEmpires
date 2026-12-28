@@ -39,7 +39,7 @@
 
 namespace
 {
-	USRMarineTestComponent* SRMarineTest(const ASRMarineCharacter* Marine)
+	USRMarineTestComponent* SRCoverObserverMarineTest(const ASRMarineCharacter* Marine)
 	{
 		return Marine ? Marine->FindComponentByClass<USRMarineTestComponent>() : nullptr;
 	}
@@ -788,7 +788,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 
 			// Watch the other copy slide, fire and die. The test component replicates the
 		// captured start and end poses, so normal Marines do not replicate test data.
-		const USRMarineTestComponent* RemoteTest = SRMarineTest(Remote);
+		const USRMarineTestComponent* RemoteTest = SRCoverObserverMarineTest(Remote);
 		if (Remote->IsSliding())
 		{
 			bSawSlide = true;
@@ -1079,7 +1079,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 			}
 			if (SlideKeyLatencyTime >= 0.0f && OwnSlideLatency < 0.0f && Local->IsSliding())
 			{
-				const float EntryTime = SRMarineTest(Local)->GetTestLocalSlideStartLatencyTime();
+				const float EntryTime = SRCoverObserverMarineTest(Local)->GetTestLocalSlideStartLatencyTime();
 				if (EntryTime >= 0.0f)
 				{
 					OwnSlideLatency = EntryTime - SlideKeyLatencyTime;
@@ -1093,7 +1093,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 				{
 					OwnSlideStartWorldTime = Elapsed;
 					// Use the test component pose captured in BeginSlide, not a pre-key live sample.
-					OwnSlideStart = SRMarineTest(Local)->GetTestCapturedSlideStart();
+					OwnSlideStart = SRCoverObserverMarineTest(Local)->GetTestCapturedSlideStart();
 					OwnSlideTarget = Local->GetSlideEndTarget();
 					bOwnSlideTargetCaptured = true;
 					OwnSlidePath.Reset();
@@ -1132,15 +1132,15 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 				bOwnSlideEndSeen = true;
 				// Use the pose captured inside EndSlide. A later observer tick can see movement
 				// that keeps running after the slide ended, because W and Shift are still held.
-																			bOwnSlideEndCaptured = SRMarineTest(Local)->HasTestLocalSlideEnd();
+																			bOwnSlideEndCaptured = SRCoverObserverMarineTest(Local)->HasTestLocalSlideEnd();
 								if (bOwnSlideEndCaptured)
 								{
-									OwnSlideEndLocal = SRMarineTest(Local)->GetTestLocalSlideEnd();
+									OwnSlideEndLocal = SRCoverObserverMarineTest(Local)->GetTestLocalSlideEnd();
 								}
-								bOwnSlideObservedEndCaptured = SRMarineTest(Local)->HasTestLocalSlideObservedEnd();
+								bOwnSlideObservedEndCaptured = SRCoverObserverMarineTest(Local)->HasTestLocalSlideObservedEnd();
 								if (bOwnSlideObservedEndCaptured)
 								{
-									OwnSlideObservedEndLocal = SRMarineTest(Local)->GetTestLocalSlideObservedEnd();
+									OwnSlideObservedEndLocal = SRCoverObserverMarineTest(Local)->GetTestLocalSlideObservedEnd();
 								}
 
 
@@ -1177,7 +1177,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 				bSawLocalVaulting = true;
 				if (OwnVaultLatency < 0.0f && VaultKeyTime >= 0.0f)
 				{
-					const float EntryTime = SRMarineTest(Local)->GetTestLocalVaultStartLatencyTime();
+					const float EntryTime = SRCoverObserverMarineTest(Local)->GetTestLocalVaultStartLatencyTime();
 					if (EntryTime >= 0.0f)
 					{
 						OwnVaultLatency = EntryTime - VaultKeyTime;
@@ -1245,7 +1245,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 				bSawOwnDash = true;
 				if (OwnDashSeenTime < 0.0f)
 				{
-					const float EntryTime = SRMarineTest(Local)->GetTestLocalDashStartLatencyTime();
+					const float EntryTime = SRCoverObserverMarineTest(Local)->GetTestLocalDashStartLatencyTime();
 					if (EntryTime >= 0.0f)
 					{
 						OwnDashSeenTime = EntryTime;
@@ -1453,7 +1453,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 					{
 						SlidePressStartTime = Elapsed;
 						SlideKeyTime = Elapsed;
-						SlideKeyLatencyTime = SRMarineTest(Local)->GetTestStartLatencyTime();
+						SlideKeyLatencyTime = SRCoverObserverMarineTest(Local)->GetTestStartLatencyTime();
 						RaceSlideKeyTime = Elapsed;
 						bRaceSprintKeptAtSlideKey = Local->IsSprinting();
 						RaceSprintKeySpeed = Local->GetVelocity().Size2D();
@@ -1494,7 +1494,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 								SetLocalKey(EKeys::LeftControl, true);
 								bSlideRetryKeyUp = false;
 								SlideKeyTime = Elapsed;
-								SlideKeyLatencyTime = SRMarineTest(Local)->GetTestStartLatencyTime();
+								SlideKeyLatencyTime = SRCoverObserverMarineTest(Local)->GetTestStartLatencyTime();
 								UE_LOG(LogAetherwakeEmpires, Log, TEXT("[NetObserve] slide key re-pressed after %.3f s: speed %.1f cm/s, sprinting %s"),
 									Elapsed - SlidePressStartTime, Local->GetVelocity().Size2D(), Local->IsSprinting() ? TEXT("yes") : TEXT("no"));
 							}
@@ -1532,7 +1532,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 					&& (SpaceReleaseTime < 0.0f || Elapsed - SpaceReleaseTime > 0.03f))
 				{
 					SetLocalKey(EKeys::W, false);
-					VaultKeyTime = SRMarineTest(Local)->GetTestStartLatencyTime();
+					VaultKeyTime = SRCoverObserverMarineTest(Local)->GetTestStartLatencyTime();
 					PressStartKey(EKeys::SpaceBar);
 					ClientMoveTime = Elapsed;
 					ClientMovePhase = 6;
@@ -1580,7 +1580,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 				}
 				else if (Elapsed - ClientMoveTime > 0.35f && SpaceKeyUpTime < 0.0f)
 				{
-					VaultKeyTime = SRMarineTest(Local)->GetTestStartLatencyTime();
+					VaultKeyTime = SRCoverObserverMarineTest(Local)->GetTestStartLatencyTime();
 					PressStartKey(EKeys::SpaceBar);
 					ClientMoveTime = Elapsed;
 				}
@@ -1610,7 +1610,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 				// Start only when the host says it is watching, so a change to its prepare step cannot
 				// make this client dash while the host looks elsewhere.
 				ASRCoverActor* DashStartCover = FindCoverByLabel(TEXT("C2C_G"));
-				const bool bHostWatching = SRMarineTest(Local)->IsTestDashWatching();
+				const bool bHostWatching = SRCoverObserverMarineTest(Local)->IsTestDashWatching();
 				const float StandSpeed = Local->GetVelocity().Size2D();
 				// Stand on the spot the host sends: 150 cm in front of the dash cover. The watch flag
 				// alone can arrive before the spot does, so the position is part of the condition.
@@ -1623,7 +1623,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 				if (bOnSpot && !bOwnDashSpotReported)
 				{
 					bOwnDashSpotReported = true;
-					const int32 PlacementTry = SRMarineTest(Local)->GetTestDashLastPlacementAttempt();
+					const int32 PlacementTry = SRCoverObserverMarineTest(Local)->GetTestDashLastPlacementAttempt();
 					if (USRMarineTestComponent* LocalTest = Local->FindComponentByClass<USRMarineTestComponent>())
 					{
 						LocalTest->Server_TestDashReady(PlacementTry);
@@ -1643,7 +1643,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 						FString::Printf(TEXT("not ready after %.1f s: host watching %s, on spot %s, %.1f cm from the stand spot, speed %.1f cm/s, placement try %d"),
 							Elapsed - ClientMoveTime, bHostWatching ? TEXT("yes") : TEXT("no"),
 							bOnSpot ? TEXT("yes") : TEXT("no"), SpotDistance, StandSpeed,
-							SRMarineTest(Local)->GetTestDashLastPlacementAttempt()));
+							SRCoverObserverMarineTest(Local)->GetTestDashLastPlacementAttempt()));
 					Finish();
 					return;
 				}
@@ -1653,7 +1653,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 				// Do not press Shift until the server confirms the cover entry and its slot, or the
 				// key is lost or refused while the enter-cover round trip is still in flight.
 				const bool bInCover = LocalCover && LocalCover->IsInCover();
-				if (bInCover && OwnCoverEntryWorldTime < 0.0f && SRMarineTest(Local)->GetTestLocalDashPlacementTime() >= 0.0f)
+				if (bInCover && OwnCoverEntryWorldTime < 0.0f && SRCoverObserverMarineTest(Local)->GetTestLocalDashPlacementTime() >= 0.0f)
 				{
 					OwnCoverEntryWorldTime = Local->GetWorld() ? Local->GetWorld()->GetTimeSeconds() : -1.0f;
 				}
@@ -1691,7 +1691,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 			else if (ClientMovePhase == 10 && Elapsed - ClientMoveTime > 0.15f)
 			{
 									OwnDashStart = Local->GetActorLocation();
-					OwnShiftTime = SRMarineTest(Local)->GetTestStartLatencyTime();
+					OwnShiftTime = SRCoverObserverMarineTest(Local)->GetTestStartLatencyTime();
 					PressStartKey(EKeys::LeftShift);
 					OwnShiftWorldTime = Local->GetWorld() ? Local->GetWorld()->GetTimeSeconds() : -1.0f;
 				ClientMoveTime = Elapsed;
@@ -2058,7 +2058,7 @@ void ASRNetCoverObserver::Tick(float DeltaSeconds)
 	}
 
 	// Wait for the server's dash pose too, so the landing agreement can be checked.
-	const bool bDashPoseReady = FinishLocal && SRMarineTest(FinishLocal)->HasTestServerDashPose();
+	const bool bDashPoseReady = FinishLocal && SRCoverObserverMarineTest(FinishLocal)->HasTestServerDashPose();
 	if (bHaveFirstSnap && bSawVaulting && bSawDashArrival && bSawTallWall && bSawTallWallDashArrival && bSawSlide && bSawHostFire && bSawHostDeath && bHostAmmoChecked && bClientSnapChecked && bOwnVaultDone && bOwnDashDone && bOwnFireDone && bClientRejectChecked && bDashPoseReady)
 	{
 		Finish();
@@ -2416,15 +2416,15 @@ void ASRNetCoverObserver::Finish()
 		// copy predicts the same curve from the owner's direction and speed on its own mover, so
 		// the displacements at mid-slide must match with a fixed limit independent of link delay.
 		const FVector LocalSlide = OwnSlideEndLocal - OwnSlideStart;
-		const FVector ServerSlide = SRMarineTest(Local)->GetTestServerSlideEnd() - SRMarineTest(Local)->GetTestServerSlideStart();
+		const FVector ServerSlide = SRCoverObserverMarineTest(Local)->GetTestServerSlideEnd() - SRCoverObserverMarineTest(Local)->GetTestServerSlideStart();
 		SlideAgreementLocalDistance = LocalSlide.Size2D();
 		SlideAgreementServerDistance = ServerSlide.Size2D();
-		SlideAgreementDistance = (bOwnSlideMidSeen && SRMarineTest(Local)->HasTestServerSlideStart()
-			&& SRMarineTest(Local)->HasTestServerSlideMidPose())
+		SlideAgreementDistance = (bOwnSlideMidSeen && SRCoverObserverMarineTest(Local)->HasTestServerSlideStart()
+			&& SRCoverObserverMarineTest(Local)->HasTestServerSlideMidPose())
 			? FVector::Dist2D(OwnSlideMidLocal - OwnSlideStart,
-				SRMarineTest(Local)->GetTestServerSlideMidPose() - SRMarineTest(Local)->GetTestServerSlideStart()) : -1.0f;
-		VaultAgreementDistance = SRMarineTest(Local)->HasTestServerVaultPose()
-			? FVector::Dist(OwnVaultLanding, SRMarineTest(Local)->GetTestServerVaultLanding()) : -1.0f;
+				SRCoverObserverMarineTest(Local)->GetTestServerSlideMidPose() - SRCoverObserverMarineTest(Local)->GetTestServerSlideStart()) : -1.0f;
+		VaultAgreementDistance = SRCoverObserverMarineTest(Local)->HasTestServerVaultPose()
+			? FVector::Dist(OwnVaultLanding, SRCoverObserverMarineTest(Local)->GetTestServerVaultLanding()) : -1.0f;
 	}
 
 	// Fixed limits for the slide progress and length, plus the vault and dash landings.
@@ -2442,17 +2442,17 @@ void ASRNetCoverObserver::Finish()
 	// End check: compare the completed observed end poses and the post-sweep final poses
 	// against a fixed 25 cm limit. The measured slide-start delay is report data only.
 	constexpr float SlideEndRealLimit = 25.0f;
-	const float MeasuredSlideDelayMs = Local ? SRMarineTest(Local)->GetTestSlideStartDelayMs() : -1.0f;
-	const bool bSlideEndPosesReady = Local && bOwnSlideEndCaptured && SRMarineTest(Local)->HasTestServerSlidePose();
+	const float MeasuredSlideDelayMs = Local ? SRCoverObserverMarineTest(Local)->GetTestSlideStartDelayMs() : -1.0f;
+	const bool bSlideEndPosesReady = Local && bOwnSlideEndCaptured && SRCoverObserverMarineTest(Local)->HasTestServerSlidePose();
 	const float SlideFinalEndDistance = bSlideEndPosesReady
-		? FVector::Dist2D(OwnSlideEndLocal, SRMarineTest(Local)->GetTestServerSlideEnd()) : -1.0f;
+		? FVector::Dist2D(OwnSlideEndLocal, SRCoverObserverMarineTest(Local)->GetTestServerSlideEnd()) : -1.0f;
 	const bool bSlideObservedEndPosesReady = Local && bOwnSlideObservedEndCaptured
-		&& SRMarineTest(Local)->HasTestServerSlideObservedPose();
-	const bool bServerSlideStartReady = Local && SRMarineTest(Local)->HasTestServerSlideStart();
-	const bool bServerSlideTargetReady = Local && SRMarineTest(Local)->HasTestServerSlideTarget();
-	const FVector ServerSlideStart = bServerSlideStartReady ? SRMarineTest(Local)->GetTestServerSlideStart() : FVector::ZeroVector;
-	const FVector ServerSlideEnd = Local && SRMarineTest(Local)->HasTestServerSlidePose() ? SRMarineTest(Local)->GetTestServerSlideEnd() : FVector::ZeroVector;
-	const FVector ServerSlideTarget = bServerSlideTargetReady ? SRMarineTest(Local)->GetTestServerSlideTarget() : FVector::ZeroVector;
+		&& SRCoverObserverMarineTest(Local)->HasTestServerSlideObservedPose();
+	const bool bServerSlideStartReady = Local && SRCoverObserverMarineTest(Local)->HasTestServerSlideStart();
+	const bool bServerSlideTargetReady = Local && SRCoverObserverMarineTest(Local)->HasTestServerSlideTarget();
+	const FVector ServerSlideStart = bServerSlideStartReady ? SRCoverObserverMarineTest(Local)->GetTestServerSlideStart() : FVector::ZeroVector;
+	const FVector ServerSlideEnd = Local && SRCoverObserverMarineTest(Local)->HasTestServerSlidePose() ? SRCoverObserverMarineTest(Local)->GetTestServerSlideEnd() : FVector::ZeroVector;
+	const FVector ServerSlideTarget = bServerSlideTargetReady ? SRCoverObserverMarineTest(Local)->GetTestServerSlideTarget() : FVector::ZeroVector;
 	FVector LocalObservedEnd = OwnSlideObservedEndLocal;
 	if (bOwnSlideTargetCaptured)
 	{
@@ -2464,7 +2464,7 @@ void ASRNetCoverObserver::Finish()
 			LocalObservedEnd += Dir * (Total - Along);
 		}
 	}
-	const FVector RawServerObservedEnd = bSlideObservedEndPosesReady ? SRMarineTest(Local)->GetTestServerSlideObservedEnd() : FVector::ZeroVector;
+	const FVector RawServerObservedEnd = bSlideObservedEndPosesReady ? SRCoverObserverMarineTest(Local)->GetTestServerSlideObservedEnd() : FVector::ZeroVector;
 	FVector ServerObservedEnd = RawServerObservedEnd;
 	if (bSlideObservedEndPosesReady && bServerSlideTargetReady && bServerSlideStartReady)
 	{
@@ -2483,8 +2483,8 @@ void ASRNetCoverObserver::Finish()
 		&& SlideLengthDifference <= SlideLengthTolerance;
 	// Use the exact start and end timestamps recorded inside StartSlide and EndSlide on the
 	// owner and the server copy, not observer ticks, so a frame hitch does not change it.
-	const float SlideAgreementLocalDuration = Local ? SRMarineTest(Local)->GetTestLocalSlideTime() : -1.0f;
-	const float SlideAgreementServerDuration = Local ? SRMarineTest(Local)->GetTestServerSlideTime() : -1.0f;
+	const float SlideAgreementLocalDuration = Local ? SRCoverObserverMarineTest(Local)->GetTestLocalSlideTime() : -1.0f;
+	const float SlideAgreementServerDuration = Local ? SRCoverObserverMarineTest(Local)->GetTestServerSlideTime() : -1.0f;
 	const float SlideDurationDifference = FMath::Abs(SlideAgreementLocalDuration - SlideAgreementServerDuration);
 	const bool bSlideTimeMatches = SlideAgreementLocalDuration > 0.0f && SlideAgreementServerDuration > 0.0f
 		&& SlideDurationDifference <= SlideDurationTolerance;
@@ -2496,23 +2496,23 @@ void ASRNetCoverObserver::Finish()
 	const bool bSlideSpeedMatches = SlideAgreementLocalSpeed > 0.0f && SlideAgreementServerSpeed > 0.0f
 		&& SlideSpeedDifference <= SlideSpeedTolerance;
 
-	const bool bSlideMidSamplesReady = Local && bOwnSlideMidSeen && SRMarineTest(Local)->HasTestServerSlideMidPose()
-		&& SRMarineTest(Local)->HasTestServerSlideStart();
+	const bool bSlideMidSamplesReady = Local && bOwnSlideMidSeen && SRCoverObserverMarineTest(Local)->HasTestServerSlideMidPose()
+		&& SRCoverObserverMarineTest(Local)->HasTestServerSlideStart();
 	const FVector LocalMidDisplacement = bSlideMidSamplesReady
 		? OwnSlideMidLocal - OwnSlideStart : FVector::ZeroVector;
 	const FVector ServerMidDisplacement = bSlideMidSamplesReady
-		? SRMarineTest(Local)->GetTestServerSlideMidPose() - SRMarineTest(Local)->GetTestServerSlideStart() : FVector::ZeroVector;
+		? SRCoverObserverMarineTest(Local)->GetTestServerSlideMidPose() - SRCoverObserverMarineTest(Local)->GetTestServerSlideStart() : FVector::ZeroVector;
 	const FString SlideAgreementDetail = (Local && bSlideMidSamplesReady && SlideAgreementDistance >= 0.0f)
 		? FString::Printf(TEXT("%.1f cm apart at 50%% slide progress (limit %.1f cm), local mid displacement %s from start %s vs server %s from start %s, local slide %.1f cm / %.3f s / %.0f cm/s vs server %.1f cm / %.3f s / %.0f cm/s, length difference %.1f cm (limit %.0f cm), duration difference %.3f s (limit %.3f s), speed difference %.0f cm/s (limit %.0f cm/s)"),
 			SlideAgreementDistance, SlideProgressTolerance, *LocalMidDisplacement.ToCompactString(),
 			*OwnSlideStart.ToCompactString(), *ServerMidDisplacement.ToCompactString(),
-			*SRMarineTest(Local)->GetTestServerSlideStart().ToCompactString(),
+			*SRCoverObserverMarineTest(Local)->GetTestServerSlideStart().ToCompactString(),
 			SlideAgreementLocalDistance, SlideAgreementLocalDuration, SlideAgreementLocalSpeed,
 			SlideAgreementServerDistance, SlideAgreementServerDuration, SlideAgreementServerSpeed,
 			SlideLengthDifference, SlideLengthTolerance, SlideDurationDifference, SlideDurationTolerance,
 			SlideSpeedDifference, SlideSpeedTolerance)
-		: (Local && SRMarineTest(Local)->HasTestServerSlideStart() && SRMarineTest(Local)->HasTestServerSlidePose()
-			&& !SRMarineTest(Local)->HasTestServerSlideMidPose())
+		: (Local && SRCoverObserverMarineTest(Local)->HasTestServerSlideStart() && SRCoverObserverMarineTest(Local)->HasTestServerSlidePose()
+			&& !SRCoverObserverMarineTest(Local)->HasTestServerSlideMidPose())
 			? TEXT("the host missed the server slide sampling window: no measured midpoint pose was recorded")
 			: TEXT("the server did not send its slide start or mid pose");
 	Check(bSlideMidSamplesReady && SlideAgreementDistance >= 0.0f
@@ -2523,17 +2523,17 @@ void ASRNetCoverObserver::Finish()
 		? FVector::Dist2D(OwnSlideStart, ServerSlideStart) : -1.0f;
 	const float SlideTargetGap = bServerSlideTargetReady && bOwnSlideTargetCaptured
 		? FVector::Dist2D(OwnSlideTarget, ServerSlideTarget) : -1.0f;
-	const uint8 ServerSlideStartPath = Local ? SRMarineTest(Local)->GetTestServerSlideStartPath() : 0;
+	const uint8 ServerSlideStartPath = Local ? SRCoverObserverMarineTest(Local)->GetTestServerSlideStartPath() : 0;
 	const ESRSlideStartPath ServerSlideStartPathEnum = static_cast<ESRSlideStartPath>(ServerSlideStartPath);
-	const float ServerStartReportGapCm = Local ? SRMarineTest(Local)->GetTestServerSlideStartReportGapCm() : -1.0f;
-	const bool bServerSlideEndBlocked = Local && SRMarineTest(Local)->IsTestServerSlideEndBlocked();
-	const float ServerSlideEndShortCm = Local ? SRMarineTest(Local)->GetTestServerSlideEndShortCm() : -1.0f;
-	const bool bServerSlideReachedTarget = Local && SRMarineTest(Local)->DidTestServerSlideReachTarget();
+	const float ServerStartReportGapCm = Local ? SRCoverObserverMarineTest(Local)->GetTestServerSlideStartReportGapCm() : -1.0f;
+	const bool bServerSlideEndBlocked = Local && SRCoverObserverMarineTest(Local)->IsTestServerSlideEndBlocked();
+	const float ServerSlideEndShortCm = Local ? SRCoverObserverMarineTest(Local)->GetTestServerSlideEndShortCm() : -1.0f;
+	const bool bServerSlideReachedTarget = Local && SRCoverObserverMarineTest(Local)->DidTestServerSlideReachTarget();
 	const FString SlidePairedPoses = FString::Printf(
 		TEXT("paired start local %s vs server %s (gap %.1f cm), end local %s vs server %s, target local %s vs server %s (gap %.1f cm); server start path %s (reported-to-own gap %.1f cm), end blocked %s, short of target %.1f cm, reached target %s"),
 		*OwnSlideStart.ToCompactString(), bServerSlideStartReady ? *ServerSlideStart.ToCompactString() : TEXT("missing"),
 		SlideStartGap, *OwnSlideEndLocal.ToCompactString(),
-		Local && SRMarineTest(Local)->HasTestServerSlidePose() ? *ServerSlideEnd.ToCompactString() : TEXT("missing"),
+		Local && SRCoverObserverMarineTest(Local)->HasTestServerSlidePose() ? *ServerSlideEnd.ToCompactString() : TEXT("missing"),
 		bOwnSlideTargetCaptured ? *OwnSlideTarget.ToCompactString() : TEXT("missing"),
 		bServerSlideTargetReady ? *ServerSlideTarget.ToCompactString() : TEXT("missing"), SlideTargetGap,
 		SRSlideStartPathName(ServerSlideStartPathEnum), ServerStartReportGapCm,
@@ -2542,7 +2542,7 @@ void ASRNetCoverObserver::Finish()
 	const bool bSweepBlockedStart = FParse::Param(FCommandLine::Get(), TEXT("SRSweepBlockedStart"));
 	const FString SlideEndDetail = !Local ? FString(TEXT("no client pawn"))
 		: (!bOwnSlideObservedEndCaptured ? FString(TEXT("the client did not capture its observed slide end pose"))
-			: (!SRMarineTest(Local)->HasTestServerSlideObservedPose() ? FString(TEXT("the server did not send its observed slide end pose"))
+			: (!SRCoverObserverMarineTest(Local)->HasTestServerSlideObservedPose() ? FString(TEXT("the server did not send its observed slide end pose"))
 				: FString::Printf(TEXT("real slide-end difference %.1f cm (fixed limit %.1f cm), final gap %.1f cm (fixed limit %.1f cm), measured slide-start delay %.1f ms; completed observed end local %s vs server %s; %s"),
 					SlideObservedEndDistance, SlideEndRealLimit,
 					SlideFinalEndDistance, SlideEndRealLimit, MeasuredSlideDelayMs,
@@ -2604,7 +2604,7 @@ void ASRNetCoverObserver::Finish()
 	const FString VaultAgreementDetail = (Local && VaultAgreementDistance >= 0.0f)
 		? FString::Printf(TEXT("%.1f cm apart (limit %.0f cm), local %s vs server %s"),
 			VaultAgreementDistance, PoseAgreementTolerance, *OwnVaultLanding.ToCompactString(),
-			*SRMarineTest(Local)->GetTestServerVaultLanding().ToCompactString())
+			*SRCoverObserverMarineTest(Local)->GetTestServerVaultLanding().ToCompactString())
 		: TEXT("the server did not send its vault pose");
 	Check(VaultAgreementDistance >= 0.0f && VaultAgreementDistance <= PoseAgreementTolerance,
 		TEXT("client and server agree on the vault landing"), VaultAgreementDetail);
@@ -2703,12 +2703,12 @@ void ASRNetCoverObserver::Finish()
 			FString::Printf(TEXT("%.1f cm to %s on the local copy"), OwnDashDistance,
 				*OwnDashLanding.ToCompactString()));
 	}
-	const float DashAgreementDistance = (Local && SRMarineTest(Local)->HasTestServerDashPose())
-		? FVector::Dist2D(OwnDashLanding, SRMarineTest(Local)->GetTestServerDashLanding()) : -1.0f;
+	const float DashAgreementDistance = (Local && SRCoverObserverMarineTest(Local)->HasTestServerDashPose())
+		? FVector::Dist2D(OwnDashLanding, SRCoverObserverMarineTest(Local)->GetTestServerDashLanding()) : -1.0f;
 	const FString DashAgreementDetail = (Local && DashAgreementDistance >= 0.0f)
 		? FString::Printf(TEXT("%.1f cm apart (limit %.0f cm), local %s vs server %s"),
 			DashAgreementDistance, PoseAgreementTolerance, *OwnDashLanding.ToCompactString(),
-			*SRMarineTest(Local)->GetTestServerDashLanding().ToCompactString())
+			*SRCoverObserverMarineTest(Local)->GetTestServerDashLanding().ToCompactString())
 		: TEXT("the server did not send its dash pose");
 	Check(DashAgreementDistance >= 0.0f && DashAgreementDistance <= PoseAgreementTolerance,
 		TEXT("client and server agree on the dash landing"), DashAgreementDetail);
@@ -2730,7 +2730,7 @@ void ASRNetCoverObserver::Finish()
 	Check(bHaveFirstSnap && Travelled > 200.0f, TEXT("other player sees the Marine move"), 
 		FString::Printf(TEXT("%.1f cm between the first snap and the last position"), Travelled));
 
-	const float SpotWorldTime = Local ? SRMarineTest(Local)->GetTestLocalDashPlacementTime() : -1.0f;
+	const float SpotWorldTime = Local ? SRCoverObserverMarineTest(Local)->GetTestLocalDashPlacementTime() : -1.0f;
 	const float ShiftToLanding = (OwnShiftWorldTime >= 0.0f && OwnDashLandingWorldTime >= 0.0f)
 		? OwnDashLandingWorldTime - OwnShiftWorldTime : -1.0f;
 	const float SpotToCoverEntry = (SpotWorldTime >= 0.0f && OwnCoverEntryWorldTime >= 0.0f)

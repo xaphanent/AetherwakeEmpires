@@ -30,7 +30,7 @@
 
 namespace
 {
-	ASRNetTestState* SRGetTargetTestState(const ASRShootTarget* Target)
+	ASRNetTestState* ObserverGetTargetTestState(const ASRShootTarget* Target)
 	{
 		return Target ? ASRNetTestState::Find(Target->GetWorld()) : nullptr;
 	}
@@ -72,32 +72,32 @@ namespace
 
 	ESRNetProjectileTestState SRGetTargetProjectileState(const ASRShootTarget* Target)
 	{
-		const ASRNetTestState* State = SRGetTargetTestState(Target);
+		const ASRNetTestState* State = ObserverGetTargetTestState(Target);
 		return State ? State->GetTestState() : ESRNetProjectileTestState::Idle;
 	}
 
 	int32 SRGetTargetClientBurstFinalAmmo(const ASRShootTarget* Target)
 	{
-		const ASRNetTestState* State = SRGetTargetTestState(Target);
+		const ASRNetTestState* State = ObserverGetTargetTestState(Target);
 		return State ? State->GetClientBurstFinalAmmo() : -1;
 	}
 
 	int32 SRGetTargetClientRifleFinalAmmo(const ASRShootTarget* Target)
 	{
-		const ASRNetTestState* State = SRGetTargetTestState(Target);
+		const ASRNetTestState* State = ObserverGetTargetTestState(Target);
 		return State ? State->GetClientRifleFinalAmmo() : -1;
 	}
 
 	int32 SRGetTargetHostShotHitCount(const ASRShootTarget* Target)
 	{
-		const ASRNetTestState* State = SRGetTargetTestState(Target);
+		const ASRNetTestState* State = ObserverGetTargetTestState(Target);
 		return State ? State->GetHostShotHitCount() : 0;
 	}
 
 	int32 SRGetTargetTotalHitCount(const ASRShootTarget* Target)
 	{
 #if WITH_EDITORONLY_DATA
-		const ASRNetTestState* State = SRGetTargetTestState(Target);
+		const ASRNetTestState* State = ObserverGetTargetTestState(Target);
 		return State ? State->GetTotalHitCount() : 0;
 #else
 		return 0;

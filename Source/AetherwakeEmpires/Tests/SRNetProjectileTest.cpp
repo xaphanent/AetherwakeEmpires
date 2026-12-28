@@ -28,7 +28,7 @@
 
 namespace
 {
-	USRMarineTestComponent* SRMarineTest(const ASRMarineCharacter* Marine)
+	USRMarineTestComponent* SRProjectileMarineTest(const ASRMarineCharacter* Marine)
 	{
 		return Marine ? Marine->FindComponentByClass<USRMarineTestComponent>() : nullptr;
 	}
@@ -415,7 +415,7 @@ void ASRNetProjectileTest::Tick(float DeltaSeconds)
 		if (Other && ClientBurstWeapon.IsValid())
 		{
 			// Ignore a value from another weapon, such as the 30-round rifle.
-			const int32 ReportedBefore = SRMarineTest(Other)->GetTestClientAmmoBefore();
+			const int32 ReportedBefore = SRProjectileMarineTest(Other)->GetTestClientAmmoBefore();
 			if (ReportedBefore > ClientAmmoBefore
 				&& ReportedBefore <= ClientBurstWeapon->GetMagazineSize())
 			{
@@ -427,7 +427,7 @@ void ASRNetProjectileTest::Tick(float DeltaSeconds)
 		if (Other && ClientBurstWeapon.IsValid())
 		{
 			const int32 ServerAmmoNow = ClientBurstWeapon->GetCurrentAmmo();
-			const bool bClientStoppedFiring = SRMarineTest(Other)->HasTestFiringStopped();
+			const bool bClientStoppedFiring = SRProjectileMarineTest(Other)->HasTestFiringStopped();
 			const int32 RequiredFireStarts = bMissOne ? 2 : 1;
 			const USRMarineTestComponent* OtherTest = Other->FindComponentByClass<USRMarineTestComponent>();
 			const bool bAllPressesSeen = OtherTest && OtherTest->GetTestFireStartCount() >= RequiredFireStarts;
@@ -447,7 +447,7 @@ void ASRNetProjectileTest::Tick(float DeltaSeconds)
 			}
 			// Keep the weapon's ammo replication alive until the client's own copy catches
 			// the final value; host-link loss can drop the last ammo update.
-			if (bClientBurstFinalAmmoSet && SRMarineTest(Other)->GetTestClientAmmoAfter() != PublishedClientFinalAmmo)
+			if (bClientBurstFinalAmmoSet && SRProjectileMarineTest(Other)->GetTestClientAmmoAfter() != PublishedClientFinalAmmo)
 			{
 				ClientBurstWeapon->ForceNetUpdate();
 			}
@@ -618,7 +618,7 @@ void ASRNetProjectileTest::Tick(float DeltaSeconds)
 		// Wait for the single-shot client ammo report, so the server-count check can compare
 		// it. The 8 s fallback keeps a lost report from hanging the run.
 		const bool bClientSingleAmmoSeen = Other
-			&& SRMarineTest(Other)->GetTestClientAmmoBefore() >= 0 && SRMarineTest(Other)->GetTestClientAmmoAfter() >= 0;
+			&& SRProjectileMarineTest(Other)->GetTestClientAmmoBefore() >= 0 && SRProjectileMarineTest(Other)->GetTestClientAmmoAfter() >= 0;
 		if (bClientSingleAmmoSeen && SingleAmmoSeenTime < 0.0f)
 		{
 			SingleAmmoSeenTime = TotalTime;
@@ -634,8 +634,8 @@ void ASRNetProjectileTest::Tick(float DeltaSeconds)
 		// final before this side ends the phase. A 24 s fallback after the last bolt bounds a
 		// lost link.
 		const bool bClientAmmoSeen = Other && bClientBurstFinalAmmoSet
-			&& SRMarineTest(Other)->GetTestClientAmmoAfter() >= 0
-			&& SRMarineTest(Other)->GetTestClientAmmoAfter() == PublishedClientFinalAmmo;
+			&& SRProjectileMarineTest(Other)->GetTestClientAmmoAfter() >= 0
+			&& SRProjectileMarineTest(Other)->GetTestClientAmmoAfter() == PublishedClientFinalAmmo;
 		// Do not end the phase while any spawned client bolt is still flying. Wait until every
 		// trace has ended and written its end line, so the every-bolt-accounted check below
 		// always evaluates a finished set of bolts. A fast ammo report can arrive before the
@@ -682,9 +682,9 @@ void ASRNetProjectileTest::Tick(float DeltaSeconds)
 			{
 				// Use the client's own ammo report, because the client can switch to its
 				// rifle after it reports. The pre-switch server snapshot is only a fallback.
-				if (SRMarineTest(Other)->GetTestClientAmmoBefore() >= 0)
+				if (SRProjectileMarineTest(Other)->GetTestClientAmmoBefore() >= 0)
 				{
-					ClientAmmoBefore = SRMarineTest(Other)->GetTestClientAmmoBefore();
+					ClientAmmoBefore = SRProjectileMarineTest(Other)->GetTestClientAmmoBefore();
 				}
 				// A valid after value cannot exceed the starting ammo. Ignore a value from
 				// the wrong weapon, such as the 30-round rifle after a switch.
@@ -692,9 +692,9 @@ void ASRNetProjectileTest::Tick(float DeltaSeconds)
 				{
 					return ClientAmmoBefore >= 0 && Value >= 0 && Value <= ClientAmmoBefore;
 				};
-				if (ValidAfterAmmo(SRMarineTest(Other)->GetTestClientAmmoAfter()))
+				if (ValidAfterAmmo(SRProjectileMarineTest(Other)->GetTestClientAmmoAfter()))
 				{
-					ClientAmmoAfter = SRMarineTest(Other)->GetTestClientAmmoAfter();
+					ClientAmmoAfter = SRProjectileMarineTest(Other)->GetTestClientAmmoAfter();
 				}
 				else if (bClientBurstFinalAmmoSet && ValidAfterAmmo(PublishedClientFinalAmmo))
 				{
@@ -756,8 +756,8 @@ void ASRNetProjectileTest::Tick(float DeltaSeconds)
 			const int32 MissingBolts = RoundsFired >= 0 ? FMath::Max(RoundsFired - BoltTraces.Num(), 0) : -1;
 			// Both ammo readings side by side: the server's own count and the ammo the client's
 			// copy read before and after the burst. The match result is part of the same line.
-			const int32 ClientOwnBefore = Other ? SRMarineTest(Other)->GetTestClientAmmoBefore() : -1;
-			const int32 ClientOwnAfter = Other ? SRMarineTest(Other)->GetTestClientAmmoAfter() : -1;
+			const int32 ClientOwnBefore = Other ? SRProjectileMarineTest(Other)->GetTestClientAmmoBefore() : -1;
+			const int32 ClientOwnAfter = Other ? SRProjectileMarineTest(Other)->GetTestClientAmmoAfter() : -1;
 			const int32 ClientOwnRounds = (ClientOwnBefore >= 0 && ClientOwnAfter >= 0) ? (ClientOwnBefore - ClientOwnAfter) : -1;
 			const bool bCountsMatch = ClientOwnRounds >= 0 && RoundsFired >= 0
 				&& ClientOwnRounds == RoundsFired && RoundsFired == BoltTraces.Num();
@@ -1061,7 +1061,7 @@ void ASRNetProjectileTest::Tick(float DeltaSeconds)
 		};
 
 		const bool bBackUp = Target && Target->IsAlive() && Pitch > -0.5f;
-		const bool bClientRespawnSeen = Other && SRMarineTest(Other)->HasTestClientFirstRespawnSeen();
+		const bool bClientRespawnSeen = Other && SRProjectileMarineTest(Other)->HasTestClientFirstRespawnSeen();
 		if (bBackUp)
 		{
 			// The board the client dropped must come back on the server's copy too.
@@ -1816,7 +1816,7 @@ void ASRNetProjectileTest::OnRifleShotResolved(float TimeSeconds, float AimPitch
 		return;
 	}
 	++RifleShotsResolved;
-	if (bRapidRePress && Other && SRMarineTest(Other) && SRMarineTest(Other)->HasTestClientRifleRepressed())
+	if (bRapidRePress && Other && SRProjectileMarineTest(Other) && SRProjectileMarineTest(Other)->HasTestClientRifleRepressed())
 	{
 		++RifleShotsAfterRepress;
 	}
@@ -1980,10 +1980,10 @@ void ASRNetProjectileTest::CheckPressAimGuard()
 	// A wrap or clamp fault there (a pitch of 355 arriving as +80) shows as a named fail
 	// instead of a bolt that flies up. A missing report names which side is missing.
 	const int32 PressShotIndex = bMissOne ? 2 : 1;
-	const bool bClientAimKnown = Other && SRMarineTest(Other)->HasTestClientPressAimForShot(PressShotIndex);
+	const bool bClientAimKnown = Other && SRProjectileMarineTest(Other)->HasTestClientPressAimForShot(PressShotIndex);
 	const FRotator Own = bClientAimKnown
-		? SRNormalizeAim(FRotator(SRMarineTest(Other)->GetTestClientPressAimPitchForShot(PressShotIndex),
-			SRMarineTest(Other)->GetTestClientPressAimYawForShot(PressShotIndex), 0.0f))
+		? SRNormalizeAim(FRotator(SRProjectileMarineTest(Other)->GetTestClientPressAimPitchForShot(PressShotIndex),
+			SRProjectileMarineTest(Other)->GetTestClientPressAimYawForShot(PressShotIndex), 0.0f))
 		: FRotator::ZeroRotator;
 	const float GapDeg = bClientAimKnown && bClientServerPressAimKnown
 		? SRAngleBetweenAims(Own, ClientServerPressAim) : -1.0f;
@@ -2073,8 +2073,8 @@ void ASRNetProjectileTest::Finish()
 	// One line with the server's board-down time and health, and whether the client saw the death.
 	if (BoardDownTime >= 0.0f)
 	{
-		const bool bClientReported = Other && SRMarineTest(Other)->HasTestClientKillSeen();
-		const float ClientHealth = bClientReported ? SRMarineTest(Other)->GetTestClientKillSeenHealth() : -1.0f;
+		const bool bClientReported = Other && SRProjectileMarineTest(Other)->HasTestClientKillSeen();
+		const float ClientHealth = bClientReported ? SRProjectileMarineTest(Other)->GetTestClientKillSeenHealth() : -1.0f;
 		const TCHAR* ClientSawDeath = !bClientReported ? TEXT("no report")
 			: (ClientHealth >= 0.0f ? TEXT("yes") : TEXT("no"));
 		const FString KillLine = FString::Printf(TEXT("kill check: server board down at %.2f s, health %.0f; client saw the death: %s"),
@@ -2086,9 +2086,9 @@ void ASRNetProjectileTest::Finish()
 
 	// The two copies' health at the kill must agree, but only when a kill happened. A miss
 	// case leaves the board up, so it has no kill-health comparison to make.
-	if (!bMissOne && BoardDownTime >= 0.0f && Other && SRMarineTest(Other)->HasTestClientKillSeen())
+	if (!bMissOne && BoardDownTime >= 0.0f && Other && SRProjectileMarineTest(Other)->HasTestClientKillSeen())
 	{
-		const float ClientHealth = SRMarineTest(Other)->GetTestClientKillSeenHealth();
+		const float ClientHealth = SRProjectileMarineTest(Other)->GetTestClientKillSeenHealth();
 		const bool bSameHealth = BoardDownTime >= 0.0f && ClientHealth >= 0.0f
 			&& FMath::Abs(ClientHealth - BoardDownHealth) <= 0.5f;
 		Check(bSameHealth, TEXT("client's board health agrees with the server's at the kill"),

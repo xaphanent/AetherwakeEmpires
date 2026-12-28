@@ -49,7 +49,7 @@ namespace
 		return bLighting;
 	}
 
-	FString ShotDir()
+	FString CorridorShotDir()
 	{
 		const TCHAR* DirName = IsLightingCapture() ? TEXT("StationLightingShots")
 			: (IsCorporateCapture() ? TEXT("StationCorporateShots") : TEXT("StationCorridorShots"));
@@ -568,7 +568,7 @@ void ASRStationCorridorCaptureTest::AuditVisualPass(ASRStationGenerator* Station
 	if (!Station)
 	{
 		Report.Add(TEXT("FAIL: station generator missing"));
-		FFileHelper::SaveStringArrayToFile(Report, *(ShotDir() / TEXT("StationCorridorReport.txt")));
+		FFileHelper::SaveStringArrayToFile(Report, *(CorridorShotDir() / TEXT("StationCorridorReport.txt")));
 		AuditFailures = 1;
 		return;
 	}
@@ -899,7 +899,7 @@ void ASRStationCorridorCaptureTest::AuditVisualPass(ASRStationGenerator* Station
 		}
 	}
 	Report.Add(FString::Printf(TEXT("Audit failures: %d"), AuditFailures));
-	const FString ReportPath = ShotDir() / TEXT("StationCorridorReport.txt");
+	const FString ReportPath = CorridorShotDir() / TEXT("StationCorridorReport.txt");
 	FFileHelper::SaveStringArrayToFile(Report, *ReportPath);
 	UE_LOG(LogAetherwakeEmpires, Warning,
 		TEXT("[StationCorridorCapture] audit: %d visual meshes, %d built parts, %d failures, report %s"),
@@ -2483,7 +2483,7 @@ void ASRStationCorridorCaptureTest::Tick(float DeltaSeconds)
 			return;
 		}
 
-		IFileManager::Get().MakeDirectory(*ShotDir(), true);
+		IFileManager::Get().MakeDirectory(*CorridorShotDir(), true);
 		PC->ConsoleCommand(TEXT("showhud 0"));
 		const SRStation::FLayout Layout = SRStation::GenerateLayout(Station->GetBuiltSeed());
 		if (!IsLightingCapture() && !Station->bVisualKitReviewPass)
@@ -2545,7 +2545,7 @@ void ASRStationCorridorCaptureTest::Tick(float DeltaSeconds)
 		{
 			return;
 		}
-		const FString ShotPath = ShotDir() / (Shot.Name + TEXT(".png"));
+		const FString ShotPath = CorridorShotDir() / (Shot.Name + TEXT(".png"));
 		FScreenshotRequest::RequestScreenshot(ShotPath, false, false);
 		ShotRequestTime = TotalTime;
 		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[StationCorridorCapture] shot %d/%d %s -> %s"),

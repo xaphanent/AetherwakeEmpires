@@ -23,25 +23,25 @@ namespace
 	const FName StarterPaletteId(TEXT("StandardIssue"));
 	const FName StarterOutfitId(TEXT("marine_armor_medium"));
 
-	FString MeshName(const ASRMarineCharacter* Marine)
+	FString ObserverMeshName(const ASRMarineCharacter* Marine)
 	{
 		const USkeletalMeshComponent* Mesh = Marine ? Marine->GetMesh() : nullptr;
 		const USkeletalMesh* Asset = Mesh ? Mesh->GetSkeletalMeshAsset() : nullptr;
 		return Asset ? Asset->GetName() : TEXT("none");
 	}
 
-	FString MaterialName(const UMaterialInterface* Material)
+	FString ObserverMaterialName(const UMaterialInterface* Material)
 	{
 		return Material ? Material->GetName() : TEXT("none");
 	}
 
-	int32 MaterialSlotCount(const ASRMarineCharacter* Marine)
+	int32 ObserverMaterialSlotCount(const ASRMarineCharacter* Marine)
 	{
 		const USkeletalMeshComponent* Mesh = Marine ? Marine->GetMesh() : nullptr;
 		return Mesh ? Mesh->GetNumMaterials() : 0;
 	}
 
-	bool AllSlotsUseMaterial(const ASRMarineCharacter* Marine, const FString& ExpectedName)
+	bool ObserverAllSlotsUseMaterial(const ASRMarineCharacter* Marine, const FString& ExpectedName)
 	{
 		const USkeletalMeshComponent* Mesh = Marine ? Marine->GetMesh() : nullptr;
 		if (!Mesh || Mesh->GetNumMaterials() <= 0)
@@ -158,7 +158,7 @@ void ASRNetCustomizationObserver::Tick(float DeltaSeconds)
 		bStepRequested = false;
 		bStepChecked = false;
 		StageTime = 0.0f;
-		PreviousMesh = MeshName(Marine);
+		PreviousMesh = ObserverMeshName(Marine);
 
 		if (ActiveCase == 1)
 		{
@@ -182,11 +182,11 @@ void ASRNetCustomizationObserver::Tick(float DeltaSeconds)
 
 	if (ActiveCase == 1 && bStepRequested && !bStepChecked)
 	{
-		const FString Material = MaterialName(Marine->GetAppliedPaletteMaterial());
+		const FString Material = ObserverMaterialName(Marine->GetAppliedPaletteMaterial());
 		const bool bPaletteReady = Marine->GetLoadoutPaletteId() == PaletteId
 			&& Marine->GetLoadoutOutfitId() == StarterOutfitId
 			&& Material == TEXT("MI_MarineColor_EmberGuard")
-			&& AllSlotsUseMaterial(Marine, TEXT("MI_MarineColor_EmberGuard"));
+			&& ObserverAllSlotsUseMaterial(Marine, TEXT("MI_MarineColor_EmberGuard"));
 		if (!bPaletteReady)
 		{
 			if (StageTime > 20.0f)
@@ -195,41 +195,41 @@ void ASRNetCustomizationObserver::Tick(float DeltaSeconds)
 					FString::Printf(TEXT("palette %s, material %s (expected MI_MarineColor_EmberGuard), slot0 match %d, all slots match %d, slots %d / %d, timeout"),
 						*Marine->GetLoadoutPaletteId().ToString(), *Material,
 						Marine->GetMesh() && Marine->GetMesh()->GetMaterial(0) == Marine->GetAppliedPaletteMaterial() ? 1 : 0,
-						AllSlotsUseMaterial(Marine, TEXT("MI_MarineColor_EmberGuard")) ? 1 : 0,
-						0, MaterialSlotCount(Marine)));
+						ObserverAllSlotsUseMaterial(Marine, TEXT("MI_MarineColor_EmberGuard")) ? 1 : 0,
+						0, ObserverMaterialSlotCount(Marine)));
 				bStepChecked = true;
 				Marine->Server_ConfirmCustomizationStep(TestActor->GetCommandSeq());
 				++CompletedCases;
 			}
 			return;
 		}
-		const int32 SlotCount = MaterialSlotCount(Marine);
+		const int32 SlotCount = ObserverMaterialSlotCount(Marine);
 		const bool bSlot0Match = Marine->GetMesh() && Marine->GetMesh()->GetMaterial(0) == Marine->GetAppliedPaletteMaterial();
-		const bool bAllSlots = AllSlotsUseMaterial(Marine, TEXT("MI_MarineColor_EmberGuard"));
+		const bool bAllSlots = ObserverAllSlotsUseMaterial(Marine, TEXT("MI_MarineColor_EmberGuard"));
 		Check(Marine->GetLoadoutPaletteId() == PaletteId && Material == TEXT("MI_MarineColor_EmberGuard")
 				&& bSlot0Match && bAllSlots,
 			TEXT("client copy applies the selected palette material"),
 			FString::Printf(TEXT("palette %s, material %s (expected %s), slot0 match %d, all slots match %d, slots %d / %d"),
 				*Marine->GetLoadoutPaletteId().ToString(), *Material, TEXT("MI_MarineColor_EmberGuard"),
 				bSlot0Match ? 1 : 0, bAllSlots ? 1 : 0, SlotCount, SlotCount));
-		Check(Marine->GetLoadoutOutfitId() == StarterOutfitId && MeshName(Marine) == TEXT("SK_Chr_Marine_Medium"),
+		Check(Marine->GetLoadoutOutfitId() == StarterOutfitId && ObserverMeshName(Marine) == TEXT("SK_Chr_Marine_Medium"),
 			TEXT("client copy keeps the starter medium mesh after the palette change"),
 			FString::Printf(TEXT("outfit %s, mesh %s (expected %s)"),
-				*Marine->GetLoadoutOutfitId().ToString(), *MeshName(Marine), TEXT("SK_Chr_Marine_Medium")));
+				*Marine->GetLoadoutOutfitId().ToString(), *ObserverMeshName(Marine), TEXT("SK_Chr_Marine_Medium")));
 		bStepChecked = true;
 		++CompletedCases;
 		UE_LOG(LogAetherwakeEmpires, Warning,
 			TEXT("[CustomizationObserve] step 1 acknowledged at %.3f s, palette %s, material %s, mesh %s."),
-			TotalTime, *Marine->GetLoadoutPaletteId().ToString(), *Material, *MeshName(Marine));
+			TotalTime, *Marine->GetLoadoutPaletteId().ToString(), *Material, *ObserverMeshName(Marine));
 		Marine->Server_ConfirmCustomizationStep(TestActor->GetCommandSeq());
 		return;
 	}
 
 	if (ActiveCase == 2 && bStepRequested && !bStepChecked)
 	{
-		const FString Material = MaterialName(Marine->GetAppliedPaletteMaterial());
-		const FString CurrentMesh = MeshName(Marine);
-		const bool bAllSlots = AllSlotsUseMaterial(Marine, TEXT("MI_MarineColor_EmberGuard"));
+		const FString Material = ObserverMaterialName(Marine->GetAppliedPaletteMaterial());
+		const FString CurrentMesh = ObserverMeshName(Marine);
+		const bool bAllSlots = ObserverAllSlotsUseMaterial(Marine, TEXT("MI_MarineColor_EmberGuard"));
 		const bool bOutfitReady = Marine->GetLoadoutOutfitId() == OutfitId
 			&& Marine->GetLoadoutPaletteId() == PaletteId
 			&& CurrentMesh == TEXT("SK_Chr_Marine_Heavy")
@@ -248,7 +248,7 @@ void ASRNetCustomizationObserver::Tick(float DeltaSeconds)
 			}
 			return;
 		}
-		const int32 SlotCount = MaterialSlotCount(Marine);
+		const int32 SlotCount = ObserverMaterialSlotCount(Marine);
 		Check(Marine->GetLoadoutOutfitId() == OutfitId && CurrentMesh == TEXT("SK_Chr_Marine_Heavy"),
 			TEXT("client copy switches to the matching heavy mesh"),
 			FString::Printf(TEXT("outfit %s, mesh %s (expected %s), previous %s"),

@@ -68,7 +68,7 @@ namespace
 		{ -1.0f, TEXT("StationVault_Landing.png"), TEXT("Landing"), false }
 	};
 
-	FString VaultStateName(ESRCoverState State)
+	FString StationVaultStateName(ESRCoverState State)
 	{
 		switch (State)
 		{
@@ -501,7 +501,7 @@ bool ASRStationVaultCheck::RequestVaultFrame(int32 FrameIndex)
 	PendingDetail = FString::Printf(
 		TEXT("%s vault=%.2fs state=%s clip=%s asset=%s pos=%.2fs rate=%.2f handGap=%.1f cm actor=(%.0f,%.0f,%.0f)yaw%.0f focus=(%.0f,%.0f,%.0f) cam=(%.0f,%.0f,%.0f)"),
 		Frame.Label, VaultElapsed,
-		CoverComp ? *VaultStateName(CoverComp->GetCoverState()) : TEXT("none"),
+		CoverComp ? *StationVaultStateName(CoverComp->GetCoverState()) : TEXT("none"),
 		*M->GetVaultAnimationClipName(), *M->GetVaultAnimationAssetName(),
 		M->GetMesh() ? M->GetMesh()->GetPosition() : 0.0f, M->GetVaultAnimationPlayRate(),
 		FVector::Dist(HandLocation(TEXT("hand_r")), HandLocation(TEXT("hand_l"))),
@@ -555,7 +555,7 @@ FString ASRStationVaultCheck::VaultDetail() const
 		VaultAssetName.IsEmpty() ? TEXT("none") : *VaultAssetName,
 		PlayCountBefore, M ? M->GetVaultAnimationPlayCount() : -1, M ? M->GetVaultAnimationPlayRate() : 0.0f,
 		Played, ArcSeen, StopDelay, ArcEndGap, 0.25f + MaxVaultTickGap, MaxVaultTickGap,
-		CoverComp ? *VaultStateName(CoverComp->GetCoverState()) : TEXT("none"),
+		CoverComp ? *StationVaultStateName(CoverComp->GetCoverState()) : TEXT("none"),
 		LandingGapPastCover, VaultTicks,
 		*SRVaultBendText(VaultMinRightBend), *SRVaultBendText(VaultMinLeftBend));
 }
@@ -908,7 +908,7 @@ void ASRStationVaultCheck::Tick(float DeltaSeconds)
 		{
 			bInCoverSeen = true;
 			LogStep(TEXT("in cover"), FString::Printf(TEXT("cover=%s state=%s crouching=%d loc=(%.0f,%.0f)"),
-				*Cover->GetName(), *VaultStateName(CoverComp->GetCoverState()),
+				*Cover->GetName(), *StationVaultStateName(CoverComp->GetCoverState()),
 				Marine->IsCrouchingForCover() ? 1 : 0, Marine->GetActorLocation().X, Marine->GetActorLocation().Y));
 		}
 		if (bIn)
@@ -940,7 +940,7 @@ void ASRStationVaultCheck::Tick(float DeltaSeconds)
 				TEXT("Space enters the low-cover piece on the station"),
 				FString::Printf(TEXT("inCover=%d state=%s cover=%s type=%d height=%.0f crouching=%d settleFrames=%d"),
 					CoverComp && CoverComp->IsInCover() ? 1 : 0,
-					CoverComp ? *VaultStateName(CoverComp->GetCoverState()) : TEXT("none"),
+					CoverComp ? *StationVaultStateName(CoverComp->GetCoverState()) : TEXT("none"),
 					Cover ? *Cover->GetName() : TEXT("none"),
 					Cover ? static_cast<int32>(Cover->GetCoverType()) : -1, Cover ? Cover->CoverHeight : 0.0f,
 					Marine->IsCrouchingForCover() ? 1 : 0, SettleFrames));
@@ -960,7 +960,7 @@ void ASRStationVaultCheck::Tick(float DeltaSeconds)
 		{
 			bPhaseActed = true;
 			PC->SetControlRotation(FRotator(0.0f, (-LowCover->GetCoverNormal()).Rotation().Yaw, 0.0f));
-			LogStep(TEXT("press vault"), FString::Printf(TEXT("keys=Space (in cover) state=%s"), CoverComp ? *VaultStateName(CoverComp->GetCoverState()) : TEXT("none")));
+			LogStep(TEXT("press vault"), FString::Printf(TEXT("keys=Space (in cover) state=%s"), CoverComp ? *StationVaultStateName(CoverComp->GetCoverState()) : TEXT("none")));
 			TapKey(EKeys::SpaceBar);
 		}
 		if (bVaultStateSeen && VaultArcStartTime >= 0.0f)
@@ -972,7 +972,7 @@ void ASRStationVaultCheck::Tick(float DeltaSeconds)
 		}
 		else if (PhaseTime >= PhaseDuration)
 		{
-			LogStep(TEXT("vault not started"), FString::Printf(TEXT("state=%s inCover=%d"), CoverComp ? *VaultStateName(CoverComp->GetCoverState()) : TEXT("none"),
+			LogStep(TEXT("vault not started"), FString::Printf(TEXT("state=%s inCover=%d"), CoverComp ? *StationVaultStateName(CoverComp->GetCoverState()) : TEXT("none"),
 				CoverComp && CoverComp->IsInCover() ? 1 : 0));
 			CheckVault();
 			Finish();
@@ -1003,7 +1003,7 @@ void ASRStationVaultCheck::Tick(float DeltaSeconds)
 		if (bArcOver && PhaseTime > 0.2f)
 		{
 			LogStep(TEXT("vault ended"), FString::Printf(TEXT("state=%s after %.2f s, frames=%d/%d"),
-				CoverComp ? *VaultStateName(CoverComp->GetCoverState()) : TEXT("none"),
+				CoverComp ? *StationVaultStateName(CoverComp->GetCoverState()) : TEXT("none"),
 				VaultArcEndTime - VaultArcStartTime, VaultFramesSaved, VaultShotCount));
 			BeginPhase(EPhase::LandingSettle, 1.2f);
 		}
