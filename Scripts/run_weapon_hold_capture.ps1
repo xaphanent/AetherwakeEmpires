@@ -15,10 +15,12 @@
 # enemy frames are written again by each tier run).
 # Light uses preset light_recon, Medium uses line_marine and Heavy uses siege_breaker.
 # Use -Tiers to limit the presets, for example -Tiers Medium,Heavy. Add -Headless to run the
-# same checks with no window and no screenshot requests.
+# same checks with no window and no screenshot requests. Add -ForceLeanRetry to drop RMB+D
+# on each family's first tall-cover lean attempt and check that the retry recovers.
 param(
     [string]$Tiers = "Light,Medium,Heavy",
-    [switch]$Headless
+    [switch]$Headless,
+    [switch]$ForceLeanRetry
 )
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $Cmd = "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
@@ -76,6 +78,9 @@ foreach ($Preset in $Presets) {
     )
     if ($Headless) {
         $CaptureArgs += "-SRWeaponHoldHeadless"
+    }
+    if ($ForceLeanRetry) {
+        $CaptureArgs += "-SRWeaponHoldForceLeanRetry"
     }
     & $Cmd @CaptureArgs
     $RunExit = $LASTEXITCODE
