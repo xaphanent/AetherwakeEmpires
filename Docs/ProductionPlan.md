@@ -1032,8 +1032,9 @@ with the muzzle toward the deck. The Kubold rifle run, backpedal and sprint clip
 0.32 m fore-end hold (`d = 0.32`). The clips were rebuilt and re-imported.
 
 All latest saved hold capture reports have 161 checks: Light, Medium and Heavy (12-27
-windowed reruns) each read **PASS (161 checks, 0 failed)**. Both MiniBoss hand closeups pass and
-show `anim=AS_Combat_Stance state=Combat`. The hold-pose gaps on every tier are: Boss torso
+windowed reruns) each read **PASS (161 checks, 0 failed)**. The Boss and MiniBoss hand
+closeups pass and use the live `anim=AS_Combat_Stance state=Combat` pose with all rigs
+visible. The weapon-hold gaps on every tier are: Boss torso
 +18.8 cm and Boss shoulder/arm +13.3 cm (`bandVerts=97`, front bone `upperarm_l`),
 MiniBoss torso +12.1 cm and MiniBoss shoulder/arm +20.6 cm (`bandVerts=71`, front bone
 `clavicle_r`). Boss hand contact: `rightNearest=0.0`, `rightBehindStock=-10.4 cm`,
@@ -1044,7 +1045,7 @@ MiniBoss torso +12.1 cm and MiniBoss shoulder/arm +20.6 cm (`bandVerts=71`, fron
 Historical note: an earlier 0.56 Boss hold run used the nearest-vertex fallback for the
 shoulder/arm gap (+17.7 cm, `bandVerts=0`); the earlier 0.495 hold run measured +4.2 cm.
 The shared checks include the three front-view idle checks (Pistol, Shotgun
-and Sniper idle front view frame saved) and the six Boss/MiniBoss hold-pose checks (torso
+and Sniper idle front view frame saved) and the six Boss/MiniBoss weapon-hold checks (torso
 gap, shoulder/arm armor gap and hand-to-stock contact for each rig):
 
 | Tier | Preset | Report | Result |
@@ -1104,20 +1105,20 @@ clavicle_r, upperarm_l and upperarm_r only, in a ±10 cm height and ±10 cm side
 (the final shoulder/arm band); forearm and hand armor are excluded because the support arm
 naturally sits ahead of the weapon rear. In the current 0.56 Boss clip frames the
 ±10/±10 cm shoulder/arm slab holds vertices (`bandVerts=604` on `Crouch_and_Step_Back` on
-every tier), and the current hold frame also measures the gap in the slab
+every tier), and the current capture frame also measures the gap in the slab
 (`bandVerts=97`). The earlier 0.495 station frames and the current MiniBoss station
 frames also measure the gap in the slab. If a slab holds no surface vertex (as in an
-earlier 0.56 Boss hold pose, `bandVerts=0`), the gap is the 3D nearest-vertex distance
+earlier 0.56 Boss sample pose, `bandVerts=0`), the gap is the 3D nearest-vertex distance
 from the rear point to the nearest shoulder/arm vertex.
 The pass limit stays 0 cm: the gap must be positive, so a zero or negative gap fails
 because the rear face touches or sits behind that surface. This adds 10 clip checks (five
-clips per rig), 2 hold-pose checks and 4 station checks.
+clips per rig), 2 weapon-hold checks and 4 station checks.
 
 The same three harnesses also check Boss/MiniBoss hand-to-stock contact
 (`SRWeaponHandContact.h`). Skinned vertices weighted at least half to `hand_r`/`hand_l` and
 their finger bones must come within 2 cm of the visible weapon box. This fails if a grip
 change moves the stock ahead of the hands while the torso gap still passes. It adds 10 clip
-checks, 2 hold-pose checks and 4 station checks.
+checks, 2 weapon-hold checks and 4 station checks.
 
 The final hold configuration keeps the catalog weapon lengths: the Boss uses grip fraction
 0.56 behind weapon centre with hand targets right (50.5, 0.5, 2) and left (56.0, -2.5, 1),
