@@ -17,10 +17,13 @@
 # Use -Tiers to limit the presets, for example -Tiers Medium,Heavy. Add -Headless to run the
 # same checks with no window and no screenshot requests. Add -ForceLeanRetry to drop RMB+D
 # on each family's first tall-cover lean attempt and check that the retry recovers.
+# Add -ForcePostTapDrop to drop RMB+D right after the trigger tap and check that the
+# post-tap lean retry recovers and fires.
 param(
     [string]$Tiers = "Light,Medium,Heavy",
     [switch]$Headless,
-    [switch]$ForceLeanRetry
+    [switch]$ForceLeanRetry,
+    [switch]$ForcePostTapDrop
 )
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $Cmd = "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
@@ -81,6 +84,9 @@ foreach ($Preset in $Presets) {
     }
     if ($ForceLeanRetry) {
         $CaptureArgs += "-SRWeaponHoldForceLeanRetry"
+    }
+    if ($ForcePostTapDrop) {
+        $CaptureArgs += "-SRWeaponHoldForcePostTapDrop"
     }
     & $Cmd @CaptureArgs
     $RunExit = $LASTEXITCODE
