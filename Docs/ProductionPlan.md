@@ -1150,7 +1150,8 @@ hand is 23.6-37.1 cm ahead in the clips and 23.6 cm in the hold and station fram
 latest hold reruns are **PASS (161 checks, 0 failed)** on Light, Medium and Heavy; the
 latest station reruns are **PASS (24 checks, 0 failed)** for normal station play and
 **PASS (45 checks, 0 failed)** for the enemy spawn pass (10 of 10 spawned, Boss spawned,
-20 of 20 frames saved; details in the station note below). The clip and hold reruns
+20 of 20 frames saved, near-cover burst and killed-burst refill checks passed; details in
+the station note below). The clip and hold reruns
 refreshed the Boss frames:
 `WeaponClip_EnemyBoss_*.png` (five clips), `EnemyHold_AlienRobot_Boss.png` / `_Side.png`
 and `EnemyHands_AlienRobot_Boss_Front.png` / `_Side.png`. The latest station enemy run
@@ -1214,12 +1215,14 @@ The pistol keeps the two-hand wrap during the lean: palm gap 0.81, grip gap 0.00
 ### Medium cover: raised standing hold over the rim
 
 `TallCoverAimMaxHeight` is 150 cm. Medium cover up to that height uses the raised standing
-hold: the Marine stands at the wall and aims over the rim. Short (low) cover keeps the
-low-ready crouch with fire open. Tall cover above 150 cm keeps the low-ready crouch behind the
-face, and its trigger stays blocked until the Marine leans out past the edge.
+hold: the Marine stands at the wall with the weapon over the rim. High cover never allows
+gunfire over the top in any stance, so the trigger stays blocked in the raised hold until the
+Marine leans out past the side edge. Short (low) cover keeps the low-ready crouch with fire
+open. Tall cover above 150 cm keeps the low-ready crouch behind the face and also blocks fire
+until a lean past the edge.
 `FSRCoverMath::UsesRaisedStandingCover` picks the raised stance and `FSRCoverMath::UsesLowReadyCover`
-takes the rest, so `Cover_High_F` (150 cm) and the station Bridge wall (150 cm) stand and fire
-over the rim, while `Cover_High_B` (160 cm), `Cover_C2C_G` (160 cm) and `Cover_Wall_D`
+takes the rest, so `Cover_High_F` (150 cm) and the station Bridge wall (150 cm) stand in the
+raised hold with fire blocked, while `Cover_High_B` (160 cm), `Cover_C2C_G` (160 cm) and `Cover_Wall_D`
 (220 cm) are above the limit and stay in the low-ready crouch with fire blocked. The pistol
 is too short for the raised hold: it keeps the low-ready crouch at every wall
 (`USRCoverComponent::AttachToCover`), so the HUD shows `LOW COVER` and the trigger stays
@@ -1233,9 +1236,10 @@ weapon box (`boxMinTopVsRim`) and `SRWeaponHoldCaptureTest` calls the same rule 
 weapon top of the settle window. For the pistol at `Cover_High_B` the capture reads the same
 rule the other way: the rim must sit at least 12 cm above the highest weapon top of the settle
 window, so the pistol top stays 12 cm or more under the rim and behind the face. The raised
-hold also opens the trigger at the wall:
-`ASRMarineCharacter::IsTallCoverFiringBlocked` is false in the raised standing stance
-(`bCoverStanding`, replicated), so a real trigger press fires over the rim without a lean.
+hold does not open the trigger at the wall:
+`ASRMarineCharacter::IsTallCoverFiringBlocked` stays true in the raised standing stance
+(`bCoverStanding`, replicated) while the lean is below 0.6, so a real trigger press fires no
+round over the rim without a lean. Fire opens only after a lean past the side edge.
 
 - `ESRWeaponHeldPose::CoverStanding` with pose name `Cover_Standing_<Family>`. The sample
   offsets stay small so the rim clearance holds.
@@ -1260,29 +1264,30 @@ The cover stance check (`Saved/CoverStanceReport.txt`): **PASS (58 checks, 0 fai
 - `Cover_High_F` (150 cm medium cover), settle and aim windows: stance `CoverStanding`, montage
   `AM_CoverStanding_Rifle`, pose `Cover_Standing_Rifle`, label `HIGH COVER`. The weapon box top
   clears the rim by 27.9 cm in the settle window and 29.1 cm in the aim window, hand gap
-  16.0 cm, no overlap with the cover mesh, fire open at rest and with the aim key held.
+  16.0 cm, no overlap with the cover mesh, fire blocked at rest and with the aim key held
+  (no round fired).
 - `Cover_High_B` (160 cm tall cover): low-ready crouch, label `LOW COVER`, weapon behind the
   face and 78.2 cm below the rim, fire blocked at rest and with the aim key held.
 - `Cover_Wall_D` (220 cm tall cover): unchanged low-ready crouch, label `LOW COVER`, weapon
   behind the face and below the rim, fire blocked at rest and with the aim key held.
 
 The weapon hold capture, Heavy tier (`Saved/WeaponHoldCapture_HeavyReport.txt`, latest
-12-27 windowed rerun): **PASS (161 checks, 0 failed)**. At `Cover_High_F` (150 cm medium
-cover) the three long guns hold
-the raised standing hold and a real trigger tap fires one round over the rim without a lean; the
-pistol tests the 160 cm wall, holds the low-ready crouch under the rim, and its real trigger tap
-stays blocked (ammo unchanged). At `Cover_Wall_D` (220 cm) all four families stay low-ready with
-fire blocked and fire only after leaning past the edge:
+12-28 rerun): **PASS (165 checks, 0 failed)**. At `Cover_High_F` (150 cm medium
+cover) the three long guns hold the raised standing hold with the weapon over the rim and a
+real trigger tap stays blocked without a lean (ammo unchanged); the pistol tests the 160 cm
+wall, holds the low-ready crouch under the rim, and its real trigger tap also stays blocked
+(ammo unchanged). At `Cover_Wall_D` (220 cm) all four families stay low-ready with fire
+blocked and fire only after leaning past the edge:
 
 | Family | Cover | Pose | Rim rule | Worst weapon top | Slab gap | Fire | Ammo |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Pistol | `Cover_High_B` (160) | `Cover_Crouching_Pistol` | 15.1 cm under the rim | 144.9 cm | 58.5 cm | blocked | 15/15 |
-| Rifle | `Cover_High_F` (150) | `Cover_Standing_Rifle` | 39.7 cm over the rim | 189.7 cm | 41.3 cm | open | 29/30 |
-| Shotgun | `Cover_High_F` (150) | `Cover_Standing_Shotgun` | 35.4 cm over the rim | 185.4 cm | 14.5 cm | open | 5/6 |
-| Sniper | `Cover_High_F` (150) | `Cover_Standing_Sniper` | 38.4 cm over the rim | 188.4 cm | 6.7 cm | open | 7/8 |
+| Pistol | `Cover_High_B` (160) | `Cover_Crouching_Pistol` | 18.7 cm under the rim | 141.3 cm | 29.1 cm | blocked | 15/15 |
+| Rifle | `Cover_High_F` (150) | `Cover_Standing_Rifle` | 40.1 cm over the rim | 190.1 cm | 41.1 cm | blocked | 30/30 |
+| Shotgun | `Cover_High_F` (150) | `Cover_Standing_Shotgun` | 35.6 cm over the rim | 185.6 cm | 14.5 cm | blocked | 6/6 |
+| Sniper | `Cover_High_F` (150) | `Cover_Standing_Sniper` | 38.2 cm over the rim | 188.2 cm | 6.7 cm | blocked | 8/8 |
 
 The latest Light and Medium hold runs also include the 150 cm wall and pass the same
-checks (Light Shotgun rim clearance 33.6 cm, Sniper 34.8 cm; Medium Shotgun 33.5 cm, Sniper
+checks (Light Shotgun rim clearance 33.8 cm, Sniper 35.5 cm; Medium Shotgun 33.7 cm, Sniper
 35.7 cm).
 
 The `Cover_Wall_D` (220 cm) tall cover phase and the `Cover_Low_A` (95 cm) short cover phase
@@ -1294,8 +1299,9 @@ after the leave; the client samples 13 frames in the cover (raised standing, bod
 `CoverStanding`, pose `Cover_Standing_Rifle`, 115.0 cm stand-back, worst error 0.0 cm) and the
 hold drop after the leave. The last run before the threshold change: host **PASS (10 checks,
 0 failed)**, client **PASS (25 checks, 0 failed)**. The single-player station cover test
-(`SRStationCoverTest`) on the Bridge wall (150 cm) passes in the raised standing hold with fire
-open over the rim: **PASS (16 checks, 0 failed)**.
+(`SRStationCoverTest`) on the Bridge wall (150 cm) passes in the raised standing hold with the
+weapon over the rim and fire blocked until a lean past the edge: **PASS (16 checks, 0
+failed)**.
 
 The old raised-aim cover source GLBs (`cover_raised_aim_edited.glb`, `cover_raised_aim_pistol.glb`),
 `Scripts/Python/edit_cover_pose.js` and the `TallCoverMinHeight` tunable are still gone. The
@@ -1393,7 +1399,7 @@ weapon hold, closed finger grip and shared skeleton steps ran again on
 `AS_Walk_Forward_While_Shooting_inplace`).
 
 Enemy hand check (`Scripts/run_station_hand_check.ps1 -Enemies`,
-`Saved/StationEnemyHandReport.txt`, latest 12-27 windowed rerun): **PASS (45 checks, 0
+`Saved/StationEnemyHandReport.txt`, latest 12-28 windowed rerun): **PASS (45 checks, 0
 failed)**. Cause of the earlier failure: each T press spawned an armed enemy 350 cm ahead
 with a clear line to the Marine, and the nine enemies spawned before the tenth press fired
 immediately (15 damage every 0.45 s), so the Marine died before press 10. The dead
@@ -1408,12 +1414,34 @@ the presses or the spawn check. The spawn and full-health check requires 10
 spawned enemies, 10 of 10 archetypes, the Boss, a live Marine and full Marine health
 (`spawned=10 presses=10 archetypes=10/10 boss=1 marineAlive=1 marineHealth=200`). The
 delayed-damage check proves the Marine takes damage only after the 2.5 s first-shot delay
-(`delay=2.52 s spawnHealth=200 health=128 damage=72 marineAlive=1`), and the normal-hit
+(`delay=2.52 s spawnHealth=200 health=140 damage=60 marineAlive=1`), and the normal-hit
 check proves the damage is at least 5 normal hits of 12 after armor (`smallestHit=12
 hitsAtLeast=5.0 armorResist=0.20`).
+The burst cap is ten enemies per T-key burst (`MaxSpawnBurstEnemies = 10`): each press
+adds one enemy and holds every enemy of the burst with `DelayAttack(2.5f)` from the latest
+T press while the burst is below ten. Repeated T presses after the full burst add no enemy
+and do not extend the enemy hold: `spawned=10->10 extra=0 presses=3 cap=10`, and the ten
+enemies resumed after `firstShotAfterPress=0.23 s` (`resumed=10/10 holdLimit=2.45 s`).
 The test waits 0.5 s for the last spawn, and no damage aid runs during the spawn sequence
-or the spawn check. The capture aid (spawned enemies hold fire) starts after the damage
-check, for the hand frames: the run saved 20 of 20 frames for the 10 spawned enemies.
+or the spawn check. The capture aid (spawned enemies hold fire) starts after the extra-press
+hold check, for the hand frames: the run saved 20 of 20 frames for the 10 spawned enemies.
+Near-cover burst: the harness then moves the Marine beside a low station cover piece
+(`SRCoverActor_8`, height 110 cm, cover gap 90 cm, 7720 cm from the start point), restores
+full Marine health and presses T ten times again. Checks: ten presses spawn the burst and
+Boss (`spawned=10 presses=10 archetypes=10/10 boss=1 cover=SRCoverActor_8`); the Marine
+stays alive and undamaged during the burst (`health=200 spawnHealth=200 marineAlive=1`);
+all ten enemies hold fire during the burst (`enemies=10 firedDuringBurst=0 burstTime=0.54
+s`); every near-cover enemy fires after the 2.5 s delay (`fired=10/10 firstShot=2.51 s
+lastShot=2.51 s`); and the burst damages the Marine after the 2.5 s delay while he stays
+alive (`delay=2.51 s spawnHealth=200 health=164 damage=36 marineAlive=1`).
+Killed-burst refill check: the harness kills 3 of the 10 near-cover enemies with lethal
+damage and presses T 3 times. Killed enemies free their burst slot (the burst list drops
+entries that are invalid or dead), so the presses refill the burst up to the 10-enemy cap:
+`killed=3 survivors=7 presses=3 new=3 living=10 cap=10`. The 2.5 s hold then applies to
+the 7 survivors and the 3 new enemies: all 10 fire after the delay (`survivors=7/7
+new=3/3 firstShot=2.51 s lastShot=2.51 s holdLimit=2.45 s marineAlive=1`). Before this
+fix, the dead enemies stayed in the burst list, so T spawned nothing (`new=0 living=7`)
+and the survivors fired 0.28 s after the press.
 MiniBoss station checks passed (front torso gap +13.7 cm / shoulder/arm +13.1 cm; side
 +13.7 cm / +13.1 cm; hand contact `rightBehindStock=-23.6 cm` on both views,
 `leftBehindStock=-28.3 cm` both views). Boss station checks passed (front torso gap

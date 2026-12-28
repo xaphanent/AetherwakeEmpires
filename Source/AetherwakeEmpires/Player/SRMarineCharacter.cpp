@@ -620,7 +620,8 @@ void ASRMarineCharacter::UpdateBodyAnimation(float DeltaSeconds)
 	if (IsInCover())
 	{
 		// Medium cover within the raised limit stands the Marine up in the raised standing hold
-		// to aim over the rim. Low cover and taller walls keep the low-ready crouch.
+		// with the weapon over the rim. High cover blocks fire until a lean past the side edge;
+		// low cover and taller walls keep the low-ready crouch.
 		State = IsRaisedCoverStanding() ? TEXT("CoverStanding") : TEXT("CoverCrouching");
 	}
 	else if (bIsCrouched && Speed2D > 18.0f)
@@ -2101,7 +2102,13 @@ void ASRMarineCharacter::Input_SpawnEnemy(const FInputActionValue& Value)
 	if (ASRGameMode* GameMode = Cast<ASRGameMode>(World->GetAuthGameMode()))
 	{
 		constexpr int32 MaxSpawnBurstEnemies = 10;
-		SpawnSequenceEnemies.RemoveAll([](const TWeakObjectPtr<ASREnemyCharacter>& Entry) { return !Entry.IsValid(); });
+		// Killed enemies free their burst slot, so a T press after kills spawns a
+		// replacement and the 2.5 s hold reaches the surviving enemies too.
+		SpawnSequenceEnemies.RemoveAll([](const TWeakObjectPtr<ASREnemyCharacter>& Entry)
+		{
+			const ASREnemyCharacter* EntryEnemy = Entry.Get();
+			return !EntryEnemy || !EntryEnemy->IsAlive();
+		});
 		if (SpawnSequenceEnemies.Num() >= MaxSpawnBurstEnemies)
 		{
 			return;
@@ -2644,6 +2651,15 @@ void ASRMarineCharacter::SetFlashlightChargeForTest(float Seconds)
 	}
 	FlashlightChargeSeconds = FMath::Clamp(Seconds, 0.0f, USRTunables::Get().FlashlightBatteryLifeSeconds);
 	UpdateFlashlightVisual();
+}
+
+void ASRMarineCharacter::SetHealthForTest(float NewHealth)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	Health = FMath::Clamp(NewHealth, 0.0f, GetMaxHealth());
 }
 
 float ASRMarineCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)

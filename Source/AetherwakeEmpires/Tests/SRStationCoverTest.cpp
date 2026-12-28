@@ -396,7 +396,7 @@ void ASRStationCoverTest::CheckStandingHighCover(const USRCoverComponent* CoverC
 			Bounds.IsValid ? Bounds.GetCenter().Z : -1.0f, Weapon && Weapon->IsUsingRealWeaponMesh() ? 1 : 0, bInHand ? 1 : 0,
 			Weapon ? *Weapon->GetWeaponMountBone().ToString() : TEXT("none"), bAttachedToMount ? 1 : 0, HandGap,
 			Anim ? *Anim->GetCurrentPoseName() : TEXT("none")));
-	Check(!Marine->IsTallCoverFiringBlocked(), TEXT("wall cover opens fire over the rim before the Marine leans out"),
+	Check(Marine->IsTallCoverFiringBlocked(), TEXT("wall cover blocks fire over the rim before the Marine leans out"),
 		FString::Printf(TEXT("fireBlocked=%d lean=%.2f"), Marine->IsTallCoverFiringBlocked() ? 1 : 0,
 			CoverComp ? CoverComp->GetLeanAmount() : 0.0f));
 }
@@ -816,13 +816,12 @@ void ASRStationCoverTest::FinishWatch()
 			WatchSamples > 0 ? WatchTopMin - CoverTop : -1.0f, WatchClearFrames > 0 ? WatchBeyondEdgeMax : -99.0f,
 			CoverTop, High ? High->CoverHalfWidth * 2.0f : 0.0f, High ? High->CoverDepth : 0.0f,
 			WatchLeanFrames, WatchLeanMax, WatchOffsetMax, MaxOffset));
-	// The raised standing hold fires over the rim at rest without a lean; leaning out past the
-	// edge keeps fire open. Both cycles must reach the edge, fire, and stay in the raised
-	// standing pose.
-	const bool bRestOk = bWatchRestTapDone && !bWatchRestBlockedBefore
-		&& WatchRestAmmoAfter == WatchRestAmmoBefore - 1 && WatchRestLean < 0.05f
-		&& WatchLeanFrames > 0 && WatchLeanOpenFrames > 0 && WatchFinalLean < 0.05f && !bWatchFinalBlocked && bWatchFinalInCover;
-	Check(bRestOk, TEXT("rest fires one round over the rim without a lean"),
+	// High cover blocks fire over the rim at rest without a lean; leaning out past the edge
+	// opens fire. Both cycles must reach the edge, fire, and stay in the raised standing pose.
+	const bool bRestOk = bWatchRestTapDone && bWatchRestBlockedBefore
+		&& WatchRestAmmoAfter == WatchRestAmmoBefore && WatchRestLean < 0.05f
+		&& WatchLeanFrames > 0 && WatchLeanOpenFrames > 0 && WatchFinalLean < 0.05f && bWatchFinalBlocked && bWatchFinalInCover;
+	Check(bRestOk, TEXT("rest stays blocked over the rim and fires no round without a lean"),
 		FString::Printf(TEXT("restBlocked=%d restAmmo=%d/%d restLean=%.2f leanFrames=%d openFrames=%d finalLean=%.2f finalBlocked=%d finalInCover=%d finalOffset=%.0f"),
 			bWatchRestBlockedBefore ? 1 : 0, WatchRestAmmoBefore, WatchRestAmmoAfter, WatchRestLean,
 			WatchLeanFrames, WatchLeanOpenFrames, WatchFinalLean, bWatchFinalBlocked ? 1 : 0, bWatchFinalInCover ? 1 : 0, FinalOffset));

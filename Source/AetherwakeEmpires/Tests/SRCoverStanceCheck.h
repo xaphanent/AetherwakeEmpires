@@ -22,8 +22,9 @@ class UPointLightComponent;
  * the cover mesh, and the player camera (inside the cover, blocked line to the Marine,
  * distance, FOV). Cover_High_F (150 cm) is medium cover: the Marine stands in the raised
  * standing hold and the weapon top clears the rim by TallCoverRimClearance (12 cm) on every
- * frame, fire open. Cover_High_B (160 cm) and Cover_Wall_D (220 cm) are tall cover: they keep
- * the low-ready crouch behind the face, fire blocked.
+ * frame, but fire stays blocked over high cover without a lean. Cover_High_B (160 cm) and
+ * Cover_Wall_D (220 cm) are tall cover: they keep the low-ready crouch behind the face, fire
+ * blocked.
  * Frames come from the real player view: Saved/CoverStance_*.png. Report:
  * Saved/CoverStanceReport.txt.
  *

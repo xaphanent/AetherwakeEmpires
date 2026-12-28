@@ -700,7 +700,8 @@ namespace SRStation
 				// One high-cover piece in every station: a 150 cm medium wall across the middle of
 				// the Bridge, a short walk ahead of the PlayerStart. It is placed before the random
 				// low pieces, which keep clear of it through their overlap check. It is a medium
-				// wall, so the Marine stands and aims over the rim.
+				// wall, so the Marine stands in the raised hold with the weapon over the rim;
+				// fire stays blocked without a lean.
 				if (Room.Role == ERoomRole::Bridge)
 				{
 					const float HighHalfHeight = 75.0f;

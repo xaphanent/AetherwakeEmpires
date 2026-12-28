@@ -124,7 +124,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Marine")
 	bool IsCrouchingForCover() const { return bCoverCrouching; }
 
-	/** True in medium cover within the raised limit: the Marine stands at the wall and aims over the rim. */
+	/** True in medium cover within the raised limit: the Marine stands at the wall with the weapon over the rim; fire stays blocked without a lean. */
 	UFUNCTION(BlueprintPure, Category = "Marine")
 	bool IsRaisedCoverStanding() const { return bCoverStanding; }
 
@@ -162,6 +162,9 @@ public:
 
 	/** Test hook: set the remaining charge on the authoritative copy. */
 	void SetFlashlightChargeForTest(float Seconds);
+
+	/** Test hook: set the Marine health on the authoritative copy. */
+	void SetHealthForTest(float NewHealth);
 
 	UFUNCTION(BlueprintPure, Category = "Marine")
 	ASRWeaponBase* GetEquippedWeapon() const { return EquippedWeapon; }
@@ -672,7 +675,7 @@ protected:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Marine")
 	bool bCoverCrouching = false;
 
-	/** Tall cover within the raised limit: standing raised hold with the weapon over the rim. */
+	/** Tall cover within the raised limit: standing raised hold with the weapon over the rim; fire stays blocked without a lean. */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Marine")
 	bool bCoverStanding = false;
 

@@ -11,6 +11,7 @@
 #include "Tests/SRAssetImportCaptureTest.h"
 #include "Tests/SRCoverSelfTest.h"
 #include "Tests/SRFiringRangeTest.h"
+#include "Tests/SRImpactSurfaceCheck.h"
 #include "Tests/SRNetActiveReloadObserver.h"
 #include "Tests/SRNetActiveReloadTest.h"
 #include "Tests/SRNetBenchObserver.h"
@@ -23,6 +24,7 @@
 #include "Tests/SRNetWeaponTest.h"
 #include "Tests/SRNetProjectileObserver.h"
 #include "Tests/SRNetProjectileTest.h"
+#include "Tests/SRNetEnemyMarkTest.h"
 #include "Tests/SRNetTestSwitch.h"
 #include "Tests/SRProjectileSelfTest.h"
 #include "Tests/SRRockCaptureTest.h"
@@ -49,6 +51,7 @@
 #include "Tests/SRWeaponBenchTest.h"
 #include "Tests/SRWeaponHoldCaptureTest.h"
 #include "Tests/SRStationCoverTest.h"
+#include "Tests/SRStationImpactCheck.h"
 #include "Tests/SRCoverMotionCheck.h"
 #include "Tests/SRCoverStanceCheck.h"
 #include "Tests/SRStationHandCheck.h"
@@ -91,9 +94,13 @@ namespace
 			TEXT("SRWeaponSystemTest"),
 			TEXT("SRNetProjectileTest"),
 			TEXT("SRFiringRange"),
+			TEXT("SRImpactSurfaceCheck"),
+			TEXT("SRStationImpactCheck"),
 			TEXT("SRNetCoverTest"),
 			TEXT("SRNetObserver"),
 			TEXT("SRNetProjectileObserver"),
+			TEXT("SRNetEnemyMarkTest"),
+			TEXT("SRNetEnemyMarkObserver"),
 			TEXT("SRNetActiveReloadTest"),
 			TEXT("SRNetActiveReloadObserver"),
 			TEXT("SRNetCustomizationTest"),
@@ -315,9 +322,21 @@ void USRTestSessionSubsystem::SpawnServerHarness(UWorld& World)
 	{
 		Spawn(ASRNetProjectileTest::StaticClass(), TEXT("Projectile net-test harness spawned."));
 	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SRNetEnemyMarkTest")))
+	{
+		Spawn(ASRNetEnemyMarkTest::StaticClass(), TEXT("Enemy gunshot mark net-test harness spawned."));
+	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRFiringRange")))
 	{
 		Spawn(ASRFiringRangeTest::StaticClass(), TEXT("Firing range harness spawned."));
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SRImpactSurfaceCheck")))
+	{
+		Spawn(ASRImpactSurfaceCheck::StaticClass(), TEXT("Impact surface check harness spawned."));
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SRStationImpactCheck")))
+	{
+		Spawn(ASRStationImpactCheck::StaticClass(), TEXT("Station impact check harness spawned."));
 	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRNetCoverTest")))
 	{
@@ -391,9 +410,10 @@ void USRTestSessionSubsystem::TrySpawnObservers()
 	const bool bStationDoorWalkObserver = FParse::Param(FCommandLine::Get(), TEXT("SRStationDoorWalkObserver"));
 	const bool bStationVisualObserver = FParse::Param(FCommandLine::Get(), TEXT("SRStationVisualObserver"));
 	const bool bStationCoverObserver = FParse::Param(FCommandLine::Get(), TEXT("SRStationCoverNetObserver"));
+	const bool bEnemyMarkObserver = FParse::Param(FCommandLine::Get(), TEXT("SRNetEnemyMarkObserver"));
 	if (!bCoverObserver && !bProjectileObserver && !bActiveReloadObserver && !bCustomizationObserver && !bWeaponObserver
 		&& !bBenchObserver && !bStationCrateObserver && !bStationAirlockObserver && !bStationDoorWalkObserver
-		&& !bStationVisualObserver && !bStationCoverObserver)
+		&& !bStationVisualObserver && !bStationCoverObserver && !bEnemyMarkObserver)
 	{
 		return;
 	}
@@ -465,5 +485,10 @@ void USRTestSessionSubsystem::TrySpawnObservers()
 		ASRStationCoverNetObserver::StaticClass(), FTransform::Identity, SpawnParams))
 	{
 		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Station cover net observer spawned on the client."));
+	}
+	if (bEnemyMarkObserver && World->SpawnActor<ASRNetEnemyMarkObserver>(
+		ASRNetEnemyMarkObserver::StaticClass(), FTransform::Identity, SpawnParams))
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Enemy gunshot mark co-op observer spawned on the client."));
 	}
 }

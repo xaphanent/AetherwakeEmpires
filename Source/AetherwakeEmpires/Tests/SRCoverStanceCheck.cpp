@@ -355,7 +355,8 @@ void ASRCoverStanceCheck::Evaluate(const TCHAR* WindowName, ASRCoverActor* Cover
 
 	const FString Prefix = FString::Printf(TEXT("%s %s"), *Tag, WindowName);
 	// Medium cover within the raised limit uses the raised standing hold: the Marine stands at
-	// the wall and aims over the rim. Taller walls keep the low-ready crouch and block fire.
+	// the wall and the weapon clears the rim. Fire stays blocked over high cover until the
+	// Marine leans out. Taller walls keep the low-ready crouch and also block fire.
 	const bool bRaisedStanding = FSRCoverMath::UsesRaisedStandingCover(Cover->CoverHeight, Settings.LowCoverMaxHeight, Settings.TallCoverAimMaxHeight);
 	const bool bWeaponSampled = bAny && S.bWpnSampled;
 	if (bRaisedStanding)
@@ -383,7 +384,7 @@ void ASRCoverStanceCheck::Evaluate(const TCHAR* WindowName, ASRCoverActor* Cover
 	if (bRaisedStanding)
 	{
 		// Rim clearance rule: the top of the weapon box sits above the rim by at least the rim
-		// clearance on every sampled frame. The weapon aims over the rim, so the trigger is open.
+		// clearance on every sampled frame. The trigger stays blocked over high cover anyway.
 		const float MinWeaponTopZ = CoverTopZ + S.MinBoxTopClear;
 		Check(bWeaponSampled && FSRCoverMath::HasRimClearance(MinWeaponTopZ, CoverTopZ, Settings.TallCoverRimClearance),
 			FString::Printf(TEXT("%s rifle clears the cover rim by the %.0f cm rim clearance"), *Prefix, Settings.TallCoverRimClearance), Detail);
@@ -402,18 +403,7 @@ void ASRCoverStanceCheck::Evaluate(const TCHAR* WindowName, ASRCoverActor* Cover
 	const bool bCamOk = bAny && !S.bCamInside && !S.bCamBlocked && !S.bCamWrongSide && S.MinCamClear >= 25.0f
 		&& S.MinCamDist >= ArmLo && S.MaxCamDist <= ArmHi && bFovOk && S.MinCamLookCos >= 0.85f;
 	Check(bCamOk, FString::Printf(TEXT("%s player camera is clear of the cover and sees the Marine"), *Prefix), Detail);
-	if (bRaisedStanding)
-	{
-		if (bSettle)
-		{
-			Check(!S.bAiming && !S.bBlockedFire, FString::Printf(TEXT("%s rest state: aim off, fire open over the rim"), *Prefix), Detail);
-		}
-		else
-		{
-			Check(S.bAiming && !S.bBlockedFire && !S.bLeaning, FString::Printf(TEXT("%s aim key held in raised cover: lean stays 0, fire open over the rim"), *Prefix), Detail);
-		}
-	}
-	else if (bSettle)
+	if (bSettle)
 	{
 		Check(!S.bAiming && S.bBlockedFire, FString::Printf(TEXT("%s rest state: aim off, fire blocked in cover"), *Prefix), Detail);
 	}

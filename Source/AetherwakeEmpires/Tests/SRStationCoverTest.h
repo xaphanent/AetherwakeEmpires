@@ -22,7 +22,7 @@ class UPointLightComponent;
  * from the Bridge PlayerStart with W, stops at the high-cover piece and presses the cover
  * key (Space). The Bridge piece is a 150 cm wall within the raised limit: it checks that the
  * Marine holds the raised standing hold behind it (raised for cover, standing cover body
- * animation, weapon over the rim in the right hand, fire open over the rim and one round
+ * animation, weapon over the rim in the right hand, fire blocked over the rim and no round
  * fired at rest without a lean). It then holds a watch loop in cover: the Marine leans out past the right side edge
  * with the real aim and strafe keys (RMB + D), fires with the trigger key (LMB), and slides
  * back to the middle, twice. Every frame samples the weapon box against the cover slab (top

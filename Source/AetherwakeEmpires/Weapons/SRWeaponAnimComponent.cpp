@@ -108,7 +108,8 @@ void USRWeaponAnimComponent::SamplePose(
 	case ESRWeaponHeldPose::CoverStanding:
 	{
 		// Raised standing hold at tall cover: the weapon points level over the rim and only
-		// breathes a little with the stance. The offsets stay small so the rim clearance holds.
+		// breathes a little with the stance. High cover stays fire-blocked without a lean. The
+		// offsets stay small so the rim clearance holds.
 		OutLocationOffset = FVector(3.0f, 2.0f - 3.0f * LeanAmount, Breathing * 0.5f);
 		OutRotationOffset = FRotator(FMath::Sin(T * 1.3f) * 0.5f, -2.0f,
 			-InProfile.CoverTiltDegrees * 0.25f - FMath::Sin(T * 1.0f) * 0.8f + LeanAmount * 10.0f);
@@ -186,7 +187,8 @@ void USRWeaponAnimComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	else if (bInCover)
 	{
 		// Tall cover within the raised limit stands the Marine up in the raised standing hold
-		// and aims over the rim. Low cover and taller walls keep the low-ready crouch.
+		// with the weapon over the rim; fire stays blocked until a lean past the side edge.
+		// Low cover and taller walls keep the low-ready crouch.
 		NewPose = Marine && Marine->IsRaisedCoverStanding() ? ESRWeaponHeldPose::CoverStanding : ESRWeaponHeldPose::CoverCrouching;
 	}
 	else if (bCrouched && Speed2D > 18.0f)

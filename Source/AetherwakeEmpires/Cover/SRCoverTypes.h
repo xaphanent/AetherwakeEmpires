@@ -62,7 +62,8 @@ struct AETHERWAKEEMPIRES_API FSRCoverMath
 	}
 
 	/** Medium cover up to RaisedMax height uses the raised standing hold: the Marine stands at
-	 *  the wall and aims over the rim. Taller walls keep the low-ready crouch and block fire. */
+	 *  the wall with the weapon over the rim. High cover blocks fire without a lean; taller
+	 *  walls keep the low-ready crouch and also block fire. */
 	static bool UsesRaisedStandingCover(float CoverHeight, float LowMax, float RaisedMax)
 	{
 		return CoverHeight > LowMax && CoverHeight <= RaisedMax;
@@ -76,7 +77,7 @@ struct AETHERWAKEEMPIRES_API FSRCoverMath
 	}
 
 	/** True for a wall (high cover): stood back from the face; crouched unless the raised standing
-	 *  hold aims over the rim. */
+	 *  hold holds the weapon over the rim. Fire stays blocked until a lean past the side edge. */
 	static bool IsTallWall(float CoverHeight, float LowMax)
 	{
 		return CoverHeight > LowMax;

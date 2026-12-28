@@ -82,8 +82,9 @@ public:
 	float TallCoverStandBack = 60.0f;
 
 	/** Medium cover up to this height uses the raised standing hold: the Marine stands at the
-	 *  wall and aims over the rim. Taller walls keep the low-ready crouch behind the face and
-	 *  cannot fire over the top. */
+	 *  wall and holds the weapon over the rim. High cover blocks fire over the top in every
+	 *  stance, so the trigger opens only after a lean past the side edge; taller walls keep
+	 *  the low-ready crouch behind the face and also block fire. */
 	UPROPERTY(Config, EditAnywhere, Category = "Cover")
 	float TallCoverAimMaxHeight = 150.0f;
 

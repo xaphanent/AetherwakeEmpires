@@ -14,6 +14,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Cover/SRCoverActor.h"
+#include "Engine/DamageEvents.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
@@ -1001,6 +1002,13 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 			NearCoverDistance = 0.0f;
 			NearCoverFromStart = 0.0f;
 			NearCoverHealth = Marine.IsValid() ? Marine->GetHealth() : 0.0f;
+			if (Marine.IsValid())
+			{
+				// Restore full health so the burst hits cannot kill the Marine before all
+				// ten enemies fire and the delayed damage check can run.
+				Marine->SetHealthForTest(Marine->GetMaxHealth());
+				NearCoverHealth = Marine->GetHealth();
+			}
 			if (BestCover && Marine.IsValid())
 			{
 				const FVector Origin = BestCover->GetCoverOrigin();
@@ -1039,6 +1047,7 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 			NearCoverFiredCount = 0;
 			NearCoverFirstShotDelay = 0.0f;
 			NearCoverLastShotDelay = 0.0f;
+			NearCoverFirstDamageDelay = 0.0f;
 			PhaseTime = 0.0f;
 			break;
 		}
@@ -1128,6 +1137,12 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 			NearCoverLastShotDelay = 0.0f;
 		}
 		const float Delay = TotalTime - EnemyLastPressTime;
+		const float NearHealth = Marine.IsValid() ? Marine->GetHealth() : 0.0f;
+		const bool bNearDamaged = NearHealth < NearCoverHealth;
+		if (bNearDamaged && NearCoverFirstDamageDelay <= 0.0f)
+		{
+			NearCoverFirstDamageDelay = Delay;
+		}
 		for (int32 FiredIndex = 0; FiredIndex < Enemies.Num(); ++FiredIndex)
 		{
 			const ASREnemyCharacter* Enemy = Enemies[FiredIndex].Get();
@@ -1155,6 +1170,201 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 				FString::Printf(TEXT("fired=%d/%d firstShot=%.2f s lastShot=%.2f s marineAlive=%d"),
 					NearCoverFiredCount, Enemies.Num(), NearCoverFirstShotDelay, NearCoverLastShotDelay,
 					bMarineAlive ? 1 : 0));
+			const float Damage = bNearDamaged ? NearCoverHealth - NearHealth : 0.0f;
+			const float DamageDelay = NearCoverFirstDamageDelay > 0.0f ? NearCoverFirstDamageDelay : Delay;
+			Check(bNearDamaged && bMarineAlive && DamageDelay >= 2.45f,
+				TEXT("near-cover burst damages the Marine after the 2.5 s first-shot delay"),
+				FString::Printf(TEXT("delay=%.2f s spawnHealth=%.0f health=%.0f damage=%.0f marineAlive=%d"),
+					DamageDelay, NearCoverHealth, NearHealth, Damage, bMarineAlive ? 1 : 0));
+			if (bMarineAlive && bAllFired)
+			{
+				EnemyState = 8;
+				PhaseTime = 0.0f;
+			}
+			else
+			{
+				Finish();
+			}
+		}
+		break;
+	}
+	case 8:
+	{
+		// T presses after some near-cover burst enemies are killed: show whether the
+		// burst cap refills with new enemies and how the 2.5 s first-shot hold applies
+		// to the survivors and the new spawns.
+		if (!bRefillStarted && PhaseTime < 0.2f)
+		{
+			break;
+		}
+		if (!bRefillStarted)
+		{
+			bRefillStarted = true;
+			if (Marine.IsValid())
+			{
+				Marine->SetHealthForTest(Marine->GetMaxHealth());
+			}
+			RefillSurvivors.Reset();
+			RefillKilled = 0;
+			RefillKillWanted = FMath::Min(3, Enemies.Num());
+			RefillPressTarget = RefillKillWanted;
+			for (int32 Index = 0; Index < Enemies.Num(); ++Index)
+			{
+				ASREnemyCharacter* Enemy = Enemies[Index].Get();
+				if (!Enemy)
+				{
+					continue;
+				}
+				if (Index < RefillKillWanted)
+				{
+					Enemy->TakeDamage(Enemy->GetMaxHealth() * 10.0f, FDamageEvent(), nullptr, nullptr);
+					if (!Enemy->IsAlive())
+					{
+						++RefillKilled;
+					}
+				}
+				else if (Enemy->IsAlive())
+				{
+					RefillSurvivors.Add(Enemy);
+				}
+			}
+			LogStep(TEXT("kill burst"), FString::Printf(TEXT("killed=%d/%d survivors=%d of %d near-cover enemies"),
+				RefillKilled, RefillKillWanted, RefillSurvivors.Num(), Enemies.Num()));
+			RefillPressCount = 0;
+			bRefillKeyDown = false;
+			RefillKeyReleaseTime = 0.0f;
+			RefillNextPressTime = 0.0f;
+			RefillLastPressTime = 0.0f;
+			bRefillSpawnChecked = false;
+			RefillNewSpawned = 0;
+			RefillLivingCount = 0;
+			RefillShotsAtCheck.Reset();
+			RefillFired.Reset();
+			RefillSurvivorCount = RefillSurvivors.Num();
+			RefillFiredCount = 0;
+			RefillSurvivorFired = 0;
+			RefillNewFired = 0;
+			RefillFirstShotDelay = 0.0f;
+			RefillLastShotDelay = 0.0f;
+		}
+		if (bRefillKeyDown && TotalTime >= RefillKeyReleaseTime)
+		{
+			SRTestInput::SendKey(PC, EKeys::T, false);
+			bRefillKeyDown = false;
+			RefillNextPressTime = TotalTime + 0.07f;
+		}
+		if (!bRefillKeyDown && RefillPressCount < RefillPressTarget && TotalTime >= RefillNextPressTime)
+		{
+			SRTestInput::SendKey(PC, EKeys::T, true);
+			bRefillKeyDown = true;
+			RefillKeyReleaseTime = TotalTime + 0.03f;
+			RefillLastPressTime = TotalTime;
+			++RefillPressCount;
+			LogStep(TEXT("refill key"), FString::Printf(TEXT("T press %d/%d after %d kills"),
+				RefillPressCount, RefillPressTarget, RefillKilled));
+		}
+		if (!bRefillSpawnChecked)
+		{
+			const bool bPressesDone = RefillPressCount == RefillPressTarget && !bRefillKeyDown;
+			const float AfterPress = RefillLastPressTime > 0.0f ? TotalTime - RefillLastPressTime : 0.0f;
+			if (!bPressesDone || AfterPress < 0.25f)
+			{
+				break;
+			}
+			bRefillSpawnChecked = true;
+			RefillLivingCount = 0;
+			RefillNewSpawned = 0;
+			RefillEnemies.Reset();
+			for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
+			{
+				if (!It->IsAlive())
+				{
+					continue;
+				}
+				++RefillLivingCount;
+				bool bWasNearCover = false;
+				for (const TWeakObjectPtr<ASREnemyCharacter>& OldPtr : Enemies)
+				{
+					if (OldPtr.Get() == *It)
+					{
+						bWasNearCover = true;
+						break;
+					}
+				}
+				if (!bWasNearCover)
+				{
+					++RefillNewSpawned;
+					LogStep(TEXT("refill enemy"), FString::Printf(TEXT("%s new spawn after %d kills"),
+						*It->GetName(), RefillKilled));
+				}
+				RefillEnemies.Add(*It);
+			}
+			RefillEnemies.Sort([](const TWeakObjectPtr<ASREnemyCharacter>& A, const TWeakObjectPtr<ASREnemyCharacter>& B)
+			{
+				return A.IsValid() && B.IsValid()
+					&& static_cast<int32>(A->GetEnemyArchetype()) < static_cast<int32>(B->GetEnemyArchetype());
+			});
+			for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : RefillEnemies)
+			{
+				const ASREnemyCharacter* Enemy = EnemyPtr.Get();
+				RefillShotsAtCheck.Add(Enemy ? Enemy->GetShotsFired() : 0);
+			}
+			RefillFired.Init(0, RefillEnemies.Num());
+			Check(RefillKilled == RefillKillWanted && RefillLivingCount == Enemies.Num()
+				&& RefillNewSpawned == RefillKilled && RefillPressCount == RefillPressTarget,
+				TEXT("T presses after killed burst enemies refill the burst up to the cap"),
+				FString::Printf(TEXT("killed=%d survivors=%d presses=%d new=%d living=%d cap=%d"),
+					RefillKilled, RefillSurvivorCount, RefillPressCount, RefillNewSpawned, RefillLivingCount, SpawnPresses));
+			break;
+		}
+		const float Delay = TotalTime - RefillLastPressTime;
+		for (int32 FiredIndex = 0; FiredIndex < RefillEnemies.Num(); ++FiredIndex)
+		{
+			const ASREnemyCharacter* Enemy = RefillEnemies[FiredIndex].Get();
+			if (!Enemy || !RefillFired.IsValidIndex(FiredIndex) || RefillFired[FiredIndex] != 0
+				|| !RefillShotsAtCheck.IsValidIndex(FiredIndex)
+				|| Enemy->GetShotsFired() <= RefillShotsAtCheck[FiredIndex])
+			{
+				continue;
+			}
+			RefillFired[FiredIndex] = 1;
+			++RefillFiredCount;
+			bool bSurvivor = false;
+			for (const TWeakObjectPtr<ASREnemyCharacter>& SurvivorPtr : RefillSurvivors)
+			{
+				if (SurvivorPtr.Get() == Enemy)
+				{
+					bSurvivor = true;
+					break;
+				}
+			}
+			if (bSurvivor)
+			{
+				++RefillSurvivorFired;
+			}
+			else
+			{
+				++RefillNewFired;
+			}
+			if (RefillFirstShotDelay <= 0.0f)
+			{
+				RefillFirstShotDelay = Delay;
+			}
+			RefillLastShotDelay = Delay;
+			LogStep(TEXT("refill shot"), FString::Printf(TEXT("%s %s firstShot=%.2f s shots=%d"),
+				*Enemy->GetName(), bSurvivor ? TEXT("survivor") : TEXT("new"), Delay, Enemy->GetShotsFired()));
+		}
+		const bool bAllFired = RefillEnemies.Num() > 0 && RefillFiredCount == RefillEnemies.Num();
+		const bool bMarineAlive = Marine.IsValid() && Marine->IsAlive();
+		if (bAllFired || !bMarineAlive || Delay >= 5.0f)
+		{
+			Check(RefillLivingCount == Enemies.Num() && bAllFired
+				&& RefillSurvivorFired == RefillSurvivorCount && RefillNewFired == RefillNewSpawned
+				&& RefillFirstShotDelay >= 2.45f && bMarineAlive,
+				TEXT("the 2.5 s hold applies to survivors and new enemies after refill"),
+				FString::Printf(TEXT("survivors=%d/%d new=%d/%d firstShot=%.2f s lastShot=%.2f s holdLimit=2.45 s marineAlive=%d"),
+					RefillSurvivorFired, RefillSurvivorCount, RefillNewFired, RefillNewSpawned,
+					RefillFirstShotDelay, RefillLastShotDelay, bMarineAlive ? 1 : 0));
 			Finish();
 		}
 		break;

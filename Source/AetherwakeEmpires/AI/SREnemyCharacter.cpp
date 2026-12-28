@@ -19,9 +19,11 @@
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Info.h"
+#include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Player/SRMarineCharacter.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Weapons/SRImpactEffect.h"
 #include "Weapons/SRWeaponBase.h"
 
 void USREnemySkeletalMeshComponent::SetHoldOverride(const FSRWeaponHoldOverride& InHold)
@@ -1640,6 +1642,54 @@ void ASREnemyCharacter::UpdateShooting(float Now)
 	if (HitActor && HitActor == Target)
 	{
 		UGameplayStatics::ApplyPointDamage(HitActor, AttackDamage, ShotDirection, Hit, GetController(), this, UDamageType::StaticClass());
+	}
+	else if (HitActor && !HitActor->IsA<APawn>())
+	{
+		// Send the wall or cover impact over the existing reliable Marine impact channel so
+		// co-op clients spawn the same impact spark and bullet mark as the host. The enemy
+		// weapon is local to the host and not replicated, so send no weapon pointer and let
+		// the Marine channel use its fallback impact path on every machine.
+		ASRMarineCharacter* ImpactMarine = Cast<ASRMarineCharacter>(Target);
+		if (!ImpactMarine)
+		{
+			APlayerController* ChannelController = nullptr;
+			for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+			{
+				APlayerController* Candidate = It->Get();
+				if (Candidate && Candidate->IsLocalController())
+				{
+					ChannelController = Candidate;
+					break;
+				}
+			}
+			if (!ChannelController)
+			{
+				ChannelController = World->GetFirstPlayerController();
+			}
+			if (ChannelController)
+			{
+				ImpactMarine = Cast<ASRMarineCharacter>(ChannelController->GetPawn());
+			}
+		}
+		if (!ImpactMarine)
+		{
+			for (TActorIterator<ASRMarineCharacter> It(World); It; ++It)
+			{
+				if (IsValid(*It))
+				{
+					ImpactMarine = *It;
+					break;
+				}
+			}
+		}
+		if (ImpactMarine)
+		{
+			ImpactMarine->MulticastProjectileImpact(nullptr, Hit.ImpactPoint, Hit.ImpactNormal);
+		}
+		else
+		{
+			ASRImpactEffect::SpawnBulletMark(World, Hit.ImpactPoint, Hit.ImpactNormal);
+		}
 	}
 
 	--CurrentAmmo;
