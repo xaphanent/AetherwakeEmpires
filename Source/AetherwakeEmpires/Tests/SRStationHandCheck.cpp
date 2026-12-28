@@ -566,9 +566,13 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 	{
 	case 0:
 	{
-		// The Marine stays damageable while the ten T keys are pressed back to back. Each
-		// T-spawned enemy waits 2.5 s before its first shot, so the full set spawns and the
-		// Boss appears before any enemy fires.
+		// The Marine stays damageable while the ten T keys are pressed back to back. Station
+		// check setup only: hold every spawned enemy's first shot for 2.5 s from now, so the
+		// full set spawns and the Boss appears before any enemy fires.
+		for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
+		{
+			It->DelayAttack(2.5f);
+		}
 		if (bEnemyKeyDown && TotalTime >= EnemyKeyReleaseTime)
 		{
 			SRTestInput::SendKey(PC, EKeys::T, false);
@@ -669,7 +673,6 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 			{
 				if (ASREnemyCharacter* Enemy = EnemyPtr.Get())
 				{
-					Enemy->SetCanBeDamaged(false);
 					Enemy->DelayAttack(60.0f);
 				}
 			}

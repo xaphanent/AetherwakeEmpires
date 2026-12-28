@@ -7,7 +7,6 @@
 #include "SRMarineCharacter.generated.h"
 
 class ASRCoverActor;
-class ASREnemyCharacter;
 class ASRLootCrate;
 class ASRWeaponBase;
 class ASRWeaponBench;
@@ -785,9 +784,6 @@ protected:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> IA_SpawnEnemy = nullptr;
-
-	/** Enemies spawned by the current T-key station spawn burst; held from firing until the burst ends. */
-	TArray<TWeakObjectPtr<ASREnemyCharacter>> SpawnSequenceEnemies;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> IA_CycleDifficulty = nullptr;
