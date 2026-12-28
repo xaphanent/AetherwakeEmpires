@@ -298,7 +298,7 @@ public:
 
 	/** Camera shake scale on each Heavy armor footstep while moving. Zero turns it off. */
 	UPROPERTY(Config, EditAnywhere, Category = "Player")
-	float HeavyFootstepShakeScale = 1.0f;
+	float HeavyFootstepShakeScale = 2.5f;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Player")
 	float CameraArmLength = 240.0f;

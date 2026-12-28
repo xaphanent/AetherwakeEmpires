@@ -927,7 +927,8 @@ both elbows bent 60 degrees or less, forward dot above 0.90, centre 25 to 70 cm 
 the chest bone and -22 to +12 cm above it. The walk/run check needs both hands on the grip
 and the cover motion check needs both hands on the pistol in all steps including `RunFwd`.
 The clips were rebuilt and imported (PASS) and the editor built. The final windowed reruns
-gave Light, Medium and Heavy hold capture **PASS (165 checks, 0 failed)** each.
+gave Light, Medium and Heavy hold capture **PASS (165 checks, 0 failed)** each (the normal
+check count; the forced lean-retry runs below add four checks).
 
 The body montages that play these clips are `AM_Idle_Pistol`, `AM_Run_Pistol`,
 `AM_Sprint_Pistol`, `AM_Walk_Pistol`, `AM_Backpedal_Pistol` and `AM_CoverCrouching_Pistol`.
@@ -1032,13 +1033,13 @@ wrist along `dir` for `d = 0.20` m (Shotgun `dir [0.90, 0.28, 0.34]`, Sniper
 with the muzzle toward the deck. The Kubold rifle run, backpedal and sprint clips use the
 0.32 m fore-end hold (`d = 0.32`). The clips were rebuilt and re-imported.
 
-The latest saved Light and Medium hold capture reports have 169 checks: the 12-28
-`-ForceLeanRetry` windowed runs each read **PASS (169 checks, 0 failed)**. The Heavy report
-(12-28 windowed rerun) reads **PASS (165 checks, 0 failed)**. The four idle pose checks
-(`Pistol`, `Rifle`, `Shotgun` and `Sniper idle hold pose is active`) raise the base report
-from 161 to 165 checks. The `-ForceLeanRetry` runs drop RMB+D on each family's first
-tall-cover lean attempt and add four `tall cover lean retry recovers after a forced lean
-drop` checks (Pistol, Rifle, Shotgun and Sniper), giving 169 checks. The Boss and MiniBoss hand
+A normal hold capture has 165 checks. The four idle pose checks (`Pistol`, `Rifle`,
+`Shotgun` and `Sniper idle hold pose is active`) raise the base report from 161 to 165
+checks. The 12-28 `-ForceLeanRetry` runs drop RMB+D on each family's first tall-cover lean
+attempt and add four `tall cover lean retry recovers after a forced lean drop` checks
+(Pistol, Rifle, Shotgun and Sniper), giving 169 checks. The latest saved Light and Medium
+reports are these forced runs: each reads **PASS (169 checks, 0 failed)**. The latest saved
+Heavy report is the normal 12-28 windowed rerun: **PASS (165 checks, 0 failed)**. The Boss and MiniBoss hand
 closeups pass and use the live `anim=AS_Combat_Stance state=Combat` pose with the other
 rigs hidden so the target hands and weapon stay in frame. The weapon-hold gaps on every tier are: Boss torso
 +18.8 cm and Boss shoulder/arm +13.3 cm (`bandVerts=97`, front bone `upperarm_l`),
