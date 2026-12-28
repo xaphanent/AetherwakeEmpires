@@ -1035,15 +1035,15 @@ All latest saved hold capture reports have 165 checks: Light, Medium and Heavy (
 windowed reruns) each read **PASS (165 checks, 0 failed)**. The four new idle pose checks
 (`Pistol`, `Rifle`, `Shotgun` and `Sniper idle hold pose is active`) raise each report from
 161 to 165 checks. The Boss and MiniBoss hand
-closeups pass and use the live `anim=AS_Combat_Stance state=Combat` pose with all rigs
-visible. The weapon-hold gaps on every tier are: Boss torso
+closeups pass and use the live `anim=AS_Combat_Stance state=Combat` pose with the other
+rigs hidden so the target hands and weapon stay in frame. The weapon-hold gaps on every tier are: Boss torso
 +18.8 cm and Boss shoulder/arm +13.3 cm (`bandVerts=97`, front bone `upperarm_l`),
 MiniBoss torso +12.1 cm and MiniBoss shoulder/arm +20.6 cm (`bandVerts=71`, front bone
 `clavicle_r`). Boss hand contact: `rightNearest=0.0`, `rightBehindStock=-10.4 cm`,
 `leftNearest=0.0`, `leftBehindStock=-18.5/-18.6 cm`; MiniBoss hand contact:
 `rightBehindStock=-23.6 cm`, `leftBehindStock=-28.5 cm`. The refreshed hold frames are
 `Saved/EnemyHold_AlienRobot_Boss.png`, `_Side.png`,
-`Saved/EnemyHands_AlienRobot_Boss_Front.png` and `_Side.png` (with the MiniBoss frames).
+`Saved/EnemyHands_AlienRobot_Boss_Front.png` / `_Side.png` and `Saved/EnemyHands_AlienRobot_MiniBoss_Front.png` / `_Side.png`.
 Historical note: an earlier 0.56 Boss hold run used the nearest-vertex fallback for the
 shoulder/arm gap (+17.7 cm, `bandVerts=0`); the earlier 0.495 hold run measured +4.2 cm.
 The shared checks include the three front-view idle checks (Pistol, Shotgun
@@ -1156,8 +1156,10 @@ latest station reruns are **PASS (24 checks, 0 failed)** for normal station play
 the station note below). The clip and hold reruns
 refreshed the Boss frames:
 `WeaponClip_EnemyBoss_*.png` (five clips), `EnemyHold_AlienRobot_Boss.png` / `_Side.png`
-and `EnemyHands_AlienRobot_Boss_Front.png` / `_Side.png`. The latest station enemy run
-also saved the Boss frames `StationEnemyHand_AlienRobot_Boss_Front.png` and `_Side.png`.
+and `EnemyHands_AlienRobot_Boss_Front.png` / `_Side.png` (with `EnemyHands_AlienRobot_MiniBoss_Front.png` / `_Side.png`). The latest station enemy run
+also saved the Boss and MiniBoss frames `StationEnemyHand_AlienRobot_Boss_Front.png` /
+`_Side.png` and `StationEnemyHand_AlienRobot_MiniBoss_Front.png` / `_Side.png` (both
+views saved, `handGap=6.2 cm` and `6.8 cm`, radius 181).
 Earlier logs used 0.66, 0.74, 0.56 and 0.51/0.52
 Boss fractions (including a 95 cm Boss body), and a ±20 cm shoulder/arm band, so those
 numbers are not quoted here. The clip firing check also resets the brain's `SelfAmmo`
@@ -1456,9 +1458,11 @@ on the animation frame at capture time. History: earlier runs with no spawn dela
 The normal station hand check (`Saved/StationHandReport.txt`) is **PASS (24 checks, 0
 failed)**, separate from the 49-check enemy pass and its 20 of 20 frames above. The hand
 frames (`StationEnemyHand_*.png`) show the left hand palm up under the fore-end with the
-fingers along the barrel on the Trooper, Raider and Heavy; in the earlier 0.495 station
-run the Boss right hand wrapped the dark trigger grip, and the right hand stayed on the
-weapon. The current Boss hold and hand-closeup frames were recaptured by the hold run
+fingers along the barrel on the Trooper, Raider and Heavy; the Boss and MiniBoss frames
+are `StationEnemyHand_AlienRobot_Boss_Front.png` / `_Side.png` and
+`StationEnemyHand_AlienRobot_MiniBoss_Front.png` / `_Side.png` (both views saved,
+`handGap=6.2 cm` and `6.8 cm`, radius 181). In the earlier 0.495 station run the Boss
+right hand wrapped the dark trigger grip, and the right hand stayed on the weapon. The current Boss hold and hand-closeup frames were recaptured by the hold run
 (`EnemyHold_AlienRobot_Boss*.png`, `EnemyHands_AlienRobot_Boss*.png`) and the current
 Boss clip frames by the clip run (`WeaponClip_EnemyBoss_*.png`).
 

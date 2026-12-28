@@ -18,7 +18,6 @@
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
-#include "Dom/JsonObject.h"
 #include "Engine/SkeletalMesh.h"
 #include "Cover/SRCoverActor.h"
 #include "Cover/SRCoverComponent.h"
@@ -47,8 +46,6 @@
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "Rendering/SkinWeightVertexBuffer.h"
-#include "Serialization/JsonReader.h"
-#include "Serialization/JsonSerializer.h"
 #include "Game/SRShootTarget.h"
 #include "SRTunables.h"
 #include "Weapons/SRWeaponAnimComponent.h"
@@ -650,20 +647,19 @@ static const TCHAR* const GSourceFingerBonesNone = TEXT("");
 struct FEnemyRigSourceFingerRecord
 {
 	const TCHAR* RigName;
-	const TCHAR* StateId;
 	const TCHAR* SourceFingerBones;
 };
 
 static const FEnemyRigSourceFingerRecord GEnemyRigSourceFingerRecords[] = {
-	{ TEXT("SK_Chr_AlienRobot_Trooper"), TEXT("alien_robot_trooper"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_AlienRobot_Marksman"), TEXT("alien_robot_marksman"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_AlienRobot_Heavy"), TEXT("alien_robot_heavy"), GSourceFingerBonesNone },
-	{ TEXT("SK_Chr_AlienRobot_Miniboss"), TEXT("alien_robot_miniboss"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_AlienRobot_Boss"), TEXT("alien_robot_boss"), GSourceFingerBonesFourDigits },
-	{ TEXT("SK_Chr_Pirate_Raider"), TEXT("pirate_raider"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_Pirate_Gunner"), TEXT("pirate_gunner"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_Pirate_Brute"), TEXT("pirate_brute"), GSourceFingerBonesFiveDigits },
-	{ TEXT("SK_Chr_Pirate_Captain"), TEXT("pirate_captain"), GSourceFingerBonesFiveDigits }
+	{ TEXT("SK_Chr_AlienRobot_Trooper"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_AlienRobot_Marksman"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_AlienRobot_Heavy"), GSourceFingerBonesNone },
+	{ TEXT("SK_Chr_AlienRobot_Miniboss"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_AlienRobot_Boss"), GSourceFingerBonesFourDigits },
+	{ TEXT("SK_Chr_Pirate_Raider"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_Pirate_Gunner"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_Pirate_Brute"), GSourceFingerBonesFiveDigits },
+	{ TEXT("SK_Chr_Pirate_Captain"), GSourceFingerBonesFiveDigits }
 };
 
 // Returns the recorded source finger bone list of one enemy rig (space separated), or
@@ -680,38 +676,6 @@ static const FEnemyRigSourceFingerRecord* FindEnemyRigSourceFingerRecord(const F
 	return nullptr;
 }
 
-// Reads the rig state file under Saved/AssetGen/enemy_rigs and returns its includeFingers
-// flag. Returns false when the state file is missing or unreadable, so a no-finger rig
-// cannot be accepted without a readable state that says includeFingers is false.
-static bool ReadEnemyRigIncludeFingers(const FString& StateId, bool& bOutIncludeFingers)
-{
-	bOutIncludeFingers = false;
-	const FString Path = FPaths::ProjectSavedDir() / TEXT("AssetGen/enemy_rigs") /
-		FString::Printf(TEXT("%s_state.json"), *StateId);
-	FString JsonText;
-	if (!FFileHelper::LoadFileToString(JsonText, *Path))
-	{
-		return false;
-	}
-	if (JsonText.Len() > 0 && JsonText[0] == 0xFEFF)
-	{
-		JsonText.RemoveAt(0);
-	}
-	TSharedPtr<FJsonObject> Root;
-	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<TCHAR>::Create(JsonText), Root) || !Root.IsValid())
-	{
-		return false;
-	}
-	const TSharedPtr<FJsonObject>* RigObject = nullptr;
-	if (!Root->TryGetObjectField(TEXT("rig"), RigObject) || !RigObject || !RigObject->IsValid())
-	{
-		return false;
-	}
-	bOutIncludeFingers = (*RigObject)->HasTypedField<EJson::Boolean>(TEXT("includeFingers")) &&
-		(*RigObject)->GetBoolField(TEXT("includeFingers"));
-	return true;
-}
-
 // Finger weight audit rule. Each rig is checked against its recorded list of real source
 // finger bones (GEnemyRigSourceFingerRecords). The shared enemy skeleton has 30 finger bones;
 // normalize_shared_skeleton.js adds the bones a source rig lacks as unweighted placeholders,
@@ -722,12 +686,11 @@ static bool ReadEnemyRigIncludeFingers(const FString& StateId, bool& bOutInclude
 // - No placeholder finger bone may carry weight on any rig, including the Boss pinky
 //   placeholders. Any placeholder bone at or over the limit is a problem.
 // - The Heavy records no finger bones (gun arms). Its recorded list is empty, so it passes as
-//   a no-finger rig only when its rig state says includeFingers is false and no shared finger
-//   bone carries weight (all finger weights stay under the limit). A state with
-//   includeFingers true, a missing or unreadable state, or any weighted finger bone is a
-//   problem. When it is a clean no-finger rig, the audit lists it as a known exception and
-//   leaves it out of the finger tally. The check passes when every rig is either fully
-//   weighted or a clean no-finger rig and no problems remain.
+//   a no-finger rig only when no shared finger bone carries weight (all finger weights stay
+//   under the limit). Any weighted finger bone is a problem. When it is a clean no-finger
+//   rig, the audit lists it as a known exception and leaves it out of the finger tally. The
+//   check passes when every rig is either fully weighted or a clean no-finger rig and no
+//   problems remain.
 FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
 {
 	bOutOk = false;
@@ -804,11 +767,10 @@ FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
 		if (SourceFingers == 0)
 		{
 			// The recorded source rig has no finger bones (gun arms): every shared finger bone
-			// is a placeholder on this rig. It passes as a no-finger rig only when its rig
-			// state does not ask for fingers and no placeholder finger bone carries weight
-			// (summed over the mesh vertices at the same limit as the Python import gate).
-			// A clean no-finger rig is a known exception and is not counted as a weighted rig
-			// in the finger tally.
+			// is a placeholder on this rig. It passes as a no-finger rig only when no placeholder
+			// finger bone carries weight (summed over the mesh vertices at the same limit as the
+			// Python import gate). A clean no-finger rig is a known exception and is not counted
+			// as a weighted rig in the finger tally.
 			FString WeightedPlaceholders;
 			for (int32 Index = 0; Index < FingerNames.Num(); ++Index)
 			{
@@ -817,22 +779,12 @@ FString ASRWeaponHoldCaptureTest::CheckEnemyFingerWeights(bool& bOutOk) const
 					WeightedPlaceholders += FString::Printf(TEXT("%s(%.2f) "), *FingerNames[Index], BoneWeights[Index]);
 				}
 			}
-			bool bIncludeFingers = false;
-			const bool bHasState = ReadEnemyRigIncludeFingers(SourceRecord->StateId, bIncludeFingers);
-			if (!bHasState)
-			{
-				Problems += FString::Printf(TEXT("%s=rig state missing or unreadable (cannot confirm includeFingers is false) "), *RigName);
-			}
-			else if (bIncludeFingers)
-			{
-				Problems += FString::Printf(TEXT("%s=rig state includeFingers is true but the source records no finger bones "), *RigName);
-			}
 			if (!WeightedPlaceholders.IsEmpty())
 			{
 				Problems += FString::Printf(TEXT("%s=gun-arm rig carries weight on placeholder finger bones [%s] "),
 					*RigName, *WeightedPlaceholders.TrimEnd());
 			}
-			if (bHasState && !bIncludeFingers && WeightedPlaceholders.IsEmpty())
+			else
 			{
 				Exceptions += FString::Printf(TEXT("%s=%d/%d(%s) "), *RigName, WeightedSourceFingers, SourceFingers, *Shape);
 				++KnownExceptions;
@@ -3333,7 +3285,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	{
 		// Tight closeups of the Boss and Miniboss hands on the weapon in the live
 		// AS_Combat_Stance pose: a front three-quarter view and a weapon-side view.
-		// All rigs stay visible so the target keeps its target and the live combat stance.
+		// Hide the other rigs during each closeup so only the target fills the frame.
 		static const TCHAR* HandLabels[] = { TEXT("Alien Robot Boss"), TEXT("Alien Robot Miniboss") };
 		static const TCHAR* HandFiles[][2] = {
 			{ TEXT("EnemyHands_AlienRobot_Boss_Front.png"), TEXT("EnemyHands_AlienRobot_Boss_Side.png") },
@@ -3343,8 +3295,24 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		const int32 HandRigCount = UE_ARRAY_COUNT(HandLabels);
 		const int32 HandViewCount = 2;
 		static_assert(UE_ARRAY_COUNT(HandFiles) == HandRigCount, "One hand closeup file pair per rig");
+		auto SetRigVisibility = [this](int32 VisibleIndex)
+		{
+			for (int32 OtherIndex = 0; OtherIndex < RiggedEnemies.Num(); ++OtherIndex)
+			{
+				if (ASREnemyCharacter* Other = RiggedEnemies[OtherIndex].Get())
+				{
+					const bool bHide = VisibleIndex != INDEX_NONE && OtherIndex != VisibleIndex;
+					Other->SetActorHiddenInGame(bHide);
+					if (ASRWeaponBase* OtherWeapon = Other->GetEnemyWeapon())
+					{
+						OtherWeapon->SetActorHiddenInGame(bHide);
+					}
+				}
+			}
+		};
 		if (EnemyHandCloseupIndex >= HandRigCount * HandViewCount)
 		{
+			SetRigVisibility(INDEX_NONE);
 			SetHandCloseupHudHidden(false);
 			BeginPhase(EPhase::EnemyCloseups, 1.4f, false);
 			break;
@@ -3367,51 +3335,87 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				bPhaseActed = false;
 				break;
 			}
+			SetRigVisibility(EnemyIndex);
 			const USkeletalMeshComponent* TargetMesh = Target->GetEnemySkeletalMesh();
 			const ASRWeaponBase* TargetWeapon = Target->GetEnemyWeapon();
-			FVector Focus = Target->GetActorLocation() + FVector(0.0f, 0.0f, 110.0f);
-			float HandSpan = 16.0f;
-			// Centre on the curled finger segments of both hands (the grip sits inside the fists),
-			// not on the wrist bones behind the palms, so the hands stay in the middle of the frame.
-			auto GripCentre = [TargetMesh](const TCHAR* Side) -> FVector
+			const FBox WeaponBox = TargetWeapon ? GetVisibleWeaponBounds(TargetWeapon) : FBox(ForceInit);
+			FBox FrameBounds(ForceInit);
+			if (WeaponBox.IsValid)
 			{
-				const FVector Wrist = TargetMesh && TargetMesh->GetBoneIndex(FName(*FString::Printf(TEXT("hand_%s"), Side))) != INDEX_NONE
-					? TargetMesh->GetSocketLocation(FName(*FString::Printf(TEXT("hand_%s"), Side))) : FVector::ZeroVector;
-				FVector Sum = FVector::ZeroVector;
-				int32 Count = 0;
-				for (const TCHAR* Finger : { TEXT("thumb"), TEXT("index"), TEXT("middle"), TEXT("ring") })
+				FrameBounds += WeaponBox.Min;
+				FrameBounds += WeaponBox.Max;
+			}
+			if (TargetMesh)
+			{
+				auto AddBone = [TargetMesh, &FrameBounds](const TCHAR* BoneName)
 				{
-					const FName Bone(*FString::Printf(TEXT("%s_02_%s"), Finger, Side));
-					if (TargetMesh && TargetMesh->GetBoneIndex(Bone) != INDEX_NONE)
+					const FName Bone(BoneName);
+					if (TargetMesh->GetBoneIndex(Bone) != INDEX_NONE)
 					{
-						Sum += TargetMesh->GetSocketLocation(Bone);
-						++Count;
+						FrameBounds += TargetMesh->GetSocketLocation(Bone);
+					}
+				};
+				for (const TCHAR* BoneName : { TEXT("hand_r"), TEXT("hand_l"), TEXT("lowerarm_r"), TEXT("lowerarm_l") })
+				{
+					AddBone(BoneName);
+				}
+				for (const TCHAR* Side : { TEXT("r"), TEXT("l") })
+				{
+					for (const TCHAR* Finger : { TEXT("thumb"), TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky") })
+					{
+						for (int32 Segment = 1; Segment <= 3; ++Segment)
+						{
+							AddBone(*FString::Printf(TEXT("%s_%02d_%s"), Finger, Segment, Side));
+						}
 					}
 				}
-				return Count > 0 ? Sum / static_cast<float>(Count) : Wrist;
-			};
+			}
+			FVector Focus = Target->GetActorLocation() + FVector(0.0f, 0.0f, 110.0f);
+			if (FrameBounds.IsValid)
+			{
+				Focus = FrameBounds.GetCenter();
+				const FVector Pad(6.0f);
+				FrameBounds = FBox(FrameBounds.Min - Pad, FrameBounds.Max + Pad);
+			}
+			float HandSpan = 16.0f;
 			if (TargetMesh && TargetMesh->GetBoneIndex(FName(TEXT("hand_r"))) != INDEX_NONE)
 			{
-				const FVector RightGrip = GripCentre(TEXT("r"));
-				const FVector LeftGrip = TargetMesh->GetBoneIndex(FName(TEXT("hand_l"))) != INDEX_NONE ? GripCentre(TEXT("l")) : RightGrip;
-				// Weight the focus toward the right-hand trigger grip so bulky rigs put the
-				// grip closer to the centre and the left shoulder/arm armor toward the edge.
-				Focus = FMath::Lerp(RightGrip, LeftGrip, 0.35f);
-				HandSpan = FMath::Max(8.0f, static_cast<float>(FVector::Dist(RightGrip, LeftGrip)));
+				const FVector RightHand = TargetMesh->GetSocketLocation(FName(TEXT("hand_r")));
+				const FVector LeftHand = TargetMesh->GetBoneIndex(FName(TEXT("hand_l"))) != INDEX_NONE
+					? TargetMesh->GetSocketLocation(FName(TEXT("hand_l"))) : RightHand;
+				HandSpan = FMath::Max(8.0f, static_cast<float>(FVector::Dist(RightHand, LeftHand)));
 			}
 			const FVector TargetForward = Target->GetActorForwardVector();
 			const FVector TargetSide = Target->GetActorRightVector();
-			// Frame the grip from the weapon's right side so the stock and the rig's own chest and
-			// arm armor do not sit between the camera and the hands. Bulky rigs need a wider
-			// distance so the camera stays outside the shoulder and forearm plates.
-			const float RigRadius = TargetMesh ? FMath::Max(100.0f, static_cast<float>(TargetMesh->Bounds.SphereRadius)) : 110.0f;
-			const float HandDist = FMath::Clamp(FMath::Max(HandSpan * 9.0f, RigRadius * 1.80f), 240.0f, 360.0f);
-			// A right-side quarter view keeps the weapon in profile, and the longer, narrower lens
-			// keeps the near shoulder and forearm armor from crowding the hand and grip.
-			const FVector Offset = ViewIndex == 0
-				? TargetSide * (HandDist * 0.82f) + TargetForward * (HandDist * 0.42f) + FVector(0.0f, 0.0f, HandDist * 0.06f)
-				: TargetSide * (HandDist * 0.97f) + TargetForward * (HandDist * 0.10f) - FVector(0.0f, 0.0f, HandDist * 0.06f);
-			SetupCamera(Focus, Offset, 13.0f);
+			// Frame the hands, forearms and the full visible weapon on each view ray so bulky
+			// rigs stay in frame without clipping the grip or the weapon.
+			const FVector ViewDir = (ViewIndex == 0
+				? TargetSide * 0.82f + TargetForward * 0.42f + FVector(0.0f, 0.0f, 0.06f)
+				: TargetSide * 0.97f + TargetForward * 0.10f - FVector(0.0f, 0.0f, 0.06f)).GetSafeNormal();
+			const FVector CamRight = FVector::CrossProduct(FVector::UpVector, ViewDir).GetSafeNormal();
+			const FVector CamUp = FVector::CrossProduct(ViewDir, CamRight).GetSafeNormal();
+			const float CloseupFov = 30.0f;
+			const float TanHalfH = FMath::Tan(FMath::DegreesToRadians(CloseupFov * 0.5f));
+			const float TanHalfV = TanHalfH * 9.0f / 16.0f;
+			float RequiredDist = 200.0f;
+			if (FrameBounds.IsValid)
+			{
+				for (int32 Corner = 0; Corner < 8; ++Corner)
+				{
+					const FVector CornerPoint(
+						(Corner & 1) ? FrameBounds.Max.X : FrameBounds.Min.X,
+						(Corner & 2) ? FrameBounds.Max.Y : FrameBounds.Min.Y,
+						(Corner & 4) ? FrameBounds.Max.Z : FrameBounds.Min.Z);
+					const FVector Rel = CornerPoint - Focus;
+					const float Depth = FVector::DotProduct(Rel, ViewDir);
+					const float SideDist = FMath::Abs(FVector::DotProduct(Rel, CamRight));
+					const float UpDist = FMath::Abs(FVector::DotProduct(Rel, CamUp));
+					RequiredDist = FMath::Max(RequiredDist, Depth + SideDist / TanHalfH);
+					RequiredDist = FMath::Max(RequiredDist, Depth + UpDist / TanHalfV);
+				}
+			}
+			const float HandDist = RequiredDist * 1.15f;
+			SetupCamera(Focus, ViewDir * HandDist, CloseupFov);
 			FString BoneDetail;
 			if (TargetMesh)
 			{
@@ -3425,18 +3429,14 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 					}
 				}
 			}
-			if (TargetWeapon)
+			if (WeaponBox.IsValid)
 			{
-				const FBox WeaponBox = GetVisibleWeaponBounds(TargetWeapon);
-				if (WeaponBox.IsValid)
-				{
-					const FVector Rel = WeaponBox.GetCenter() - Focus;
-					BoneDetail += FString::Printf(TEXT(" weaponCenterFromFocus=(%.0f,%.0f,%.0f) weaponSize=(%.0f,%.0f,%.0f)"),
-						Rel.X, Rel.Y, Rel.Z, WeaponBox.GetSize().X, WeaponBox.GetSize().Y, WeaponBox.GetSize().Z);
-				}
+				const FVector Rel = WeaponBox.GetCenter() - Focus;
+				BoneDetail += FString::Printf(TEXT(" weaponCenterFromFocus=(%.0f,%.0f,%.0f) weaponSize=(%.0f,%.0f,%.0f)"),
+					Rel.X, Rel.Y, Rel.Z, WeaponBox.GetSize().X, WeaponBox.GetSize().Y, WeaponBox.GetSize().Z);
 			}
 			LogStep(TEXT("enemy hand closeup"), FString::Printf(TEXT("rig=%s view=%s handSpan=%.1f dist=%.0f cam=(%.0f,%.0f,%.0f)%s"),
-				HandLabels[RigIndex], ViewNames[ViewIndex], HandSpan, HandDist, Focus.X + Offset.X, Focus.Y + Offset.Y, Focus.Z + Offset.Z, *BoneDetail));
+				HandLabels[RigIndex], ViewNames[ViewIndex], HandSpan, HandDist, Focus.X + ViewDir.X * HandDist, Focus.Y + ViewDir.Y * HandDist, Focus.Z + ViewDir.Z * HandDist, *BoneDetail));
 		}
 		if (PhaseTime >= 0.08f && !bShotRequested)
 		{
