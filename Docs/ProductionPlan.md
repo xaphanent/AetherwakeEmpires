@@ -1407,7 +1407,7 @@ the presses or the spawn check. The spawn and full-health check requires 10
 spawned enemies, 10 of 10 archetypes, the Boss, a live Marine and full Marine health
 (`spawned=10 presses=10 archetypes=10/10 boss=1 marineAlive=1 marineHealth=200`). The
 delayed-damage check proves the Marine takes damage only after the 2.5 s first-shot delay
-(`delay=2.52 s spawnHealth=200 health=140 damage=60 marineAlive=1`), and the normal-hit
+(`delay=2.52 s spawnHealth=200 health=128 damage=72 marineAlive=1`), and the normal-hit
 check proves the damage is at least 5 normal hits of 12 after armor (`smallestHit=12
 hitsAtLeast=5.0 armorResist=0.20`).
 The test waits 0.5 s for the last spawn, and no damage aid runs during the spawn sequence
