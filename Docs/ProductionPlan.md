@@ -1151,7 +1151,7 @@ the stock rear face in the clips and 10.4 cm in the current hold, and the MiniBo
 hand is 23.6-37.1 cm ahead in the clips and 23.6 cm in the hold and station frames. The
 latest hold reruns are **PASS (165 checks, 0 failed)** on Light, Medium and Heavy; the
 latest station reruns are **PASS (24 checks, 0 failed)** for normal station play and
-**PASS (45 checks, 0 failed)** for the enemy spawn pass (10 of 10 spawned, Boss spawned,
+**PASS (49 checks, 0 failed)** for the enemy spawn pass (10 of 10 spawned, Boss spawned,
 20 of 20 frames saved, near-cover burst and killed-burst refill checks passed; details in
 the station note below). The clip and hold reruns
 refreshed the Boss frames:
@@ -1401,7 +1401,7 @@ weapon hold, closed finger grip and shared skeleton steps ran again on
 `AS_Walk_Forward_While_Shooting_inplace`).
 
 Enemy hand check (`Scripts/run_station_hand_check.ps1 -Enemies`,
-`Saved/StationEnemyHandReport.txt`, latest 12-28 windowed rerun): **PASS (45 checks, 0
+`Saved/StationEnemyHandReport.txt`, latest 12-28 windowed rerun): **PASS (49 checks, 0
 failed)**. Cause of the earlier failure: each T press spawned an armed enemy 350 cm ahead
 with a clear line to the Marine, and the nine enemies spawned before the tenth press fired
 immediately (15 damage every 0.45 s), so the Marine died before press 10. The dead
@@ -1454,7 +1454,7 @@ at a fixed clip time (0.5 s) before measuring and taking frames, so the gap does
 on the animation frame at capture time. History: earlier runs with no spawn delay failed
 (27 checks, 1 failed; 9 of 10 spawned, 9 of 10 archetypes, no Boss, `marineAlive=0`).
 The normal station hand check (`Saved/StationHandReport.txt`) is **PASS (24 checks, 0
-failed)**, separate from the 45-check enemy pass and its 20 of 20 frames above. The hand
+failed)**, separate from the 49-check enemy pass and its 20 of 20 frames above. The hand
 frames (`StationEnemyHand_*.png`) show the left hand palm up under the fore-end with the
 fingers along the barrel on the Trooper, Raider and Heavy; in the earlier 0.495 station
 run the Boss right hand wrapped the dark trigger grip, and the right hand stayed on the
