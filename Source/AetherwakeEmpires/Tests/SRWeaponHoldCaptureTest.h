@@ -278,8 +278,6 @@ protected:
 	FSampleRange TallRightCurl;
 	int32 TallLeanAmmoBefore = 0;
 	int32 TallLeanAttempts = 0;
-	bool bForceLeanRetry = false;
-	bool bForcedLeanDropThisCase = false;
 	bool bIdlePoseOk = false;
 	bool bWalkBodySeen = false;
 	bool bRunBodySeen = false;
