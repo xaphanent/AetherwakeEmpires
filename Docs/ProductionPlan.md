@@ -1149,8 +1149,9 @@ the stock rear face in the clips and 10.4 cm in the current hold, and the MiniBo
 hand is 23.6-37.1 cm ahead in the clips and 23.6 cm in the hold and station frames. The
 latest hold reruns are **PASS (161 checks, 0 failed)** on Light, Medium and Heavy; the
 latest station reruns are **PASS (24 checks, 0 failed)** for normal station play and
-**PASS (38 checks, 0 failed)** for the enemy spawn pass (10 of 10 spawned, Boss spawned;
-details in the station note below). The clip and hold reruns refreshed the Boss frames:
+**PASS (38 checks, 0 failed)** for the enemy spawn pass (10 of 10 spawned, Boss spawned,
+20 of 20 frames saved; details in the station note below). The clip and hold reruns
+refreshed the Boss frames:
 `WeaponClip_EnemyBoss_*.png` (five clips), `EnemyHold_AlienRobot_Boss.png` / `_Side.png`
 and `EnemyHands_AlienRobot_Boss_Front.png` / `_Side.png`. The latest station enemy run
 also saved the Boss frames `StationEnemyHand_AlienRobot_Boss_Front.png` and `_Side.png`.
@@ -1423,7 +1424,7 @@ at a fixed clip time (0.5 s) before measuring and taking frames, so the gap does
 on the animation frame at capture time. History: earlier runs with no spawn delay failed
 (27 checks, 1 failed; 9 of 10 spawned, 9 of 10 archetypes, no Boss, `marineAlive=0`).
 The normal station hand check (`Saved/StationHandReport.txt`) is **PASS (24 checks, 0
-failed)**. The hand
+failed)**, separate from the 38-check enemy pass and its 20 of 20 frames above. The hand
 frames (`StationEnemyHand_*.png`) show the left hand palm up under the fore-end with the
 fingers along the barrel on the Trooper, Raider and Heavy; in the earlier 0.495 station
 run the Boss right hand wrapped the dark trigger grip, and the right hand stayed on the
