@@ -1392,20 +1392,23 @@ weapon hold, closed finger grip and shared skeleton steps ran again on
 `AS_Walk_Forward_While_Shooting_inplace`).
 
 Enemy hand check (`Scripts/run_station_hand_check.ps1 -Enemies`,
-`Saved/StationEnemyHandReport.txt`, latest 12-27 windowed rerun): **PASS (35 checks, 0
+`Saved/StationEnemyHandReport.txt`, latest 12-27 windowed rerun): **PASS (38 checks, 0
 failed)**. Cause of the earlier failure: each T press spawned an armed enemy 350 cm ahead
 with a clear line to the Marine, and the nine enemies spawned before the tenth press fired
 immediately (15 damage every 0.45 s), so the Marine died before press 10. The dead
-Marine's `Input_SpawnEnemy` returns early, so the Boss did not spawn. Fix in the spawn
-sequence: the Marine stays damageable, and the ten T presses run back to back at the
-normal key pace (0.03 s release, 0.07 s between presses: 1.8 s for the ten presses). Each
-T-spawned enemy waits 2.5 s before its first shot (`DelayAttack(2.5f)`), so all ten
-enemies spawn and the Boss appears before any enemy fires. The check still requires 10
-spawned enemies, 10 of 10 archetypes, the Boss and a live Marine (`spawned=10 presses=10
-archetypes=10/10 boss=1 marineAlive=1 marineHealth=200`). The test waits 0.5 s for the last
-spawn, and no damage aid runs during the spawn sequence or the spawn check. The capture aid
-(undamaged spawned enemies) still starts after the spawn check, for the hand frames: the
-run saved 20 of 20 frames for the 10 spawned enemies.
+Marine's `Input_SpawnEnemy` returns early, so the Boss did not spawn. Fix: normal T-key
+spawn behavior is unchanged. In the station enemy check setup, the Marine stays damageable,
+and the ten T presses run back to back at the normal key pace (0.03 s release, 0.07 s
+between presses: 1.8 s for the ten presses). Each T-spawned enemy waits 2.5 s before its
+first shot (`DelayAttack(2.5f)`, held by the check while the presses run), so all ten
+enemies spawn and the Boss appears before any enemy fires. The spawn check requires 10
+spawned enemies, 10 of 10 archetypes, the Boss, a live Marine and full Marine health
+(`spawned=10 presses=10 archetypes=10/10 boss=1 marineAlive=1 marineHealth=200`). The
+check also proves the Marine takes normal damage after the delay (`delay=2.64 s
+spawnHealth=200 health=140 damage=60 marineAlive=1`, at least 5 hits of 12 after armor).
+The test waits 0.5 s for the last spawn, and no damage aid runs during the spawn sequence
+or the spawn check. The capture aid (spawned enemies hold fire) starts after the damage
+check, for the hand frames: the run saved 20 of 20 frames for the 10 spawned enemies.
 MiniBoss station checks passed (front torso gap +13.7 cm / shoulder/arm +13.1 cm; side
 +13.7 cm / +13.1 cm; hand contact `rightBehindStock=-23.6 cm` on both views,
 `leftBehindStock=-28.3 cm` both views). Boss station checks passed (front torso gap
