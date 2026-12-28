@@ -111,6 +111,7 @@ protected:
 		TallSettle,
 		TallShotWait,
 		TallLeanOut,
+		TallLeanRetry,
 		TallLeanShotWait,
 		ExitTallWait,
 		FallbackLight,
@@ -140,6 +141,8 @@ protected:
 	void ProcessTapReleases();
 	void PrepareMarineAt(const FVector& Location, float YawDegrees);
 	APlayerController* GetPC() const;
+	/** Hide the canvas HUD and crosshair for the hand closeup frames; restore on exit. */
+	void SetHandCloseupHudHidden(bool bHide);
 	ASRCoverActor* FindCoverByLabel(const FString& Fragment) const;
 	void SetupCamera(const FVector& Focus, const FVector& Offset, float Fov);
 	void UpdateCamera();
@@ -243,6 +246,12 @@ protected:
 	bool bWalkHandSampled = false;
 	bool bRunHandSampled = false;
 	bool bWalkArmChecked = false;
+	/** Fresh ticks and time with the idle pose active before the idle hold is sampled. */
+	int32 IdleHoldTicks = 0;
+	float IdleHoldStateTime = 0.0f;
+	/** Fresh ticks and time with the sprint pose active before the sprint hold is sampled. */
+	int32 SprintHoldTicks = 0;
+	float SprintHoldStateTime = 0.0f;
 	float SprintMinAimDot = 1.0f;
 	float SprintMaxAbsPitch = 0.0f;
 	bool bLocomotionAimSampled = false;
@@ -268,6 +277,12 @@ protected:
 	FSampleRange TallLeftCurl;
 	FSampleRange TallRightCurl;
 	int32 TallLeanAmmoBefore = 0;
+	int32 TallLeanAttempts = 0;
+	bool bForceLeanRetry = false;
+	bool bForcedLeanDropThisCase = false;
+	bool bLeanRetryRecovered = false;
+	int32 ForcedLeanDrops = 0;
+	int32 LeanRetriesRecovered = 0;
 	bool bIdlePoseOk = false;
 	bool bWalkBodySeen = false;
 	bool bRunBodySeen = false;
@@ -279,6 +294,8 @@ protected:
 	bool bMarinePawnTraceIgnored = false;
 	int32 EnemyCloseupIndex = 0;
 	int32 EnemyHandCloseupIndex = 0;
+	bool bHandCloseupHudWasShown = false;
+	bool bHandCloseupHudHidden = false;
 	FVector EnemyTowardCamera = FVector::ZeroVector;
 	FVector EnemyLineupFocus = FVector::ZeroVector;
 	TArray<FVector> RiggedEnemyBoneStarts;

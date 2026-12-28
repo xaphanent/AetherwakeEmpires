@@ -28,6 +28,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
+#include "GameFramework/HUD.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
@@ -58,6 +59,8 @@
 #include "AetherwakeEmpires.h"
 #include "UnrealClient.h"
 
+static constexpr int32 MaxTallLeanAttempts = 2;
+
 ASRWeaponHoldCaptureTest::ASRWeaponHoldCaptureTest()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -71,8 +74,10 @@ void ASRWeaponHoldCaptureTest::BeginPlay()
 	// Headless mode (-SRWeaponHoldHeadless, or no renderer at all): the checks run without
 	// screenshots. Screenshot requests never finish with the null RHI, so they are skipped.
 	bHeadless = FParse::Param(FCommandLine::Get(), TEXT("SRWeaponHoldHeadless")) || !FApp::CanEverRender();
-	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[WeaponHoldCapture] starting live held-weapon pose capture%s."),
-		bHeadless ? TEXT(" (headless, screenshots skipped)") : TEXT(""));
+	bForceLeanRetry = FParse::Param(FCommandLine::Get(), TEXT("SRWeaponHoldForceLeanRetry"));
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[WeaponHoldCapture] starting live held-weapon pose capture%s%s."),
+		bHeadless ? TEXT(" (headless, screenshots skipped)") : TEXT(""),
+		bForceLeanRetry ? TEXT(" (forced first tall-cover lean drop for retry check)") : TEXT(""));
 }
 
 void ASRWeaponHoldCaptureTest::BeginPhase(EPhase NewPhase, float Duration, bool bResetBodyPose)
@@ -138,7 +143,7 @@ bool ASRWeaponHoldCaptureTest::UsesCoverCamera() const
 		|| Phase == EPhase::ExitHighWait || Phase == EPhase::LowApproach || Phase == EPhase::LowSettle
 		|| Phase == EPhase::LowShotWait || Phase == EPhase::ExitLowWait
 		|| Phase == EPhase::TallApproach || Phase == EPhase::TallSettle || Phase == EPhase::TallShotWait
-		|| Phase == EPhase::TallLeanOut || Phase == EPhase::TallLeanShotWait || Phase == EPhase::ExitTallWait;
+		|| Phase == EPhase::TallLeanOut || Phase == EPhase::TallLeanRetry || Phase == EPhase::TallLeanShotWait || Phase == EPhase::ExitTallWait;
 }
 
 void ASRWeaponHoldCaptureTest::UpdateCamera()
@@ -179,7 +184,7 @@ void ASRWeaponHoldCaptureTest::UpdateCamera()
 	const bool bRimCameraPhase = Phase == EPhase::HighApproach || Phase == EPhase::HighSettle
 		|| Phase == EPhase::HighShotWait || Phase == EPhase::ExitHighWait
 		|| Phase == EPhase::TallApproach || Phase == EPhase::TallSettle
-		|| Phase == EPhase::TallShotWait || Phase == EPhase::TallLeanOut
+		|| Phase == EPhase::TallShotWait || Phase == EPhase::TallLeanOut || Phase == EPhase::TallLeanRetry
 		|| Phase == EPhase::TallLeanShotWait || Phase == EPhase::ExitTallWait;
 	const FVector Focus = Marine->GetActorLocation() + FVector(0.0f, 0.0f, bRimCameraPhase ? 14.0f : -4.0f);
 	// Keep the wall camera near the rim height. From higher up the low-ready weapon projects
@@ -1697,6 +1702,30 @@ APlayerController* ASRWeaponHoldCaptureTest::GetPC() const
 	return Marine.IsValid() ? Cast<APlayerController>(Marine->GetController()) : nullptr;
 }
 
+void ASRWeaponHoldCaptureTest::SetHandCloseupHudHidden(bool bHide)
+{
+	APlayerController* PC = GetPC();
+	AHUD* Hud = PC ? PC->GetHUD() : nullptr;
+	if (bHide)
+	{
+		if (Hud && !bHandCloseupHudHidden)
+		{
+			bHandCloseupHudWasShown = Hud->bShowHUD != 0;
+			bHandCloseupHudHidden = true;
+		}
+		if (Hud && bHandCloseupHudHidden)
+		{
+			Hud->bShowHUD = false;
+		}
+		return;
+	}
+	if (bHandCloseupHudHidden && Hud)
+	{
+		Hud->bShowHUD = bHandCloseupHudWasShown;
+	}
+	bHandCloseupHudHidden = false;
+}
+
 ASRCoverActor* ASRWeaponHoldCaptureTest::FindCoverByLabel(const FString& Fragment) const
 {
 	UWorld* World = GetWorld();
@@ -1778,6 +1807,10 @@ void ASRWeaponHoldCaptureTest::StartWeaponCase()
 	bWalkHandSampled = false;
 	bRunHandSampled = false;
 	bWalkArmChecked = false;
+	IdleHoldTicks = 0;
+	IdleHoldStateTime = 0.0f;
+	SprintHoldTicks = 0;
+	SprintHoldStateTime = 0.0f;
 	BeginPhase(EPhase::IdleSettle, 0.65f);
 }
 
@@ -2005,6 +2038,20 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	const bool bWalkSettled = LocomotionWalkTicks > 2 && LocomotionWalkStateTime >= 0.12f;
 	const bool bRunSettled = LocomotionRunTicks >= 2 && LocomotionRunStateTime >= 0.12f;
 
+	// Idle and Sprint reference holds wait for the same settled window as Walk and Run:
+	// fresh ticks plus 0.12 s once the target pose is active, so a slow frame or a blend
+	// does not leave the arm hold mid-transition when it is measured and captured.
+	const bool bIdleHoldTick = Phase == EPhase::IdleSettle && CurrentWeapon && Anim && Marine.IsValid()
+		&& Anim->GetCurrentPose() == ESRWeaponHeldPose::Idle && IsBodyStateActive(TEXT("Idle"));
+	IdleHoldTicks = bIdleHoldTick ? IdleHoldTicks + 1 : 0;
+	IdleHoldStateTime = IdleHoldTicks > 1 ? IdleHoldStateTime + DeltaSeconds : 0.0f;
+	const bool bIdleHoldSettled = IdleHoldTicks > 2 && IdleHoldStateTime >= 0.12f;
+	const bool bSprintHoldTick = Phase == EPhase::SprintMove && CurrentWeapon && Anim && Marine.IsValid()
+		&& Anim->GetCurrentPose() == ESRWeaponHeldPose::LocomotionSprint && IsBodyStateActive(TEXT("Sprint"));
+	SprintHoldTicks = bSprintHoldTick ? SprintHoldTicks + 1 : 0;
+	SprintHoldStateTime = SprintHoldTicks > 1 ? SprintHoldStateTime + DeltaSeconds : 0.0f;
+	const bool bSprintHoldSettled = SprintHoldTicks > 2 && SprintHoldStateTime >= 0.12f;
+
 	if (CurrentWeapon && Anim)
 	{
 		const ESRWeaponHeldPose Pose = Anim->GetCurrentPose();
@@ -2134,7 +2181,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	{
 	case EPhase::IdleSettle:
 	{
-		if (PhaseTime < PhaseDuration)
+		if (PhaseTime < PhaseDuration || !bIdleHoldSettled)
 		{
 			break;
 		}
@@ -2383,7 +2430,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		// Take the sprint frame once the sprint pose shows, then finish the checks in the
 		// shot wait while the sprint keys stay held.
 		const bool bSprintPoseShown = Anim && Anim->GetCurrentPose() == ESRWeaponHeldPose::LocomotionSprint;
-		if (PhaseTime >= PhaseDuration && (bSprintPoseShown || PhaseTime >= 0.6f))
+		if (PhaseTime >= PhaseDuration && ((bSprintPoseShown && bSprintHoldSettled) || PhaseTime >= 1.0f))
 		{
 			BeginPhase(EPhase::SprintShotWait, 0.25f, false);
 			RequestShot(FString::Printf(TEXT("WeaponHold_%s_%s_Sprint.png"), *ArmorTag, *FamilyName));
@@ -2778,26 +2825,76 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		// Lean out past the wall edge with the real keys a player uses: aim (RMB) and strafe
 		// right (D). The shot is blocked at rest above; the next phases check it fires here.
 		TallLeanAmmoBefore = CurrentWeapon ? CurrentWeapon->GetCurrentAmmo() : 0;
+		TallLeanAttempts = 1;
+		bForcedLeanDropThisCase = false;
+		bLeanRetryRecovered = false;
 		SetKey(EKeys::RightMouseButton, true);
 		HoldMove(EKeys::D);
-		LogStep(TEXT("lean out tall cover"), FString::Printf(TEXT("family=%s keys=RMB+D"), *FamilyName));
+		LogStep(TEXT("lean out tall cover"), FString::Printf(TEXT("family=%s keys=RMB+D attempt=%d/%d"),
+			*FamilyName, TallLeanAttempts, MaxTallLeanAttempts));
 		BeginPhase(EPhase::TallLeanOut, 0.8f, false);
 		break;
 	}
 
 	case EPhase::TallLeanOut:
 	{
+		if (bForceLeanRetry && TallLeanAttempts == 1 && !bForcedLeanDropThisCase)
+		{
+			bForcedLeanDropThisCase = true;
+			++ForcedLeanDrops;
+			SetKey(EKeys::RightMouseButton, false);
+			HoldMove(FKey());
+			LogStep(TEXT("forced lean drop"), FString::Printf(TEXT("family=%s attempt=%d/%d action=release RMB+D to force the first tall-cover lean attempt to fail"),
+				*FamilyName, TallLeanAttempts, MaxTallLeanAttempts));
+			break;
+		}
 		if (PhaseTime < PhaseDuration)
 		{
 			break;
 		}
 		const float Lean = Cover ? Cover->GetLeanAmount() : 0.0f;
-		LogStep(TEXT("lean out tall cover held"), FString::Printf(TEXT("family=%s aim=%d lean=%.2f blocked=%d  %s"),
-			*FamilyName, Marine->IsAiming() ? 1 : 0, Lean, Marine->IsTallCoverFiringBlocked() ? 1 : 0,
-			*SamplePoseDetail(TEXT("leaning"))));
+		const bool bAiming = Marine->IsAiming();
+		const bool bLeaningOut = bAiming && FMath::Abs(Lean) >= 0.6f;
+		if (!bLeaningOut && TallLeanAttempts < MaxTallLeanAttempts)
+		{
+			++TallLeanAttempts;
+			LogStep(TEXT("lean out tall cover retry"), FString::Printf(
+				TEXT("family=%s attempt=%d/%d aim=%d lean=%.2f blocked=%d action=release RMB+D, wait, press RMB+D again"),
+				*FamilyName, TallLeanAttempts, MaxTallLeanAttempts, bAiming ? 1 : 0, Lean,
+				Marine->IsTallCoverFiringBlocked() ? 1 : 0));
+			SetKey(EKeys::RightMouseButton, false);
+			HoldMove(FKey());
+			BeginPhase(EPhase::TallLeanRetry, 0.12f, false);
+			break;
+		}
+		if (TallLeanAttempts > 1 && !bLeanRetryRecovered)
+		{
+			bLeanRetryRecovered = true;
+			if (bForceLeanRetry)
+			{
+				++LeanRetriesRecovered;
+			}
+		}
+		LogStep(TEXT("lean out tall cover held"), FString::Printf(TEXT("family=%s aim=%d lean=%.2f blocked=%d attempt=%d/%d  %s"),
+			*FamilyName, bAiming ? 1 : 0, Lean, Marine->IsTallCoverFiringBlocked() ? 1 : 0,
+			TallLeanAttempts, MaxTallLeanAttempts, *SamplePoseDetail(TEXT("leaning"))));
 		// Fire with the real trigger key while the lean keys stay held.
 		TapKey(EKeys::LeftMouseButton);
 		BeginPhase(EPhase::TallLeanShotWait, 0.35f, false);
+		break;
+	}
+
+	case EPhase::TallLeanRetry:
+	{
+		if (PhaseTime < PhaseDuration)
+		{
+			break;
+		}
+		SetKey(EKeys::RightMouseButton, true);
+		HoldMove(EKeys::D);
+		LogStep(TEXT("lean out tall cover retry keys"), FString::Printf(TEXT("family=%s keys=RMB+D attempt=%d/%d"),
+			*FamilyName, TallLeanAttempts, MaxTallLeanAttempts));
+		BeginPhase(EPhase::TallLeanOut, 0.8f, false);
 		break;
 	}
 
@@ -2827,6 +2924,15 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				Anim ? *Anim->GetCurrentPoseName() : TEXT("none"),
 				WallCover.IsValid() ? *WallCover->GetActorNameOrLabel() : TEXT("none"),
 				*WeaponMountDetail(CurrentWeapon, Anim)));
+		if (bForceLeanRetry)
+		{
+			const bool bRetryOk = bForcedLeanDropThisCase && TallLeanAttempts == MaxTallLeanAttempts && bLeanRetryRecovered;
+			Check(bRetryOk && bStillInTallCover && bLeaningOut && bFireAllowed && bFired,
+				FString::Printf(TEXT("%s tall cover lean retry recovers after a forced lean drop"), *FamilyName),
+				FString::Printf(TEXT("forced=%d attempts=%d/%d retryRecovered=%d aim=%d lean=%.2f blocked=%d fired=%d ammo=%d/%d"),
+					bForcedLeanDropThisCase ? 1 : 0, TallLeanAttempts, MaxTallLeanAttempts, bLeanRetryRecovered ? 1 : 0,
+					bAiming ? 1 : 0, Lean, bFireAllowed ? 0 : 1, bFired ? 1 : 0, AmmoNow, TallLeanAmmoBefore));
+		}
 		SetKey(EKeys::RightMouseButton, false);
 		HoldMove(FKey());
 		if (Cover)
@@ -3220,6 +3326,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		static_assert(UE_ARRAY_COUNT(HandFiles) == HandRigCount, "One hand closeup file pair per rig");
 		if (EnemyHandCloseupIndex >= HandRigCount * HandViewCount)
 		{
+			SetHandCloseupHudHidden(false);
 			BeginPhase(EPhase::EnemyCloseups, 1.4f, false);
 			break;
 		}
@@ -3232,6 +3339,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		if (!bPhaseActed)
 		{
 			bPhaseActed = true;
+			SetHandCloseupHudHidden(true);
 			if (!Target)
 			{
 				Check(false, FString::Printf(TEXT("%s hand %s closeup shows AS_Combat_Stance fingers closed on the weapon"),
@@ -3267,19 +3375,24 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			{
 				const FVector RightGrip = GripCentre(TEXT("r"));
 				const FVector LeftGrip = TargetMesh->GetBoneIndex(FName(TEXT("hand_l"))) != INDEX_NONE ? GripCentre(TEXT("l")) : RightGrip;
-				Focus = (RightGrip + LeftGrip) * 0.5f;
+				// Weight the focus toward the right-hand trigger grip so bulky rigs put the
+				// grip closer to the centre and the left shoulder/arm armor toward the edge.
+				Focus = FMath::Lerp(RightGrip, LeftGrip, 0.35f);
 				HandSpan = FMath::Max(8.0f, static_cast<float>(FVector::Dist(RightGrip, LeftGrip)));
 			}
 			const FVector TargetForward = Target->GetActorForwardVector();
 			const FVector TargetSide = Target->GetActorRightVector();
-			// Frame just the hands: distance follows the hand span. Both views look up from steeply
-			// below, because the weapon receiver above the fists and the arm plates at the sides
-			// block a level or high shot on the rigs with the bulkiest armor.
-			const float HandDist = FMath::Clamp(HandSpan * 9.0f, 130.0f, 260.0f);
+			// Frame the grip from the weapon's right side so the stock and the rig's own chest and
+			// arm armor do not sit between the camera and the hands. Bulky rigs need a wider
+			// distance so the camera stays outside the shoulder and forearm plates.
+			const float RigRadius = TargetMesh ? FMath::Max(100.0f, static_cast<float>(TargetMesh->Bounds.SphereRadius)) : 110.0f;
+			const float HandDist = FMath::Clamp(FMath::Max(HandSpan * 9.0f, RigRadius * 1.80f), 240.0f, 360.0f);
+			// A right-side quarter view keeps the weapon in profile, and the longer, narrower lens
+			// keeps the near shoulder and forearm armor from crowding the hand and grip.
 			const FVector Offset = ViewIndex == 0
-				? TargetForward * (HandDist * 0.52f) + TargetSide * (HandDist * 0.18f) + FVector(0.0f, 0.0f, -HandDist * 0.80f)
-				: TargetSide * (HandDist * 0.60f) + TargetForward * (HandDist * 0.25f) + FVector(0.0f, 0.0f, -HandDist * 0.74f);
-			SetupCamera(Focus, Offset, 30.0f);
+				? TargetSide * (HandDist * 0.82f) + TargetForward * (HandDist * 0.42f) + FVector(0.0f, 0.0f, HandDist * 0.06f)
+				: TargetSide * (HandDist * 0.97f) + TargetForward * (HandDist * 0.10f) - FVector(0.0f, 0.0f, HandDist * 0.06f);
+			SetupCamera(Focus, Offset, 13.0f);
 			FString BoneDetail;
 			if (TargetMesh)
 			{
@@ -3863,6 +3976,7 @@ void ASRWeaponHoldCaptureTest::Finish()
 	}
 	bFinished = true;
 	ReleaseAllInput();
+	SetHandCloseupHudHidden(false);
 	if (bMarinePawnTraceIgnored && Marine.IsValid() && Marine->GetCapsuleComponent())
 	{
 		Marine->GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
