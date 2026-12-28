@@ -16,12 +16,9 @@
 # Light uses preset light_recon, Medium uses line_marine and Heavy uses siege_breaker.
 # Use -Tiers to limit the presets, for example -Tiers Medium,Heavy. Add -Headless to run the
 # same checks with no window and no screenshot requests.
-# Add -ForceIdleFail to force the idle settle gate and idle pose check to fail quickly;
-# the run stops after the failed idle check.
 param(
     [string]$Tiers = "Light,Medium,Heavy",
-    [switch]$Headless,
-    [switch]$ForceIdleFail
+    [switch]$Headless
 )
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $Cmd = "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
@@ -79,9 +76,6 @@ foreach ($Preset in $Presets) {
     )
     if ($Headless) {
         $CaptureArgs += "-SRWeaponHoldHeadless"
-    }
-    if ($ForceIdleFail) {
-        $CaptureArgs += "-SRWeaponHoldForceIdleFail"
     }
     & $Cmd @CaptureArgs
     $RunExit = $LASTEXITCODE
