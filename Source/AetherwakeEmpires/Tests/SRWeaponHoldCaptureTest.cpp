@@ -87,8 +87,10 @@ void ASRWeaponHoldCaptureTest::BeginPlay()
 	// Headless mode (-SRWeaponHoldHeadless, or no renderer at all): the checks run without
 	// screenshots. Screenshot requests never finish with the null RHI, so they are skipped.
 	bHeadless = FParse::Param(FCommandLine::Get(), TEXT("SRWeaponHoldHeadless")) || !FApp::CanEverRender();
-	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[WeaponHoldCapture] starting live held-weapon pose capture%s."),
-		bHeadless ? TEXT(" (headless, screenshots skipped)") : TEXT(""));
+	bForceIdleFail = FParse::Param(FCommandLine::Get(), TEXT("SRWeaponHoldForceIdleFail"));
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[WeaponHoldCapture] starting live held-weapon pose capture%s%s."),
+		bHeadless ? TEXT(" (headless, screenshots skipped)") : TEXT(""),
+		bForceIdleFail ? TEXT(" (forced idle hold failure for bounded failure check)") : TEXT(""));
 }
 
 void ASRWeaponHoldCaptureTest::BeginPhase(EPhase NewPhase, float Duration, bool bResetBodyPose)
@@ -2059,7 +2061,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	// longer so the arm pose finishes blending before the frame and check run.
 	const bool bReferenceHoldFamily = HasReferenceHold(Case.Family);
 	const float HoldSettleSeconds = bReferenceHoldFamily ? ReferenceHoldSettleSeconds : 0.12f;
-	const bool bIdleHoldTick = Phase == EPhase::IdleSettle && CurrentWeapon && Anim && Marine.IsValid()
+	const bool bIdleHoldTick = !bForceIdleFail && Phase == EPhase::IdleSettle && CurrentWeapon && Anim && Marine.IsValid()
 		&& Anim->GetCurrentPose() == ESRWeaponHeldPose::Idle && IsBodyStateActive(TEXT("Idle"));
 	IdleHoldTicks = bIdleHoldTick ? IdleHoldTicks + 1 : 0;
 	IdleHoldStateTime = IdleHoldTicks > 1 ? IdleHoldStateTime + DeltaSeconds : 0.0f;
@@ -2260,14 +2262,20 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		}
 		const ESRWeaponHeldPose Expected = ESRWeaponHeldPose::Idle;
 		const FString ExpectedName = SRWeaponCatalog::GetPoseName(Expected, Case.Family);
-		bIdlePoseOk = CurrentWeapon && Anim && Anim->GetCurrentPose() == Expected
+		bIdlePoseOk = !bForceIdleFail && CurrentWeapon && Anim && Anim->GetCurrentPose() == Expected
 			&& Anim->GetCurrentPoseName() == ExpectedName;
 		const bool bIdleBodyOk = IsBodyStateActive(TEXT("Idle"));
 		const float IdlePoseDelta = bBodyPoseSampled ? FVector::Dist(BodyPoseStart, BodyBoneSignature()) : 0.0f;
 		Check(bIdlePoseOk, FString::Printf(TEXT("%s idle hold pose is active"), *FamilyName),
-			FString::Printf(TEXT("pose=%s expected=%s body=%s idleHoldTicks=%d idleHoldTime=%.3f idleCheckTicks=%d idleCheckTime=%.3f"),
+			FString::Printf(TEXT("pose=%s expected=%s body=%s idleHoldTicks=%d idleHoldTime=%.3f idleCheckTicks=%d idleCheckTime=%.3f forcedFail=%d"),
 				Anim ? *Anim->GetCurrentPoseName() : TEXT("none"), *ExpectedName, *BodyAnimationDetail(TEXT("Idle")),
-				IdleHoldTicks, IdleHoldStateTime, IdleCheckTicks, IdleCheckStateTime));
+				IdleHoldTicks, IdleHoldStateTime, IdleCheckTicks, IdleCheckStateTime, bForceIdleFail ? 1 : 0));
+		if (bForceIdleFail)
+		{
+			LogStep(TEXT("forced idle failure"), TEXT("stopped after the forced idle hold failure"));
+			Finish();
+			return;
+		}
 		Check(bIdleBodyOk && IdlePoseDelta > 0.01f,
 			FString::Printf(TEXT("%s idle body animation plays"), *FamilyName),
 			FString::Printf(TEXT("boneDelta=%.3f %s"), IdlePoseDelta, *BodyAnimationDetail(TEXT("Idle"))));
