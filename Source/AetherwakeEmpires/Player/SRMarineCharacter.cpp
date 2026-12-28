@@ -509,7 +509,6 @@ float ASRMarineCharacter::ResolveBodyAnimationRate(const FString& State, const F
 {
 	// Mirrors the montage manifest built by Scripts/Python/import_marine_animations.py.
 	float Rate = 1.0f;
-	bool bRateScaledByGroundSpeed = false;
 	if (State == TEXT("Idle"))
 	{
 		Rate = Family == TEXT("Sniper") ? 0.9f : 1.0f;
@@ -547,8 +546,8 @@ float ASRMarineCharacter::ResolveBodyAnimationRate(const FString& State, const F
 				if (Family == TEXT("Shotgun") || Family == TEXT("Sniper")) WalkClipStride = 142.5f;
 				else if (Family == TEXT("Pistol")) WalkClipStride = 140.7f;
 			}
-			Rate = FMath::Clamp(WalkRate * WalkGroundSpeed / FMath::Max(1.0f, WalkClipStride), 0.1f, 3.0f);
-			bRateScaledByGroundSpeed = true;
+			// Already scaled to the Heavy ground speed, so keep it foot-locked.
+			return FMath::Clamp(WalkRate * WalkGroundSpeed / FMath::Max(1.0f, WalkClipStride), 0.1f, 3.0f);
 		}
 	}
 	else if (State == TEXT("Run"))
@@ -585,7 +584,7 @@ float ASRMarineCharacter::ResolveBodyAnimationRate(const FString& State, const F
 	// Slow the fixed-rate Heavy body animations a little so the armor mass reads in the
 	// movement. Crouch-walk and aimed walk already slow with LoadoutSpeedScale and stay
 	// foot-locked to their ground speed.
-	if (ArmorTier == ESRArmorTier::Heavy && !bRateScaledByGroundSpeed)
+	if (ArmorTier == ESRArmorTier::Heavy)
 	{
 		Rate *= FMath::Clamp(USRTunables::Get().HeavyAnimationRateScale, 0.1f, 2.0f);
 	}
@@ -711,7 +710,7 @@ void ASRMarineCharacter::UpdateBodyAnimation(float DeltaSeconds)
 
 void ASRMarineCharacter::ResetHeavyFootsteps()
 {
-	HeavyFootstepState.Reset();
+	HeavyFootstepClip.Reset();
 	HeavyFootstepCooldown = 0.0f;
 	for (int32 Index = 0; Index < 2; ++Index)
 	{
@@ -743,10 +742,10 @@ void ASRMarineCharacter::UpdateHeavyFootsteps(float DeltaSeconds)
 		ResetHeavyFootsteps();
 		return;
 	}
-	if (HeavyFootstepState != BodyAnimationStateName)
+	if (HeavyFootstepClip != ActiveBodyAnimationName)
 	{
 		ResetHeavyFootsteps();
-		HeavyFootstepState = BodyAnimationStateName;
+		HeavyFootstepClip = ActiveBodyAnimationName;
 	}
 
 	// Detect a landing from the foot height in mesh space: the foot rises during the swing
@@ -754,7 +753,6 @@ void ASRMarineCharacter::UpdateHeavyFootsteps(float DeltaSeconds)
 	constexpr float LiftThreshold = 3.0f;
 	constexpr float LandThreshold = 0.8f;
 	constexpr float MinStepInterval = 0.10f;
-	const FTransform MeshToWorld = MarineMesh->GetComponentTransform();
 	for (int32 Index = 0; Index < 2; ++Index)
 	{
 		const FName BoneName(Index == 0 ? TEXT("foot_l") : TEXT("foot_r"));
@@ -762,8 +760,8 @@ void ASRMarineCharacter::UpdateHeavyFootsteps(float DeltaSeconds)
 		{
 			continue;
 		}
-		const float FootZ = static_cast<float>(MeshToWorld.InverseTransformPosition(
-			MarineMesh->GetBoneLocation(BoneName, EBoneSpaces::WorldSpace)).Z);
+		const float FootZ = static_cast<float>(
+			MarineMesh->GetBoneLocation(BoneName, EBoneSpaces::ComponentSpace).Z);
 		if (!bHeavyFootSampled[Index])
 		{
 			bHeavyFootSampled[Index] = true;

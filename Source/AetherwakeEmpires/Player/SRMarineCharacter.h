@@ -628,8 +628,8 @@ protected:
 	TSet<FName> MissingBodyAnimations;
 	bool bImpactTestNetIrrelevant = false;
 
-	/** Heavy armor footstep detection state for the local player. Index 0 is the left foot, 1 the right. */
-	FString HeavyFootstepState;
+	/** Body montage the local Heavy footstep sampling belongs to. Index 0 is the left foot, 1 the right. */
+	FString HeavyFootstepClip;
 	float HeavyFootGroundZ[2] = { 0.0f, 0.0f };
 	bool bHeavyFootSwing[2] = { false, false };
 	bool bHeavyFootSampled[2] = { false, false };

@@ -296,7 +296,7 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Player")
 	int32 DefaultLoadoutPreset = 1;
 
-	/** Camera shake scale on each Heavy armor footstep while walking or running. Zero turns it off. */
+	/** Camera shake scale on each Heavy armor footstep while moving. Zero turns it off. */
 	UPROPERTY(Config, EditAnywhere, Category = "Player")
 	float HeavyFootstepShakeScale = 1.0f;
 
