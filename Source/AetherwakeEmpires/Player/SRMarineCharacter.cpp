@@ -2106,7 +2106,8 @@ void ASRMarineCharacter::Input_SpawnEnemy(const FInputActionValue& Value)
 			SpawnSequenceEnemies.Add(Enemy);
 			// Station spawn burst: hold every enemy of this burst from firing until 2.5 s after
 			// the latest T press, so the full ten-enemy set can spawn at a normal key pace
-			// before any of them shoots. Damage stays enabled; this only holds the first shot.
+			// before any of them shoots. Damage stays enabled and the Marine stays damageable;
+			// this only holds the first shot.
 			for (const TWeakObjectPtr<ASREnemyCharacter>& Entry : SpawnSequenceEnemies)
 			{
 				if (ASREnemyCharacter* BurstEnemy = Entry.Get())

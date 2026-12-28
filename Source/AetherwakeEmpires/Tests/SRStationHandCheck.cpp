@@ -669,20 +669,20 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 				FString::Printf(TEXT("delay=%.2f s spawnHealth=%.0f health=%.0f damage=%.0f marineAlive=%d"),
 					Delay, EnemySpawnHealth, Health, Damage, bMarineAlive ? 1 : 0));
 			// Normal hit damage: enemy shot damage cut by the Marine's armor resistance.
+			// All T-spawned enemies share the same difficulty attack damage.
 			const float Resist = Marine.IsValid()
 				? FMath::Clamp(Marine->GetLoadoutDamageResistance(), 0.0f, 0.95f) : 0.0f;
-			float NormalHit = 0.0f;
+			const ASREnemyCharacter* SampleEnemy = nullptr;
 			for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : Enemies)
 			{
-				if (const ASREnemyCharacter* Enemy = EnemyPtr.Get())
+				SampleEnemy = EnemyPtr.Get();
+				if (SampleEnemy)
 				{
-					const float Hit = FMath::Max(0.0f, Enemy->GetAttackDamage()) * (1.0f - Resist);
-					if (Hit > 0.0f && (NormalHit <= 0.0f || Hit < NormalHit))
-					{
-						NormalHit = Hit;
-					}
+					break;
 				}
 			}
+			const float NormalHit = SampleEnemy
+				? FMath::Max(0.0f, SampleEnemy->GetAttackDamage()) * (1.0f - Resist) : 0.0f;
 			Check(bMarineAlive && NormalHit > 0.0f && Damage + 0.01f >= NormalHit,
 				TEXT("Marine takes normal enemy hit damage after the delay"),
 				FString::Printf(TEXT("damage=%.0f smallestHit=%.0f hitsAtLeast=%.1f armorResist=%.2f marineAlive=%d"),
