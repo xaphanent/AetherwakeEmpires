@@ -1396,12 +1396,13 @@ Enemy hand check (`Scripts/run_station_hand_check.ps1 -Enemies`,
 failed)**. Cause of the earlier failure: each T press spawned an armed enemy 350 cm ahead
 with a clear line to the Marine, and the nine enemies spawned before the tenth press fired
 immediately (15 damage every 0.45 s), so the Marine died before press 10. The dead
-Marine's `Input_SpawnEnemy` returns early, so the Boss did not spawn. Fix: normal T-key
-spawn behavior is unchanged. In the station enemy check setup, the Marine stays damageable,
-and the ten T presses run back to back at the normal key pace (0.03 s release, 0.07 s
-between presses: 1.8 s for the ten presses). Each T-spawned enemy waits 2.5 s before its
-first shot (`DelayAttack(2.5f)`, held by the check while the presses run), so all ten
-enemies spawn and the Boss appears before any enemy fires. The spawn check requires 10
+Marine's `Input_SpawnEnemy` returns early, so the Boss did not spawn. Fix in the T-key
+spawn sequence: the Marine stays damageable, and the ten T presses run back to back at the
+normal key pace (0.03 s release, 0.07 s between presses: 1.8 s for the ten presses). The
+spawn burst holds every enemy of the burst with `DelayAttack(2.5f)` from the latest T
+press, so each T-spawned enemy waits 2.5 s before its first shot; all ten enemies spawn and
+the Boss appears before any enemy fires. The test adds no attack hold or damage aid during
+the presses or the spawn check. The spawn check requires 10
 spawned enemies, 10 of 10 archetypes, the Boss, a live Marine and full Marine health
 (`spawned=10 presses=10 archetypes=10/10 boss=1 marineAlive=1 marineHealth=200`). The
 check also proves the Marine takes normal damage after the delay (`delay=2.64 s
