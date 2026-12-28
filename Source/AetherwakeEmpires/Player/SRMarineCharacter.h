@@ -163,8 +163,8 @@ public:
 	/** Test hook: set the remaining charge on the authoritative copy. */
 	void SetFlashlightChargeForTest(float Seconds);
 
-	/** Test hook: set the Marine health on the authoritative copy. */
-	void SetHealthForTest(float NewHealth);
+	/** Test hook: restore full health on the authoritative copy. */
+	void ResetHealthForTest();
 
 	UFUNCTION(BlueprintPure, Category = "Marine")
 	ASRWeaponBase* GetEquippedWeapon() const { return EquippedWeapon; }

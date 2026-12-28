@@ -1001,14 +1001,13 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 			NearCoverHeight = 0.0f;
 			NearCoverDistance = 0.0f;
 			NearCoverFromStart = 0.0f;
-			NearCoverHealth = Marine.IsValid() ? Marine->GetHealth() : 0.0f;
 			if (Marine.IsValid())
 			{
 				// Restore full health so the burst hits cannot kill the Marine before all
 				// ten enemies fire and the delayed damage check can run.
-				Marine->SetHealthForTest(Marine->GetMaxHealth());
-				NearCoverHealth = Marine->GetHealth();
+				Marine->ResetHealthForTest();
 			}
+			NearCoverHealth = Marine.IsValid() ? Marine->GetHealth() : 0.0f;
 			if (BestCover && Marine.IsValid())
 			{
 				const FVector Origin = BestCover->GetCoverOrigin();
@@ -1026,7 +1025,6 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 				NearCoverHeight = BestCover->CoverHeight;
 				NearCoverDistance = 90.0f;
 				NearCoverFromStart = FVector::Dist2D(Spot, EnemyStartLocation);
-				NearCoverHealth = Marine->GetHealth();
 			}
 			const bool bNearCover = BestCover && NearCoverDistance > 0.0f && NearCoverDistance <= 150.0f
 				&& NearCoverFromStart > 500.0f;
@@ -1171,11 +1169,10 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 					NearCoverFiredCount, Enemies.Num(), NearCoverFirstShotDelay, NearCoverLastShotDelay,
 					bMarineAlive ? 1 : 0));
 			const float Damage = bNearDamaged ? NearCoverHealth - NearHealth : 0.0f;
-			const float DamageDelay = NearCoverFirstDamageDelay > 0.0f ? NearCoverFirstDamageDelay : Delay;
-			Check(bNearDamaged && bMarineAlive && DamageDelay >= 2.45f,
+			Check(bNearDamaged && bMarineAlive && NearCoverFirstDamageDelay >= 2.45f,
 				TEXT("near-cover burst damages the Marine after the 2.5 s first-shot delay"),
 				FString::Printf(TEXT("delay=%.2f s spawnHealth=%.0f health=%.0f damage=%.0f marineAlive=%d"),
-					DamageDelay, NearCoverHealth, NearHealth, Damage, bMarineAlive ? 1 : 0));
+					NearCoverFirstDamageDelay, NearCoverHealth, NearHealth, Damage, bMarineAlive ? 1 : 0));
 			if (bMarineAlive && bAllFired)
 			{
 				EnemyState = 8;
@@ -1202,7 +1199,7 @@ void ASRStationHandCheck::TickEnemyPass(APlayerController* PC)
 			bRefillStarted = true;
 			if (Marine.IsValid())
 			{
-				Marine->SetHealthForTest(Marine->GetMaxHealth());
+				Marine->ResetHealthForTest();
 			}
 			RefillSurvivors.Reset();
 			RefillKilled = 0;

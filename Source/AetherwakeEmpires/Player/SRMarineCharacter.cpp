@@ -2653,13 +2653,12 @@ void ASRMarineCharacter::SetFlashlightChargeForTest(float Seconds)
 	UpdateFlashlightVisual();
 }
 
-void ASRMarineCharacter::SetHealthForTest(float NewHealth)
+void ASRMarineCharacter::ResetHealthForTest()
 {
-	if (!HasAuthority())
+	if (HasAuthority())
 	{
-		return;
+		Health = GetMaxHealth();
 	}
-	Health = FMath::Clamp(NewHealth, 0.0f, GetMaxHealth());
 }
 
 float ASRMarineCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
