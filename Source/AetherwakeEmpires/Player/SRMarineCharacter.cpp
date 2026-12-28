@@ -40,6 +40,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/CommandLine.h"
 #include "Net/UnrealNetwork.h"
+#include "Player/SRHeavyStepCameraShake.h"
 #include "Player/SRMarineMovementComponent.h"
 #include "SRTunables.h"
 #include "AetherwakeEmpires.h"
@@ -507,11 +508,13 @@ FString ASRMarineCharacter::ResolveBodyAnimationFamily() const
 float ASRMarineCharacter::ResolveBodyAnimationRate(const FString& State, const FString& Family) const
 {
 	// Mirrors the montage manifest built by Scripts/Python/import_marine_animations.py.
+	float Rate = 1.0f;
+	bool bRateScaledByGroundSpeed = false;
 	if (State == TEXT("Idle"))
 	{
-		return Family == TEXT("Sniper") ? 0.9f : 1.0f;
+		Rate = Family == TEXT("Sniper") ? 0.9f : 1.0f;
 	}
-	if (State == TEXT("Walk"))
+	else if (State == TEXT("Walk"))
 	{
 		const float WalkRate = Family == TEXT("Rifle") ? 0.9f
 			: Family == TEXT("Sniper") ? 0.93f
@@ -520,63 +523,73 @@ float ASRMarineCharacter::ResolveBodyAnimationRate(const FString& State, const F
 			: 1.0f;
 		if (!bIsCrouched && !bIsAiming)
 		{
-			return WalkRate;
+			Rate = WalkRate;
 		}
-		// Crouch-walk and aimed walk play the walk clip with both hands on the rifle. Its fixed
-		// rate covers a slower stride (WalkClipStride, about 150 cm/s on AM_Walk_Rifle at the
-		// 0.9 rate), so at the walking ground speed the planted foot slides. Scale the rate by
-		// the walking ground speed (CrouchSpeed for a crouched Marine, WalkSpeed for an upright
-		// aimed Marine, with armor and aim scale as in ApplyMovementSpeeds) over that stride
-		// speed. Plain upright walking keeps its fixed rate. Shotgun, Sniper and Pistol use the
-		// CoverShooter walk clips; their WalkRate values keep the same 150 cm/s reference stride
-		// for the crouched clip pose. The upright aimed pose holds less leg bend, so its stance
-		// stride is shorter; use its own reference stride (tuned from the live cover motion check).
-		const USRTunables& Settings = USRTunables::Get();
-		const float Scale = FMath::Max(0.1f, LoadoutSpeedScale);
-		const float WeaponAimScale = EquippedWeapon ? EquippedWeapon->GetAimMoveSpeedScale() : 1.0f;
-		const float AimScale = bIsAiming ? Settings.AimSpeedScale * WeaponAimScale : 1.0f;
-		const float WalkGroundSpeed = (bIsCrouched ? Settings.CrouchSpeed : Settings.WalkSpeed) * Scale * AimScale;
-		float WalkClipStride = Settings.WalkClipStride;
-		if (!bIsCrouched && bIsAiming)
+		else
 		{
-			if (Family == TEXT("Shotgun") || Family == TEXT("Sniper")) WalkClipStride = 142.5f;
-			else if (Family == TEXT("Pistol")) WalkClipStride = 140.7f;
+			// Crouch-walk and aimed walk play the walk clip with both hands on the rifle. Its fixed
+			// rate covers a slower stride (WalkClipStride, about 150 cm/s on AM_Walk_Rifle at the
+			// 0.9 rate), so at the walking ground speed the planted foot slides. Scale the rate by
+			// the walking ground speed (CrouchSpeed for a crouched Marine, WalkSpeed for an upright
+			// aimed Marine, with armor and aim scale as in ApplyMovementSpeeds) over that stride
+			// speed. Plain upright walking keeps its fixed rate. Shotgun, Sniper and Pistol use the
+			// CoverShooter walk clips; their WalkRate values keep the same 150 cm/s reference stride
+			// for the crouched clip pose. The upright aimed pose holds less leg bend, so its stance
+			// stride is shorter; use its own reference stride (tuned from the live cover motion check).
+			const USRTunables& Settings = USRTunables::Get();
+			const float Scale = FMath::Max(0.1f, LoadoutSpeedScale);
+			const float WeaponAimScale = EquippedWeapon ? EquippedWeapon->GetAimMoveSpeedScale() : 1.0f;
+			const float AimScale = bIsAiming ? Settings.AimSpeedScale * WeaponAimScale : 1.0f;
+			const float WalkGroundSpeed = (bIsCrouched ? Settings.CrouchSpeed : Settings.WalkSpeed) * Scale * AimScale;
+			float WalkClipStride = Settings.WalkClipStride;
+			if (!bIsCrouched && bIsAiming)
+			{
+				if (Family == TEXT("Shotgun") || Family == TEXT("Sniper")) WalkClipStride = 142.5f;
+				else if (Family == TEXT("Pistol")) WalkClipStride = 140.7f;
+			}
+			Rate = FMath::Clamp(WalkRate * WalkGroundSpeed / FMath::Max(1.0f, WalkClipStride), 0.1f, 3.0f);
+			bRateScaledByGroundSpeed = true;
 		}
-		return FMath::Clamp(WalkRate * WalkGroundSpeed / FMath::Max(1.0f, WalkClipStride), 0.1f, 3.0f);
 	}
-	if (State == TEXT("Run"))
+	else if (State == TEXT("Run"))
 	{
-		if (Family == TEXT("Rifle")) return 1.2f;
-		if (Family == TEXT("Shotgun")) return 1.21f;
-		if (Family == TEXT("Sniper")) return 1.20f;
-		if (Family == TEXT("Pistol")) return 1.18f;
-		return 1.0f;
+		if (Family == TEXT("Rifle")) Rate = 1.2f;
+		else if (Family == TEXT("Shotgun")) Rate = 1.21f;
+		else if (Family == TEXT("Sniper")) Rate = 1.20f;
+		else if (Family == TEXT("Pistol")) Rate = 1.18f;
 	}
-	if (State == TEXT("Backpedal"))
+	else if (State == TEXT("Backpedal"))
 	{
-		if (Family == TEXT("Rifle")) return 1.2f;
-		if (Family == TEXT("Shotgun")) return 1.83f;
-		if (Family == TEXT("Sniper")) return 1.83f;
-		if (Family == TEXT("Pistol")) return 1.75f;
-		return 1.1f;
+		if (Family == TEXT("Rifle")) Rate = 1.2f;
+		else if (Family == TEXT("Shotgun")) Rate = 1.83f;
+		else if (Family == TEXT("Sniper")) Rate = 1.83f;
+		else if (Family == TEXT("Pistol")) Rate = 1.75f;
+		else Rate = 1.1f;
 	}
-	if (State == TEXT("Sprint"))
+	else if (State == TEXT("Sprint"))
 	{
-		if (Family == TEXT("Rifle")) return 1.67f;
-		if (Family == TEXT("Shotgun")) return 1.24f;
-		if (Family == TEXT("Sniper")) return 1.05f;
-		if (Family == TEXT("Pistol")) return 1.28f;
-		return 1.2f;
+		if (Family == TEXT("Rifle")) Rate = 1.67f;
+		else if (Family == TEXT("Shotgun")) Rate = 1.24f;
+		else if (Family == TEXT("Sniper")) Rate = 1.05f;
+		else if (Family == TEXT("Pistol")) Rate = 1.28f;
+		else Rate = 1.2f;
 	}
-	if (State == TEXT("CoverCrouching"))
+	else if (State == TEXT("CoverCrouching"))
 	{
-		if (Family == TEXT("Rifle")) return 1.0f;
-		if (Family == TEXT("Shotgun")) return 0.65f;
-		if (Family == TEXT("Sniper")) return 0.65f;
-		if (Family == TEXT("Pistol")) return 0.8f;
-		return 0.65f;
+		if (Family == TEXT("Rifle")) Rate = 1.0f;
+		else if (Family == TEXT("Shotgun")) Rate = 0.65f;
+		else if (Family == TEXT("Sniper")) Rate = 0.65f;
+		else if (Family == TEXT("Pistol")) Rate = 0.8f;
+		else Rate = 0.65f;
 	}
-	return 1.0f;
+	// Slow the fixed-rate Heavy body animations a little so the armor mass reads in the
+	// movement. Crouch-walk and aimed walk already slow with LoadoutSpeedScale and stay
+	// foot-locked to their ground speed.
+	if (ArmorTier == ESRArmorTier::Heavy && !bRateScaledByGroundSpeed)
+	{
+		Rate *= FMath::Clamp(USRTunables::Get().HeavyAnimationRateScale, 0.1f, 2.0f);
+	}
+	return Rate;
 }
 
 UAnimMontage* ASRMarineCharacter::ResolveBodyAnimationMontage(const FString& MontageName)
@@ -696,6 +709,92 @@ void ASRMarineCharacter::UpdateBodyAnimation(float DeltaSeconds)
 		*GetName(), *MontageName, *State, *Family, PlayRate, Montage->GetPlayLength(), BodyAnimationChangeCount);
 }
 
+void ASRMarineCharacter::ResetHeavyFootsteps()
+{
+	HeavyFootstepState.Reset();
+	HeavyFootstepCooldown = 0.0f;
+	for (int32 Index = 0; Index < 2; ++Index)
+	{
+		HeavyFootGroundZ[Index] = 0.0f;
+		bHeavyFootSwing[Index] = false;
+		bHeavyFootSampled[Index] = false;
+	}
+}
+
+void ASRMarineCharacter::UpdateHeavyFootsteps(float DeltaSeconds)
+{
+	if (ArmorTier != ESRArmorTier::Heavy || !IsAlive() || !IsLocallyControlled())
+	{
+		ResetHeavyFootsteps();
+		return;
+	}
+	HeavyFootstepCooldown = FMath::Max(0.0f, HeavyFootstepCooldown - DeltaSeconds);
+	const bool bLocomotionState = BodyAnimationStateName == TEXT("Walk")
+		|| BodyAnimationStateName == TEXT("Run")
+		|| BodyAnimationStateName == TEXT("Backpedal")
+		|| BodyAnimationStateName == TEXT("Sprint");
+	const UCharacterMovementComponent* Move = GetCharacterMovement();
+	USkeletalMeshComponent* MarineMesh = GetMesh();
+	const bool bMoving = bLocomotionState && !bVaultAnimationActive && !bIsSliding
+		&& Move && Move->IsMovingOnGround()
+		&& GetVelocity().SizeSquared2D() > FMath::Square(60.0f);
+	if (!bMoving || !MarineMesh || !HasSkeletalMarineMesh())
+	{
+		ResetHeavyFootsteps();
+		return;
+	}
+	if (HeavyFootstepState != BodyAnimationStateName)
+	{
+		ResetHeavyFootsteps();
+		HeavyFootstepState = BodyAnimationStateName;
+	}
+
+	// Detect a landing from the foot height in mesh space: the foot rises during the swing
+	// and comes back down to the low stance height at contact. Each landing fires one shake.
+	constexpr float LiftThreshold = 3.0f;
+	constexpr float LandThreshold = 0.8f;
+	constexpr float MinStepInterval = 0.10f;
+	const FTransform MeshToWorld = MarineMesh->GetComponentTransform();
+	for (int32 Index = 0; Index < 2; ++Index)
+	{
+		const FName BoneName(Index == 0 ? TEXT("foot_l") : TEXT("foot_r"));
+		if (MarineMesh->GetBoneIndex(BoneName) == INDEX_NONE)
+		{
+			continue;
+		}
+		const float FootZ = static_cast<float>(MeshToWorld.InverseTransformPosition(
+			MarineMesh->GetBoneLocation(BoneName, EBoneSpaces::WorldSpace)).Z);
+		if (!bHeavyFootSampled[Index])
+		{
+			bHeavyFootSampled[Index] = true;
+			HeavyFootGroundZ[Index] = FootZ;
+			bHeavyFootSwing[Index] = false;
+			continue;
+		}
+		if (!bHeavyFootSwing[Index])
+		{
+			HeavyFootGroundZ[Index] = FMath::Min(HeavyFootGroundZ[Index], FootZ);
+			if (FootZ > HeavyFootGroundZ[Index] + LiftThreshold)
+			{
+				bHeavyFootSwing[Index] = true;
+			}
+		}
+		else
+		{
+			if (FootZ <= HeavyFootGroundZ[Index] + LandThreshold)
+			{
+				bHeavyFootSwing[Index] = false;
+				HeavyFootGroundZ[Index] = FootZ;
+				if (HeavyFootstepCooldown <= 0.0f)
+				{
+					HeavyFootstepCooldown = MinStepInterval;
+					PlayHeavyStepShake();
+				}
+			}
+		}
+	}
+}
+
 void ASRMarineCharacter::Multicast_PlayVaultAnimation_Implementation(float DurationSeconds, bool bSkipOwnerEcho)
 {
 	// A client that predicted the vault already played it locally. Under lag and loss this
@@ -784,6 +883,7 @@ void ASRMarineCharacter::MulticastProjectileImpact_Implementation(ASRWeaponBase*
 void ASRMarineCharacter::ApplyLoadout(const FSRLoadoutPreset& Preset)
 {
 	ArmorTier = Preset.ArmorTier;
+	ResetHeavyFootsteps();
 	LoadoutSpeedScale = Preset.SpeedScale;
 	LoadoutVaultScale = Preset.VaultHeightScale;
 	LoadoutDamageResistance = Preset.DamageResistance;
@@ -1408,6 +1508,7 @@ void ASRMarineCharacter::Tick(float DeltaSeconds)
 	}
 
 	UpdateBodyAnimation(DeltaSeconds);
+	UpdateHeavyFootsteps(DeltaSeconds);
 }
 
 // ----------------------------------------------------------------------- input
@@ -2454,6 +2555,24 @@ void ASRMarineCharacter::AddRecoil(float PitchDegrees, float YawDegrees)
 	Aim.Yaw = FRotator::NormalizeAxis(Aim.Yaw + YawDegrees);
 	Aim.Roll = 0.0f;
 	AimController->SetControlRotation(Aim);
+}
+
+void ASRMarineCharacter::PlayHeavyStepShake()
+{
+	const float Scale = FMath::Max(0.0f, USRTunables::Get().HeavyFootstepShakeScale);
+	if (Scale <= 0.0f)
+	{
+		return;
+	}
+	APlayerController* PC = Cast<APlayerController>(GetController());
+	if (!PC || !PC->IsLocalController())
+	{
+		return;
+	}
+	if (APlayerCameraManager* CameraManager = PC->PlayerCameraManager)
+	{
+		CameraManager->StartCameraShake(USRHeavyStepCameraShake::StaticClass(), Scale);
+	}
 }
 
 void ASRMarineCharacter::PlayFireShake(float Scale)

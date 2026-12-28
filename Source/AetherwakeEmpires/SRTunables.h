@@ -37,6 +37,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Movement")
 	float WalkClipStride = 150.0f;
 
+	/** Fixed-rate Heavy body animation multiplier. Scaled walk rates already slow with Heavy speed. */
+	UPROPERTY(Config, EditAnywhere, Category = "Movement")
+	float HeavyAnimationRateScale = 0.88f;
+
 	UPROPERTY(Config, EditAnywhere, Category = "Movement")
 	float RoadieRunFovPenalty = 7.0f;
 
@@ -291,6 +295,10 @@ public:
 	/** Index into LoadoutPresets used when the map starts without a pre-deploy choice. */
 	UPROPERTY(Config, EditAnywhere, Category = "Player")
 	int32 DefaultLoadoutPreset = 1;
+
+	/** Camera shake scale on each Heavy armor footstep while walking or running. Zero turns it off. */
+	UPROPERTY(Config, EditAnywhere, Category = "Player")
+	float HeavyFootstepShakeScale = 1.0f;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Player")
 	float CameraArmLength = 240.0f;

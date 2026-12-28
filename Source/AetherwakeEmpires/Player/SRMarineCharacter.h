@@ -313,6 +313,8 @@ public:
 	UAnimMontage* ResolveBodyAnimationMontage(const FString& MontageName);
 	FString ResolveBodyAnimationFamily() const;
 	float ResolveBodyAnimationRate(const FString& State, const FString& Family) const;
+	void UpdateHeavyFootsteps(float DeltaSeconds);
+	void ResetHeavyFootsteps();
 
 	/** Focused test hook: make this Marine irrelevant to a client during the Marine channel impact test. */
 	void SetImpactTestNetIrrelevant(bool bNewIrrelevant) { bImpactTestNetIrrelevant = bNewIrrelevant; }
@@ -336,6 +338,9 @@ public:
 
 	/** Plays the short per-shot camera shake on the local player. */
 	void PlayFireShake(float Scale);
+
+	/** Plays the small per-step camera shake for Heavy armor on the local player. */
+	void PlayHeavyStepShake();
 
 	/**
 	 * Scale the last shot asked for, so a data run can log it. A value above zero with the played
@@ -622,6 +627,13 @@ protected:
 	float LastBodyAnimationChangeTime = -100.0f;
 	TSet<FName> MissingBodyAnimations;
 	bool bImpactTestNetIrrelevant = false;
+
+	/** Heavy armor footstep detection state for the local player. Index 0 is the left foot, 1 the right. */
+	FString HeavyFootstepState;
+	float HeavyFootGroundZ[2] = { 0.0f, 0.0f };
+	bool bHeavyFootSwing[2] = { false, false };
+	bool bHeavyFootSampled[2] = { false, false };
+	float HeavyFootstepCooldown = 0.0f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cover")
 	TObjectPtr<USRCoverComponent> CoverComponent;
