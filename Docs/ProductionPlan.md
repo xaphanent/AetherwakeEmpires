@@ -913,7 +913,7 @@ camera is pulled back so the full helmet stays in the frame. Medium and Heavy wi
 recaptures confirm the pistol grip stays on the right hand and the Heavy pistol and hand
 stay clear of the chest and shoulder armor. The Heavy run of the combined check reported
 **PASS (122 checks, 0 failed)**. Later hold capture runs added more checks; the 12-27
-windowed reruns now read **PASS (161 checks, 0 failed)** on Light, Medium and Heavy (see
+windowed reruns now read **PASS (165 checks, 0 failed)** on Light, Medium and Heavy (see
 the 12-27 report update below).
 
 On 12-27 all pistol clips first moved to the two-hand wrap, then to the extended two-hand
@@ -926,7 +926,7 @@ both elbows bent 60 degrees or less, forward dot above 0.90, centre 25 to 70 cm 
 the chest bone and -22 to +12 cm above it. The walk/run check needs both hands on the grip
 and the cover motion check needs both hands on the pistol in all steps including `RunFwd`.
 The clips were rebuilt and imported (PASS) and the editor built. The final windowed reruns
-gave Light, Medium and Heavy hold capture **PASS (161 checks, 0 failed)** each.
+gave Light, Medium and Heavy hold capture **PASS (165 checks, 0 failed)** each.
 
 The body montages that play these clips are `AM_Idle_Pistol`, `AM_Run_Pistol`,
 `AM_Sprint_Pistol`, `AM_Walk_Pistol`, `AM_Backpedal_Pistol` and `AM_CoverCrouching_Pistol`.
@@ -1031,8 +1031,8 @@ wrist along `dir` for `d = 0.20` m (Shotgun `dir [0.90, 0.28, 0.34]`, Sniper
 with the muzzle toward the deck. The Kubold rifle run, backpedal and sprint clips use the
 0.32 m fore-end hold (`d = 0.32`). The clips were rebuilt and re-imported.
 
-All latest saved hold capture reports have 161 checks: Light, Medium and Heavy (12-27
-windowed reruns) each read **PASS (161 checks, 0 failed)**. The Boss and MiniBoss hand
+All latest saved hold capture reports have 165 checks: Light, Medium and Heavy (12-27
+windowed reruns) each read **PASS (165 checks, 0 failed)**. The Boss and MiniBoss hand
 closeups pass and use the live `anim=AS_Combat_Stance state=Combat` pose with all rigs
 visible. The weapon-hold gaps on every tier are: Boss torso
 +18.8 cm and Boss shoulder/arm +13.3 cm (`bandVerts=97`, front bone `upperarm_l`),
@@ -1050,9 +1050,9 @@ gap, shoulder/arm armor gap and hand-to-stock contact for each rig):
 
 | Tier | Preset | Report | Result |
 | --- | --- | --- | --- |
-| Light | `light_recon` | `Saved/WeaponHoldCapture_LightReport.txt` | PASS (161 checks, 0 failed) |
-| Medium | `line_marine` | `Saved/WeaponHoldCapture_MediumReport.txt` | PASS (161 checks, 0 failed) |
-| Heavy | `siege_breaker` | `Saved/WeaponHoldCapture_HeavyReport.txt` | PASS (161 checks, 0 failed) |
+| Light | `light_recon` | `Saved/WeaponHoldCapture_LightReport.txt` | PASS (165 checks, 0 failed) |
+| Medium | `line_marine` | `Saved/WeaponHoldCapture_MediumReport.txt` | PASS (165 checks, 0 failed) |
+| Heavy | `siege_breaker` | `Saved/WeaponHoldCapture_HeavyReport.txt` | PASS (165 checks, 0 failed) |
 
 The nine reference-hold checks pass on every tier. Pistol idle: both hands on the grip
 (palm gap 0.0 cm), elbows bent 45/30 degrees right/left on Light, Medium and Heavy, centre
@@ -1147,7 +1147,7 @@ misses stay 0.00 and all other clip checks pass. Both hands reach the stock in e
 pose (nearest hand vertex 0.0 cm): the Boss right hand front sits 10.2-16.0 cm ahead of
 the stock rear face in the clips and 10.4 cm in the current hold, and the MiniBoss right
 hand is 23.6-37.1 cm ahead in the clips and 23.6 cm in the hold and station frames. The
-latest hold reruns are **PASS (161 checks, 0 failed)** on Light, Medium and Heavy; the
+latest hold reruns are **PASS (165 checks, 0 failed)** on Light, Medium and Heavy; the
 latest station reruns are **PASS (24 checks, 0 failed)** for normal station play and
 **PASS (45 checks, 0 failed)** for the enemy spawn pass (10 of 10 spawned, Boss spawned,
 20 of 20 frames saved, near-cover burst and killed-burst refill checks passed; details in
@@ -1584,7 +1584,7 @@ including the backpedal and upright run steps (PASS 77 / 0 per family). The Pist
 `RunFwd` check also enforces the one-handed run carry (`AM_Run_Pistol` -> `Pistol_Run`),
 and the motion summary applies the same rule as the hold capture. The weapon hold capture after
 the clip change: Medium **PASS 117 / 0**, Heavy **PASS 117 / 0** (history; the current
-reports read **PASS (161 checks, 0 failed)**). The shared clip level
+reports read **PASS (165 checks, 0 failed)**). The shared clip level
 guard still passes (10 clips), the regression test passes, and the animation import reports
 PASS (34 sequences, 28 montages).
 
