@@ -16,7 +16,8 @@ namespace
 	FSRWeaponDefinition MakeWeapon(
 		const TCHAR* Id, const TCHAR* Name, ESRWeaponFamily Family, ESRArmorTier Tier,
 		float Damage, float Rpm, int32 Mag, float Accuracy, float Noise, float Reload,
-		int32 Pellets, bool bAutomatic, float LengthCm, float GripBehindCenterFraction, FLinearColor Color, float SoundPitch)
+		int32 Pellets, bool bAutomatic, float LengthCm, float GripBehindCenterFraction, FLinearColor Color, float SoundPitch,
+		float MuzzleHeightCm)
 	{
 		FSRWeaponDefinition D;
 		D.WeaponId = FName(Id);
@@ -33,6 +34,7 @@ namespace
 		D.RangeCm = 12000.0f + Noise * 80.0f;
 		D.bAutomatic = bAutomatic;
 		D.LengthCm = LengthCm;
+		D.MuzzleHeightCm = MuzzleHeightCm;
 		D.GripBehindCenterFraction = GripBehindCenterFraction;
 		D.BodyColor = Color;
 		D.SoundPitch = SoundPitch;
@@ -74,32 +76,32 @@ namespace SRWeaponCatalog
 			// Pistols are hand-sized: the body lengths are half the first pass values, which
 			// looked about twice as large as the Marine hand in normal play.
 			MakeWeapon(TEXT("viper_compact"), TEXT("Viper Compact"), ESRWeaponFamily::Pistol, ESRArmorTier::Light,
-				18.0f, 720.0f, 20, 0.85f, 25.0f, 1.2f, 1, false, 20.0f, 0.34f, FLinearColor(0.20f, 0.26f, 0.30f), 1.25f),
+				18.0f, 720.0f, 20, 0.85f, 25.0f, 1.2f, 1, false, 20.0f, 0.34f, FLinearColor(0.20f, 0.26f, 0.30f), 1.25f, 2.9f),
 			MakeWeapon(TEXT("service_mag_pistol"), TEXT("Service Mag-Pistol"), ESRWeaponFamily::Pistol, ESRArmorTier::Medium,
-				28.0f, 480.0f, 15, 0.90f, 35.0f, 1.4f, 1, false, 23.5f, 0.34f, FLinearColor(0.28f, 0.30f, 0.26f), 1.05f),
+				28.0f, 480.0f, 15, 0.90f, 35.0f, 1.4f, 1, false, 23.5f, 0.34f, FLinearColor(0.28f, 0.30f, 0.26f), 1.05f, 4.5f),
 			MakeWeapon(TEXT("crusher_magnum"), TEXT("Crusher Magnum"), ESRWeaponFamily::Pistol, ESRArmorTier::Heavy,
-				55.0f, 180.0f, 8, 0.88f, 50.0f, 2.1f, 1, false, 28.5f, 0.34f, FLinearColor(0.36f, 0.24f, 0.18f), 0.82f),
+				55.0f, 180.0f, 8, 0.88f, 50.0f, 2.1f, 1, false, 28.5f, 0.34f, FLinearColor(0.36f, 0.24f, 0.18f), 0.82f, 4.3f),
 			// Rifles
 			MakeWeapon(TEXT("scout_carbine"), TEXT("Scout Carbine"), ESRWeaponFamily::Rifle, ESRArmorTier::Light,
-				22.0f, 850.0f, 40, 0.78f, 40.0f, 1.8f, 1, true, 70.0f, 0.10f, FLinearColor(0.18f, 0.28f, 0.32f), 1.12f),
+				22.0f, 850.0f, 40, 0.78f, 40.0f, 1.8f, 1, true, 70.0f, 0.10f, FLinearColor(0.18f, 0.28f, 0.32f), 1.12f, 7.7f),
 			MakeWeapon(TEXT("standard_assault_rifle"), TEXT("Standard Assault Rifle"), ESRWeaponFamily::Rifle, ESRArmorTier::Medium,
-				32.0f, 600.0f, 30, 0.82f, 55.0f, 2.2f, 1, true, 88.0f, 0.19f, FLinearColor(0.22f, 0.25f, 0.27f), 1.00f),
+				32.0f, 600.0f, 30, 0.82f, 55.0f, 2.2f, 1, true, 88.0f, 0.19f, FLinearColor(0.22f, 0.25f, 0.27f), 1.00f, 7.7f),
 			MakeWeapon(TEXT("heavy_assault_cannon"), TEXT("Heavy Assault Cannon"), ESRWeaponFamily::Rifle, ESRArmorTier::Heavy,
-				65.0f, 280.0f, 20, 0.75f, 75.0f, 3.0f, 1, true, 104.0f, 0.245f, FLinearColor(0.32f, 0.22f, 0.18f), 0.72f),
+				65.0f, 280.0f, 20, 0.75f, 75.0f, 3.0f, 1, true, 104.0f, 0.245f, FLinearColor(0.32f, 0.22f, 0.18f), 0.72f, 7.7f),
 			// Shotguns (8 pellets per shot)
 			MakeWeapon(TEXT("tactical_auto_shotgun"), TEXT("Tactical Auto Shotgun"), ESRWeaponFamily::Shotgun, ESRArmorTier::Light,
-				12.0f, 280.0f, 8, 0.65f, 45.0f, 2.5f, 8, true, 72.0f, 0.11f, FLinearColor(0.24f, 0.27f, 0.20f), 0.90f),
+				12.0f, 280.0f, 8, 0.65f, 45.0f, 2.5f, 8, true, 72.0f, 0.11f, FLinearColor(0.24f, 0.27f, 0.20f), 0.90f, 3.5f),
 			MakeWeapon(TEXT("breach_shotgun"), TEXT("Breach Shotgun"), ESRWeaponFamily::Shotgun, ESRArmorTier::Medium,
-				18.0f, 120.0f, 6, 0.60f, 60.0f, 3.2f, 8, false, 92.0f, 0.16f, FLinearColor(0.30f, 0.26f, 0.20f), 0.80f),
+				18.0f, 120.0f, 6, 0.60f, 60.0f, 3.2f, 8, false, 92.0f, 0.16f, FLinearColor(0.30f, 0.26f, 0.20f), 0.80f, 3.2f),
 			MakeWeapon(TEXT("devastator_shotgun"), TEXT("Devastator Shotgun"), ESRWeaponFamily::Shotgun, ESRArmorTier::Heavy,
-				28.0f, 60.0f, 4, 0.55f, 85.0f, 4.0f, 8, false, 110.0f, 0.14f, FLinearColor(0.34f, 0.20f, 0.16f), 0.62f),
+				28.0f, 60.0f, 4, 0.55f, 85.0f, 4.0f, 8, false, 110.0f, 0.14f, FLinearColor(0.34f, 0.20f, 0.16f), 0.62f, 4.5f),
 			// Snipers
 			MakeWeapon(TEXT("marksman_carbine"), TEXT("Marksman Carbine"), ESRWeaponFamily::Sniper, ESRArmorTier::Light,
-				45.0f, 360.0f, 15, 0.95f, 50.0f, 2.0f, 1, false, 92.0f, 0.25f, FLinearColor(0.20f, 0.24f, 0.30f), 0.95f),
+				45.0f, 360.0f, 15, 0.95f, 50.0f, 2.0f, 1, false, 92.0f, 0.25f, FLinearColor(0.20f, 0.24f, 0.30f), 0.95f, 5.8f),
 			MakeWeapon(TEXT("bolt_action_sniper"), TEXT("Bolt-Action Sniper"), ESRWeaponFamily::Sniper, ESRArmorTier::Medium,
-				85.0f, 60.0f, 8, 0.98f, 70.0f, 2.8f, 1, false, 118.0f, 0.31f, FLinearColor(0.20f, 0.22f, 0.24f), 0.76f),
+				85.0f, 60.0f, 8, 0.98f, 70.0f, 2.8f, 1, false, 118.0f, 0.31f, FLinearColor(0.20f, 0.22f, 0.24f), 0.76f, 0.5f),
 			MakeWeapon(TEXT("anti_materiel_rifle"), TEXT("Anti-Materiel Rifle"), ESRWeaponFamily::Sniper, ESRArmorTier::Heavy,
-				150.0f, 30.0f, 5, 0.96f, 100.0f, 4.5f, 1, false, 140.0f, 0.34f, FLinearColor(0.30f, 0.18f, 0.16f), 0.55f),
+				150.0f, 30.0f, 5, 0.96f, 100.0f, 4.5f, 1, false, 140.0f, 0.34f, FLinearColor(0.30f, 0.18f, 0.16f), 0.55f, 7.7f),
 		};
 		return Weapons;
 	}

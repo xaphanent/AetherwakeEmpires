@@ -297,6 +297,7 @@ void ASRWeaponBase::ApplyCatalogVisuals(const FSRWeaponDefinition* Definition)
 {
 	RealWeaponMesh = nullptr;
 	bUsingRealWeaponMesh = false;
+	MuzzleLiftCm = 0.0f;
 	if (!Definition)
 	{
 		bUsingCatalogVisuals = false;
@@ -320,6 +321,7 @@ void ASRWeaponBase::ApplyCatalogVisuals(const FSRWeaponDefinition* Definition)
 	{
 		RealWeaponMesh = ImportedMesh;
 		bUsingRealWeaponMesh = true;
+		MuzzleLiftCm = Definition->MuzzleHeightCm;
 	}
 	BodyLengthCm = FMath::Max(16.0f, Definition->LengthCm);
 	CurrentGripLocalOffset = SRWeaponMountHelper::GripLocalOffset(Definition->Family, BodyLengthCm, Definition->GripBehindCenterFraction);
@@ -496,7 +498,7 @@ void ASRWeaponBase::RefreshAttachmentVisuals()
 		switch (static_cast<ESRWeaponModSlot>(SlotIdx))
 		{
 		case ESRWeaponModSlot::Barrel:
-			PlaceAttachment(SlotIdx, Part, *PartDef, FVector(Half + BarrelLength * 0.5f, 0.0f, 0.0f),
+			PlaceAttachment(SlotIdx, Part, *PartDef, FVector(Half + BarrelLength * 0.5f, 0.0f, MuzzleLiftCm),
 				FVector(BarrelLength, 4.4f, 4.4f));
 			break;
 		case ESRWeaponModSlot::Optic:
@@ -512,7 +514,7 @@ void ASRWeaponBase::RefreshAttachmentVisuals()
 				FVector(AttachmentLengthCm * 0.24f, 5.2f, 7.4f));
 			break;
 		case ESRWeaponModSlot::Muzzle:
-			PlaceAttachment(SlotIdx, Part, *PartDef, FVector(Half + BarrelLength + MuzzleLength * 0.5f + 1.0f, 0.0f, 0.0f),
+			PlaceAttachment(SlotIdx, Part, *PartDef, FVector(Half + BarrelLength + MuzzleLength * 0.5f + 1.0f, 0.0f, MuzzleLiftCm),
 				FVector(MuzzleLength, 5.2f, 5.2f));
 			break;
 		case ESRWeaponModSlot::ReceiverCore:
@@ -641,8 +643,9 @@ FVector ASRWeaponBase::GetWeaponGripLocation() const
 FVector ASRWeaponBase::GetMuzzleLocation() const
 {
 	// The legacy blockout cube is 55 cm long. Catalog bodies and fitted barrel or muzzle
-	// parts move this offset forward to the visible barrel tip.
-	return GetActorLocation() + GetActorForwardVector() * MuzzleOffsetCm;
+	// parts move this offset forward to the visible barrel tip, and the barrel sits above
+	// the mesh centre on the Meshy bodies.
+	return GetActorLocation() + GetActorQuat().RotateVector(FVector(MuzzleOffsetCm, 0.0f, MuzzleLiftCm));
 }
 
 int32 ASRWeaponBase::GetMagazineSize() const

@@ -359,6 +359,7 @@ protected:
 	/** Visible body length in cm, used for muzzle and attachment placement. */
 	float BodyLengthCm = 55.0f;
 	float MuzzleOffsetCm = 27.5f;
+	float MuzzleLiftCm = 0.0f;
 	bool bUsingCatalogVisuals = false;
 	bool bUsingRealWeaponMesh = false;
 

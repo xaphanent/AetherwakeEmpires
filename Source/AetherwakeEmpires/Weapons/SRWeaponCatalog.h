@@ -20,6 +20,8 @@ struct FSRWeaponDefinition
 	float RangeCm = 12000.0f;
 	bool bAutomatic = true;
 	float LengthCm = 88.0f;
+	// Height of the visible barrel axis above the Meshy mesh centre, in cm.
+	float MuzzleHeightCm = 0.0f;
 	// Distance from the body centre to the trigger grip on the Meshy weapon body, as a
 	// fraction of LengthCm. The right hand grips the weapon at this point.
 	float GripBehindCenterFraction = 0.10f;

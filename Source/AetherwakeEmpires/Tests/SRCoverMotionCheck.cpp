@@ -118,7 +118,7 @@ namespace
 		}
 		const FVector Centre = Weapon->GetActorLocation();
 		const FVector Forward = Weapon->GetActorForwardVector().GetSafeNormal();
-		const float HalfLength = static_cast<float>(FVector::Dist(Centre, Weapon->GetMuzzleLocation())) - 3.0f;
+		const float HalfLength = static_cast<float>(FVector::DotProduct(Weapon->GetMuzzleLocation() - Centre, Forward)) - 3.0f;
 		if (HalfLength < 5.0f || Forward.IsNearlyZero())
 		{
 			return Result;
