@@ -67,6 +67,9 @@ static constexpr float ReferenceHoldSettleMaxSeconds = 1.0f;
 // Bound the idle settle and idle check gates for every family: a real idle hold failure must
 // reach the checks and fail rather than wait for the run timeout.
 static constexpr float IdleHoldFallbackSeconds = 1.0f;
+// Bound the enemy Combat gate: rigs that never reach Combat must still run the checks and
+// report failures instead of waiting for the 100 s capture timeout.
+static constexpr float EnemyCheckFallbackSeconds = 1.0f;
 // Fresh ticks plus this much time with the pose active before the idle and sprint checks sample
 // the reference holds, so a slow frame cannot measure an arm blend on its first tick.
 static constexpr float ReferenceCheckSettleSeconds = 0.12f;
@@ -3050,14 +3053,12 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 					SetupCamera(Focus, TowardCamera * 1200.0f + FVector(0.0f, 0.0f, 230.0f), 55.0f);
 			}
 		}
-		// Sample and check the line-up only after every rig plays Combat stance and its
-		// animation has advanced. A long frame on the spawn tick must not catch the rigs
-		// before the stance starts.
-		bool bEnemyCheckReady = false;
+		bool bAllCombat = false;
+		float MinEnemyPosition = 0.0f;
 		if (bEnemiesSpawned)
 		{
-			bool bAllCombat = RiggedEnemies.Num() > 0;
-			float MinEnemyPosition = TNumericLimits<float>::Max();
+			bAllCombat = RiggedEnemies.Num() > 0;
+			MinEnemyPosition = TNumericLimits<float>::Max();
 			for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : RiggedEnemies)
 			{
 				const ASREnemyCharacter* Enemy = EnemyPtr.Get();
@@ -3070,7 +3071,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				}
 				MinEnemyPosition = FMath::Min(MinEnemyPosition, Enemy->GetEnemyAnimationPosition());
 			}
-			if (bAllCombat && !bEnemyBoneSampled && PhaseTime >= 0.38f && MinEnemyPosition >= 0.38f)
+			if (bAllCombat && !bEnemyBoneSampled && MinEnemyPosition >= 0.38f)
 			{
 				bEnemyBoneSampled = true;
 				for (int32 EnemyIndex = 0; EnemyIndex < RiggedEnemies.Num(); ++EnemyIndex)
@@ -3078,9 +3079,10 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 					RiggedEnemyBoneStarts[EnemyIndex] = EnemyBoneSignature(RiggedEnemies[EnemyIndex].Get());
 				}
 			}
-			bEnemyCheckReady = bAllCombat && bEnemyBoneSampled && MinEnemyPosition >= 0.92f;
 		}
-		if (bEnemyCheckReady && PhaseTime >= 0.85f && !bShotRequested)
+		const bool bEnemyCheckReady = bAllCombat && bEnemyBoneSampled && MinEnemyPosition >= 0.92f;
+		const bool bEnemyCheckFallback = bEnemiesSpawned && PhaseTime >= EnemyCheckFallbackSeconds;
+		if ((bEnemyCheckReady || bEnemyCheckFallback) && PhaseTime >= 0.85f && !bShotRequested)
 		{
 			// The enemies turn to face the Marine, so frame the line-up from their side.
 			FVector AverageForward = FVector::ZeroVector;
@@ -3098,7 +3100,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			SetupCamera(EnemyLineupFocus, AverageForward * 1200.0f + FVector(0.0f, 0.0f, 230.0f), 55.0f);
 			RequestShot(TEXT("EnemyHold_AlienRobot_Pirate.png"));
 		}
-		if (bEnemyCheckReady && PhaseTime >= 0.92f && !bPhaseActed && bShotRequested && ShotFinished())
+		if ((bEnemyCheckReady || bEnemyCheckFallback) && PhaseTime >= 0.92f && !bPhaseActed && bShotRequested && ShotFinished())
 		{
 			bPhaseActed = true;
 			const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(TEXT("EnemyHold_AlienRobot_Pirate.png")));
