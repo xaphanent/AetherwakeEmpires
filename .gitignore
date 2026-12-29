@@ -28,7 +28,13 @@ DerivedDataCache/
 __pycache__/
 *.pyc
 
-# Unused third-party source packs and test content
+# Unused third-party source packs and KuboldTest scratch assets/scripts
 CoverShooter/
 Kubold/
 Content/KuboldTest/
+Scripts/build_input_assets.ps1
+Scripts/import_kubold_*.ps1
+Scripts/Python/generate_input_assets.py
+Scripts/Python/import_kubold_*.py
+Scripts/Python/fit_kubold_skeleton_to_mesh.js
+Scripts/Python/reskin_to_kubold_skeleton.js
