@@ -2,7 +2,8 @@
 Binaries/
 Build/
 Intermediate/
-Saved/
+Saved/*
+!Saved/WeaponHoldCapture_*Report.txt
 DerivedDataCache/
 
 # Unreal generated files
