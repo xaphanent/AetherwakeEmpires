@@ -216,7 +216,16 @@ function normalizeGlb(inPath, outPath) {
     let cur = oldNodeIdx;
     while (cur !== undefined) {
       const nm = nodes[cur].name;
-      if (CANON.has(nm) && canonicalNode[nm] !== undefined) return CANON_INDEX.get(ARM_DESCENDANT[nm] || nm);
+      if (CANON.has(nm) && canonicalNode[nm] !== undefined) {
+        if (ARM_DESCENDANT[nm]) return CANON_INDEX.get(ARM_DESCENDANT[nm]);
+        // Meshy coat and skirt chains hang from spine_01 at the hips (below the spine_01
+        // joint) and carry no channels in the shared clips. Folded onto spine_01 they swing
+        // with the torso and bunch up in crouch; hang them from the pelvis instead.
+        if (nm === 'spine_01' && oldGlobal[oldNodeIdx][13] < oldGlobal[canonicalNode[nm]][13]) {
+          return CANON_INDEX.get('pelvis');
+        }
+        return CANON_INDEX.get(nm);
+      }
       cur = oldParent[cur];
     }
     return CANON_INDEX.get('pelvis');
