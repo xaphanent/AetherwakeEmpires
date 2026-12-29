@@ -1035,11 +1035,9 @@ with the muzzle toward the deck. The Kubold rifle run, backpedal and sprint clip
 
 A normal hold capture has 165 checks. The four idle pose checks (`Pistol`, `Rifle`,
 `Shotgun` and `Sniper idle hold pose is active`) raise the base report from 161 to 165
-checks. The 12-28 `-ForceLeanRetry` runs drop RMB+D on each family's first tall-cover lean
-attempt and add four `tall cover lean retry recovers after a forced lean drop` checks
-(Pistol, Rifle, Shotgun and Sniper), giving 169 checks. The latest saved Light and Medium
-reports are these forced runs: each reads **PASS (169 checks, 0 failed)**. The latest saved
-Heavy report is the normal 12-28 windowed rerun: **PASS (165 checks, 0 failed)**. The Boss and MiniBoss hand
+checks. The latest saved Light, Medium and Heavy reports are normal windowed reruns: each
+reads **PASS (165 checks, 0 failed)**. The earlier 12-28 `-ForceLeanRetry` runs added four
+temporary tall-cover retry checks (169 checks); that temporary retry hook is removed. The Boss and MiniBoss hand
 closeups pass and use the live `anim=AS_Combat_Stance state=Combat` pose with the other
 rigs hidden so the target hands and weapon stay in frame. The weapon-hold gaps on every tier are: Boss torso
 +18.8 cm and Boss shoulder/arm +13.3 cm (`bandVerts=97`, front bone `upperarm_l`),
@@ -1057,8 +1055,8 @@ gap, shoulder/arm armor gap and hand-to-stock contact for each rig):
 
 | Tier | Preset | Report | Result |
 | --- | --- | --- | --- |
-| Light | `light_recon` | `Saved/WeaponHoldCapture_LightReport.txt` | PASS (169 checks, 0 failed) |
-| Medium | `line_marine` | `Saved/WeaponHoldCapture_MediumReport.txt` | PASS (169 checks, 0 failed) |
+| Light | `light_recon` | `Saved/WeaponHoldCapture_LightReport.txt` | PASS (165 checks, 0 failed) |
+| Medium | `line_marine` | `Saved/WeaponHoldCapture_MediumReport.txt` | PASS (165 checks, 0 failed) |
 | Heavy | `siege_breaker` | `Saved/WeaponHoldCapture_HeavyReport.txt` | PASS (165 checks, 0 failed) |
 
 The nine reference-hold checks pass on every tier. Pistol idle: both hands on the grip
@@ -1154,8 +1152,7 @@ misses stay 0.00 and all other clip checks pass. Both hands reach the stock in e
 pose (nearest hand vertex 0.0 cm): the Boss right hand front sits 10.2-16.0 cm ahead of
 the stock rear face in the clips and 10.4 cm in the current hold, and the MiniBoss right
 hand is 23.6-37.1 cm ahead in the clips and 23.6 cm in the hold and station frames. The
-latest hold reruns are **PASS (169 checks, 0 failed)** on Light and Medium (with
-`-ForceLeanRetry`) and **PASS (165 checks, 0 failed)** on Heavy; the
+latest hold reruns are **PASS (165 checks, 0 failed)** on Light, Medium and Heavy; the
 latest station reruns are **PASS (24 checks, 0 failed)** for normal station play and
 **PASS (49 checks, 0 failed)** for the enemy spawn pass (10 of 10 spawned, Boss spawned,
 20 of 20 frames saved, near-cover burst and killed-burst refill checks passed; details in
@@ -1596,8 +1593,7 @@ including the backpedal and upright run steps (PASS 77 / 0 per family). The Pist
 `RunFwd` check also enforces the one-handed run carry (`AM_Run_Pistol` -> `Pistol_Run`),
 and the motion summary applies the same rule as the hold capture. The weapon hold capture after
 the clip change: Medium **PASS 117 / 0**, Heavy **PASS 117 / 0** (history; the current
-Light and Medium reports read **PASS (169 checks, 0 failed)** and Heavy reads **PASS (165
-checks, 0 failed)**). The shared clip level
+Light, Medium and Heavy reports read **PASS (165 checks, 0 failed)**). The shared clip level
 guard still passes (10 clips), the regression test passes, and the animation import reports
 PASS (34 sequences, 28 montages).
 
@@ -2370,3 +2366,7 @@ and both capture audits have 0 audit failures.
   from the pawn's aim. Matters only if PvP arrives.
 - No enemies yet, no sector map, no quests. The station generator core is in, and `/Game/Maps/L_Station` uses it.
 - The HUD is blockout text and lines, not a designed UI.
+
+## Clean-checkout limits
+
+The 31 station generator environment meshes are tracked in Git, with their textures and materials. A tracked-only checkout builds and passes the station impact check and station corridor capture without missing environment asset warnings. Some content stays untracked: `Content/AI/`, the Drone mesh and texture, `Content/Characters/MarineArmor/`, `Content/KuboldTest/`, and `Content/Maps/L_AssetImportTest.umap`. Checks that use those assets need the full `Content/` folder from the main project.
