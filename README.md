@@ -4,22 +4,26 @@ Run the commands below in PowerShell from the project root.
 
 ## Clean checkout checks
 
-The checks need the project `Content/` folder on disk. This includes the tracked maps (`/Game/Maps/L_CoverTest` and `/Game/Maps/L_Station`), character meshes and materials, and station and weapon assets. Some content prerequisites stay untracked in Git:
+The checks need the project `Content/` folder on disk. This includes the tracked maps (`/Game/Maps/L_CoverTest` and `/Game/Maps/L_Station`), character meshes and materials, and station, environment, and weapon assets. The environment kit, cover, planet, station biome, and ReactorRoom assets are tracked, including their `Content/Materials/MI_SM_Env_*` materials. Some content prerequisites stay untracked in Git:
 
 - `Content/AI/`
-- the untracked Drone mesh and texture under `Content/Characters/AlienRobots/`
+- the untracked Drone mesh and texture under `Content/Characters/AlienRobots/`, plus `Content/Materials/MI_SM_Chr_AlienRobot_Drone.uasset`
 - `Content/Characters/MarineArmor/`
-- `Content/Environment/Cover/`
-- `Content/Environment/Planets/`
-- `Content/Environment/StationBiomes/`
-- the untracked ReactorRoom meshes and textures under `Content/Environment/StationKit/`
-- the matching untracked `Content/Materials/MI_SM_*` materials for those meshes
 - `Content/KuboldTest/`
 - `Content/Maps/L_AssetImportTest.umap`
 
-A clean Git checkout without those assets cannot run the checks. Copy the full `Content/` folder from the main project, or import the missing assets, before you build and run a check.
+A clean Git checkout without those assets cannot run the checks that use them. Copy the full `Content/` folder from the main project, or import the missing assets, before you build and run those checks.
 
 The small runtime files that the checks need are tracked in Git: `Config/DefaultEngine.ini`, `Config/DefaultGame.ini`, `Config/DefaultInput.ini`, `Config/DefaultEditor.ini`, `Scripts/marine_customization_manifest.json`, `Scripts/asset_manifest.json`, and the `Scripts/run_*.ps1` scripts. Keep these files in the checkout.
+
+### Impact, cover stance, and station cover checks
+
+These three checks need no untracked runtime config or Content file.
+
+- **Runtime config:** no untracked file is required. Keep the tracked `Config/DefaultEngine.ini`, `Config/DefaultGame.ini`, `Config/DefaultInput.ini`, `Config/DefaultEditor.ini`, `Scripts/marine_customization_manifest.json`, and `Scripts/asset_manifest.json`.
+- **Content:** no untracked file is required. Keep the tracked maps `Content/Maps/L_Station.umap` and `Content/Maps/L_CoverTest.umap`, the tracked station kit, prop, and `SM_Env_Biome_Reactor` assets, the tracked Marine meshes, materials, and animations, `Content/Materials/M_BulletImpact.uasset`, and the tracked AlienTrooper enemy assets.
+
+The untracked assets listed above are not needed by these three checks.
 
 ## Station map
 
