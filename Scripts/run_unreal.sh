@@ -7,7 +7,7 @@
 # turns that rewrite off for the Unreal call, so the /Game/... map stays as typed.
 #
 # Usage:
-#   Scripts/run_unreal.sh editor [extra Unreal arguments...]
+#   Scripts/run_unreal.sh editor [/Game/Maps/Map] [extra Unreal arguments...]
 #       Open the Unreal editor on the map.
 #   Scripts/run_unreal.sh game [/Game/Maps/Map] [extra Unreal arguments...]
 #       Play the map in a window (UnrealEditor.exe, -game).
@@ -21,15 +21,29 @@ ProjectRoot="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -W)"
 Project="$ProjectRoot/AetherwakeEmpires.uproject"
 DefaultMap="/Game/Maps/L_Station"
 
+# Restore a /Game/Maps/... path if Git Bash or another launcher already rewrote it
+# into a Windows path under its own folder.
+normalize_map() {
+  local value="${1//\\//}"
+  if [[ "$value" =~ (^|/)Game/Maps/(.+)$ ]]; then
+    printf '/Game/Maps/%s' "${BASH_REMATCH[2]}"
+  else
+    printf '%s' "$1"
+  fi
+}
+
 Mode="${1:-game}"
 if [ $# -gt 0 ]; then
   shift
 fi
 
 Map="$DefaultMap"
-if [ "$Mode" != "editor" ] && [ $# -gt 0 ] && [ "${1#/}" != "$1" ]; then
-  Map="$1"
-  shift
+if [ $# -gt 0 ]; then
+  FirstArg="${1//\\//}"
+  if [ "${FirstArg#/}" != "$FirstArg" ] || [[ "$FirstArg" == */Game/Maps/* ]]; then
+    Map="$(normalize_map "$1")"
+    shift
+  fi
 fi
 
 # Stop Git Bash from rewriting /Game/... and other slash arguments.
