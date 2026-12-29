@@ -45,7 +45,7 @@ namespace
 	constexpr float ClientReadyTimeoutSeconds = 40.0f;
 
 	void RecordNewTracers(UWorld* World, TArray<TWeakObjectPtr<ASRTracer>>& Seen, TArray<FVector>& OutStarts,
-		TArray<ASRTracer*>* OutNewTracers = nullptr)
+		TArray<ASRTracer*>& OutNewTracers)
 	{
 		if (!World)
 		{
@@ -60,10 +60,7 @@ namespace
 			}
 			Seen.Add(Tracer);
 			OutStarts.Add(Tracer->GetTracerStart());
-			if (OutNewTracers)
-			{
-				OutNewTracers->Add(Tracer);
-			}
+			OutNewTracers.Add(Tracer);
 		}
 	}
 
@@ -107,7 +104,7 @@ namespace
 
 	void PumpTracerCapture(FTracerCapture& Capture, bool& bAttempted, bool bEnabled, AActor* Owner, APlayerController* PC,
 		float DeltaSeconds, const TArray<ASRTracer*>& NewTracers, const FVector& Muzzle, const TCHAR* File,
-		const TCHAR* Step, const TFunction<void(bool, const FString&)>& CheckFn)
+		const TFunction<void(bool, const FString&)>& CheckFn)
 	{
 		if (!bEnabled)
 		{
@@ -511,10 +508,10 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 	TotalTime += DeltaSeconds;
 	StateTime += DeltaSeconds;
 	TArray<ASRTracer*> NewTracers;
-	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts, bCaptureTracer ? &NewTracers : nullptr);
+	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts, NewTracers);
 	PumpTracerCapture(TracerCapture, bCaptureAttempted, bCaptureTracer && HasAuthority(), this, FindLocalController(),
 		DeltaSeconds, NewTracers, ExpectedEnemyMuzzle, TEXT("NetEnemyMarkHostTracer.png"),
-		TEXT("host enemy wall tracer screenshot saved"), [this](bool bOk, const FString& Detail)
+		[this](bool bOk, const FString& Detail)
 		{
 			Check(bOk, TEXT("host enemy wall tracer screenshot saved"), Detail);
 		});
@@ -1087,11 +1084,11 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 	}
 	TotalTime += DeltaSeconds;
 	TArray<ASRTracer*> NewTracers;
-	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts, bCaptureTracer ? &NewTracers : nullptr);
+	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts, NewTracers);
 	APlayerController* LocalPC = UGameplayStatics::GetPlayerController(this, 0);
 	PumpTracerCapture(TracerCapture, bCaptureAttempted, bCaptureTracer, this, LocalPC, DeltaSeconds, NewTracers,
 		HostTest ? HostTest->GetExpectedEnemyMuzzle() : FVector::ZeroVector, TEXT("NetEnemyMarkClientTracer.png"),
-		TEXT("client enemy wall tracer screenshot saved"), [this](bool bOk, const FString& Detail)
+		[this](bool bOk, const FString& Detail)
 		{
 			Check(bOk, TEXT("client enemy wall tracer screenshot saved"), Detail);
 		});
