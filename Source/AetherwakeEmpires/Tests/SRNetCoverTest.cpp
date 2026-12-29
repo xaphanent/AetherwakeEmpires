@@ -178,18 +178,18 @@ void ASRNetCoverTest::SampleClientSlide(ASRMarineCharacter* Client)
 		}
 		else
 		{
-			const int32 ServerSlideSampleCount = ServerSlideSamples.Num();
+			const int32 SampleCount = ServerSlideSamples.Num();
 			float TotalLength = 0.0f;
-			for (int32 Index = 1; Index < ServerSlideSampleCount; ++Index)
+			for (int32 Index = 1; Index < SampleCount; ++Index)
 			{
 				TotalLength += FVector::Dist2D(ServerSlideSamples[Index - 1], ServerSlideSamples[Index]);
 			}
 			FVector MidPose = ServerSlideStartPosition;
-			if (ServerSlideSampleCount > 0 && TotalLength > 0.0f)
+			if (SampleCount > 0 && TotalLength > 0.0f)
 			{
 				const float Target = TotalLength * 0.5f;
 				float Travelled = 0.0f;
-				for (int32 Index = 1; Index < ServerSlideSampleCount; ++Index)
+				for (int32 Index = 1; Index < SampleCount; ++Index)
 				{
 					const float Segment = FVector::Dist2D(ServerSlideSamples[Index - 1], ServerSlideSamples[Index]);
 					if (Travelled + Segment >= Target)
