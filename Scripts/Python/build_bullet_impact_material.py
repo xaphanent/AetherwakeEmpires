@@ -20,7 +20,7 @@ PATTERN_SCALE = 0.48
 # UV space is 0..1 on the engine Plane. p is centered at 0. The pattern fills the
 # plane: the crater sits near r=0.06, the paint-chip ring ends near r=0.22, and the
 # scorch halo fades out before the plane edge.
-PATTERN_COMMON = f"""
+PATTERN = f"""
 float2 p = (UV * 2.0 - 1.0) * {PATTERN_SCALE};
 float r = length(p);
 float a = atan2(p.y, p.x);
@@ -37,13 +37,6 @@ float chip = chipBand * smoothstep(0.52, 0.78, chipField);
 float haloR = 0.34 + 0.045 * sin(a * 2.0 + 0.6) + 0.025 * sin(a * 5.0 - 0.4);
 float haloShape = (1.0 - smoothstep(0.04, haloR, rr)) * lerp(0.42, 0.95, cloudA) * (0.75 + 0.25 * grain);
 float halo = haloShape * 0.36;
-"""
-
-PATTERN_OPACITY = PATTERN_COMMON + """
-return saturate(max(max(hole, chip * 0.68), halo));
-"""
-
-PATTERN_COLOR = PATTERN_COMMON + """
 float lightSide = 0.5 + 0.5 * sin(a + 2.4);
 float3 holeCol = float3(0.008, 0.007, 0.006);
 float3 sootCol = lerp(float3(0.095, 0.080, 0.065), float3(0.030, 0.025, 0.021), smoothstep(0.09, 0.36, rr))
@@ -52,7 +45,7 @@ float3 chipCol = lerp(float3(0.16, 0.15, 0.13), float3(0.32, 0.30, 0.27), cloudA
     * (0.75 + 0.32 * lightSide) * (0.90 + 0.20 * grain);
 float3 col = lerp(sootCol, chipCol, saturate(chip));
 col = lerp(col, holeCol, hole);
-return col;
+return float4(col, saturate(max(max(hole, chip * 0.68), halo)));
 """
 
 
@@ -78,20 +71,28 @@ def main():
     uv = mel.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -900, 0)
     uv.set_editor_property("coordinate_index", 0)
 
-    def custom_node(code, output_type, description, x, y):
-        node = mel.create_material_expression(mat, unreal.MaterialExpressionCustom, x, y)
-        node.set_editor_property("code", code)
-        node.set_editor_property("output_type", output_type)
-        node.set_editor_property("description", description)
-        custom_input = unreal.CustomInput()
-        custom_input.set_editor_property("input_name", "UV")
-        node.set_editor_property("inputs", [custom_input])
-        if not mel.connect_material_expressions(uv, "", node, "UV"):
-            raise RuntimeError("could not connect UV to " + description)
-        return node
+    pattern = mel.create_material_expression(mat, unreal.MaterialExpressionCustom, -600, 0)
+    pattern.set_editor_property("code", PATTERN)
+    pattern.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT4)
+    pattern.set_editor_property("description", "BulletImpactPattern")
+    custom_input = unreal.CustomInput()
+    custom_input.set_editor_property("input_name", "UV")
+    pattern.set_editor_property("inputs", [custom_input])
+    if not mel.connect_material_expressions(uv, "", pattern, "UV"):
+        raise RuntimeError("could not connect UV to the bullet impact pattern")
 
-    color = custom_node(PATTERN_COLOR, unreal.CustomMaterialOutputType.CMOT_FLOAT3, "BulletImpactColor", -500, -120)
-    opacity = custom_node(PATTERN_OPACITY, unreal.CustomMaterialOutputType.CMOT_FLOAT1, "BulletImpactOpacity", -500, 200)
+    def component_mask(x, y, r, g, b, a):
+        mask = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, x, y)
+        mask.set_editor_property("r", r)
+        mask.set_editor_property("g", g)
+        mask.set_editor_property("b", b)
+        mask.set_editor_property("a", a)
+        if not mel.connect_material_expressions(pattern, "", mask, ""):
+            raise RuntimeError("could not connect the bullet impact pattern")
+        return mask
+
+    color = component_mask(-300, -80, True, True, True, False)
+    opacity = component_mask(-300, 90, False, False, False, True)
     mel.connect_material_property(color, "", unreal.MaterialProperty.MP_BASE_COLOR)
     mel.connect_material_property(opacity, "", unreal.MaterialProperty.MP_OPACITY)
 
