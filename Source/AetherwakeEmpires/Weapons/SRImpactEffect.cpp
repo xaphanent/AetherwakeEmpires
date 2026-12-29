@@ -258,9 +258,10 @@ bool ASRBulletMarkPool::AddBulletMark(const FVector& ImpactLocation, const FVect
 	RefreshImpactMaterial();
 	ExpireMarks();
 
-	// The plane mesh faces +Z. A 6-7.5 cm plane holds a small bullet hole and tight soot smudge.
-	// Turn it to the surface normal and spin it so repeated hits do not look identical.
-	const float MarkSize = FMath::FRandRange(0.06f, 0.075f);
+	// The plane mesh faces +Z. The material fills the plane, so a 24-29 cm mark gives a
+	// 17-20 cm soot halo and a 2.9-3.5 cm hole that stay readable in play. Turn it to
+	// the surface normal and spin it so repeated hits do not look identical.
+	const float MarkSize = FMath::FRandRange(0.24f, 0.29f);
 	const float Spin = FMath::FRandRange(0.0f, 2.0f * PI);
 	const FQuat Orientation = FQuat::FindBetweenNormals(FVector::UpVector, Normal) * FQuat(FVector::UpVector, Spin);
 	const FVector MarkScale = bUsingFallbackMark
