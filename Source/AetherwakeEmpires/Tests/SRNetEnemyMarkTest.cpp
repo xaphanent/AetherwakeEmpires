@@ -44,27 +44,86 @@ namespace
 	constexpr float ClientTimeoutSeconds = 70.0f;
 	constexpr float ClientReadyTimeoutSeconds = 40.0f;
 
-	void RecordNewTracers(const UWorld* World, TArray<TWeakObjectPtr<AActor>>& Seen, TArray<FVector>& OutStarts,
+	void RecordNewTracers(UWorld* World, TArray<TWeakObjectPtr<ASRTracer>>& Seen, TArray<FVector>& OutStarts,
 		TArray<ASRTracer*>* OutNewTracers = nullptr)
 	{
 		if (!World)
 		{
 			return;
 		}
-		for (TActorIterator<ASRTracer> It(const_cast<UWorld*>(World)); It; ++It)
+		for (TActorIterator<ASRTracer> It(World); It; ++It)
 		{
 			ASRTracer* Tracer = *It;
-			const TWeakObjectPtr<AActor> Key(Tracer);
-			if (!IsValid(Tracer) || Seen.Contains(Key))
+			if (!IsValid(Tracer) || Seen.Contains(Tracer))
 			{
 				continue;
 			}
-			Seen.Add(Key);
+			Seen.Add(Tracer);
 			OutStarts.Add(Tracer->GetTracerStart());
 			if (OutNewTracers)
 			{
 				OutNewTracers->Add(Tracer);
 			}
+		}
+	}
+
+	void ApplySimulatedLink(APlayerController* PC, const TCHAR* LossArg, const TCHAR* LagArg, const TCHAR* Label,
+		const TFunction<void(const FString&, const FString&)>& LogStep)
+	{
+		if (!PC)
+		{
+			return;
+		}
+		int32 LossPercent = 0;
+		if (FParse::Value(FCommandLine::Get(), LossArg, LossPercent) && LossPercent > 0)
+		{
+			PC->ConsoleCommand(FString::Printf(TEXT("Net PktLoss=%d"), LossPercent));
+			LogStep(Label, FString::Printf(TEXT("packet loss %d percent"), LossPercent));
+		}
+		int32 LagMs = 0;
+		if (FParse::Value(FCommandLine::Get(), LagArg, LagMs) && LagMs > 0)
+		{
+			PC->ConsoleCommand(FString::Printf(TEXT("Net PktLag=%d"), LagMs));
+			PC->ConsoleCommand(FString::Printf(TEXT("Net PktLagVariance=%d"), FMath::Max(1, LagMs / 4)));
+			LogStep(Label, FString::Printf(TEXT("latency %d ms"), LagMs));
+		}
+	}
+
+	ASRTracer* FindEnemyTracer(const TArray<ASRTracer*>& NewTracers, const FVector& Muzzle)
+	{
+		if (Muzzle.IsNearlyZero())
+		{
+			return nullptr;
+		}
+		for (ASRTracer* Tracer : NewTracers)
+		{
+			if (IsValid(Tracer) && FVector::Dist(Tracer->GetTracerStart(), Muzzle) <= MaxTracerMuzzleDistanceCm)
+			{
+				return Tracer;
+			}
+		}
+		return nullptr;
+	}
+
+	void PumpTracerCapture(FTracerCapture& Capture, bool& bAttempted, bool bEnabled, AActor* Owner, APlayerController* PC,
+		float DeltaSeconds, const TArray<ASRTracer*>& NewTracers, const FVector& Muzzle, const TCHAR* File,
+		const TCHAR* Step, const TFunction<void(bool, const FString&)>& CheckFn)
+	{
+		if (!bEnabled)
+		{
+			return;
+		}
+		if (!bAttempted)
+		{
+			if (ASRTracer* Tracer = FindEnemyTracer(NewTracers, Muzzle))
+			{
+				bAttempted = true;
+				Capture.Begin(Owner->GetWorld(), Owner, PC, Tracer, File, CheckFn);
+			}
+		}
+		if (Capture.IsActive())
+		{
+			Capture.Tick(DeltaSeconds, PC, CheckFn);
 		}
 	}
 
@@ -452,59 +511,20 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 	TotalTime += DeltaSeconds;
 	StateTime += DeltaSeconds;
 	TArray<ASRTracer*> NewTracers;
-	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts, &NewTracers);
-	if (bCaptureTracer && !bCaptureAttempted && HasAuthority())
-	{
-		for (ASRTracer* Tracer : NewTracers)
-		{
-			if (IsValid(Tracer) && (ExpectedEnemyMuzzle.IsNearlyZero()
-				|| FVector::Dist(Tracer->GetTracerStart(), ExpectedEnemyMuzzle) <= MaxTracerMuzzleDistanceCm))
-			{
-				bCaptureAttempted = true;
-				TracerCapture.Begin(GetWorld(), this, FindLocalController(), Tracer, TEXT("NetEnemyMarkHostTracer.png"),
-					[this](bool bOk, const FString& Detail)
-					{
-						Check(bOk, TEXT("host enemy wall tracer screenshot saved"), Detail);
-					});
-				break;
-			}
-		}
-	}
-	if (TracerCapture.IsActive())
-	{
-		TracerCapture.Tick(DeltaSeconds, FindLocalController(), [this](bool bOk, const FString& Detail)
+	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts, bCaptureTracer ? &NewTracers : nullptr);
+	PumpTracerCapture(TracerCapture, bCaptureAttempted, bCaptureTracer && HasAuthority(), this, FindLocalController(),
+		DeltaSeconds, NewTracers, ExpectedEnemyMuzzle, TEXT("NetEnemyMarkHostTracer.png"),
+		TEXT("host enemy wall tracer screenshot saved"), [this](bool bOk, const FString& Detail)
 		{
 			Check(bOk, TEXT("host enemy wall tracer screenshot saved"), Detail);
 		});
-	}
 
 	// Optional simulated latency and packet loss on the host's link to the client.
-	if (!bHostLossApplied && GetNetMode() != NM_Client)
+	if (!bLinkApplied && GetNetMode() != NM_Client)
 	{
-		bHostLossApplied = true;
-		int32 HostLossPercent = 0;
-		if (FParse::Value(FCommandLine::Get(), TEXT("SRHostLoss="), HostLossPercent) && HostLossPercent > 0)
-		{
-			if (APlayerController* HostPC = FindLocalController())
-			{
-				HostPC->ConsoleCommand(FString::Printf(TEXT("Net PktLoss=%d"), HostLossPercent));
-				LogStep(TEXT("host link"), FString::Printf(TEXT("packet loss %d percent"), HostLossPercent));
-			}
-		}
-	}
-	if (!bHostLagApplied && GetNetMode() != NM_Client)
-	{
-		bHostLagApplied = true;
-		int32 HostLagMs = 0;
-		if (FParse::Value(FCommandLine::Get(), TEXT("SRHostLag="), HostLagMs) && HostLagMs > 0)
-		{
-			if (APlayerController* HostPC = FindLocalController())
-			{
-				HostPC->ConsoleCommand(FString::Printf(TEXT("Net PktLag=%d"), HostLagMs));
-				HostPC->ConsoleCommand(FString::Printf(TEXT("Net PktLagVariance=%d"), FMath::Max(1, HostLagMs / 4)));
-				LogStep(TEXT("host link"), FString::Printf(TEXT("latency %d ms"), HostLagMs));
-			}
-		}
+		bLinkApplied = true;
+		ApplySimulatedLink(FindLocalController(), TEXT("SRHostLoss="), TEXT("SRHostLag="), TEXT("host link"),
+			[this](const FString& Step, const FString& Detail) { LogStep(Step, Detail); });
 	}
 
 	if (TotalTime > HostTimeoutSeconds)
@@ -1067,61 +1087,21 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 	}
 	TotalTime += DeltaSeconds;
 	TArray<ASRTracer*> NewTracers;
-	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts, &NewTracers);
+	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts, bCaptureTracer ? &NewTracers : nullptr);
 	APlayerController* LocalPC = UGameplayStatics::GetPlayerController(this, 0);
-	if (bCaptureTracer && !bCaptureAttempted)
-	{
-		const FVector Muzzle = HostTest ? HostTest->GetExpectedEnemyMuzzle() : FVector::ZeroVector;
-		for (ASRTracer* Tracer : NewTracers)
-		{
-			if (IsValid(Tracer) && (Muzzle.IsNearlyZero()
-				|| FVector::Dist(Tracer->GetTracerStart(), Muzzle) <= MaxTracerMuzzleDistanceCm))
-			{
-				bCaptureAttempted = true;
-				TracerCapture.Begin(GetWorld(), this, LocalPC, Tracer, TEXT("NetEnemyMarkClientTracer.png"),
-					[this](bool bOk, const FString& Detail)
-					{
-						Check(bOk, TEXT("client enemy wall tracer screenshot saved"), Detail);
-					});
-				break;
-			}
-		}
-	}
-	if (TracerCapture.IsActive())
-	{
-		TracerCapture.Tick(DeltaSeconds, LocalPC, [this](bool bOk, const FString& Detail)
+	PumpTracerCapture(TracerCapture, bCaptureAttempted, bCaptureTracer, this, LocalPC, DeltaSeconds, NewTracers,
+		HostTest ? HostTest->GetExpectedEnemyMuzzle() : FVector::ZeroVector, TEXT("NetEnemyMarkClientTracer.png"),
+		TEXT("client enemy wall tracer screenshot saved"), [this](bool bOk, const FString& Detail)
 		{
 			Check(bOk, TEXT("client enemy wall tracer screenshot saved"), Detail);
 		});
-	}
 
 	// Optional simulated latency and packet loss on the client's link.
-	if (!bLossApplied && GetNetMode() == NM_Client)
+	if (!bLinkApplied && GetNetMode() == NM_Client)
 	{
-		bLossApplied = true;
-		int32 RequestedLoss = 0;
-		if (FParse::Value(FCommandLine::Get(), TEXT("SRLoss="), RequestedLoss) && RequestedLoss > 0)
-		{
-			if (APlayerController* LossPC = UGameplayStatics::GetPlayerController(this, 0))
-			{
-				LossPC->ConsoleCommand(FString::Printf(TEXT("Net PktLoss=%d"), RequestedLoss));
-				LogStep(TEXT("client link"), FString::Printf(TEXT("packet loss %d percent"), RequestedLoss));
-			}
-		}
-	}
-	if (!bLagApplied && GetNetMode() == NM_Client)
-	{
-		bLagApplied = true;
-		int32 RequestedLag = 0;
-		if (FParse::Value(FCommandLine::Get(), TEXT("SRLag="), RequestedLag) && RequestedLag > 0)
-		{
-			if (APlayerController* LagPC = UGameplayStatics::GetPlayerController(this, 0))
-			{
-				LagPC->ConsoleCommand(FString::Printf(TEXT("Net PktLag=%d"), RequestedLag));
-				LagPC->ConsoleCommand(FString::Printf(TEXT("Net PktLagVariance=%d"), FMath::Max(1, RequestedLag / 4)));
-				LogStep(TEXT("client link"), FString::Printf(TEXT("latency %d ms"), RequestedLag));
-			}
-		}
+		bLinkApplied = true;
+		ApplySimulatedLink(LocalPC, TEXT("SRLoss="), TEXT("SRLag="), TEXT("client link"),
+			[this](const FString& Step, const FString& Detail) { LogStep(Step, Detail); });
 	}
 
 	if (TotalTime > ClientTimeoutSeconds)

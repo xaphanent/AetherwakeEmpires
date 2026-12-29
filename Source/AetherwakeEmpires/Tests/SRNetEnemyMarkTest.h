@@ -120,7 +120,7 @@ protected:
 
 	TArray<FString> Results;
 	TArray<FVector> ObservedTracerStarts;
-	TArray<TWeakObjectPtr<AActor>> SeenTracers;
+	TArray<TWeakObjectPtr<ASRTracer>> SeenTracers;
 	float TotalTime = 0.0f;
 	float StateTime = 0.0f;
 	int32 State = 0;
@@ -128,8 +128,7 @@ protected:
 	int32 Failures = 0;
 	bool bPlayersLogged = false;
 	bool bWallShotArmed = false;
-	bool bHostLagApplied = false;
-	bool bHostLossApplied = false;
+	bool bLinkApplied = false;
 	bool bFinished = false;
 	FTracerCapture TracerCapture;
 	bool bCaptureTracer = false;
@@ -185,13 +184,12 @@ protected:
 	FVector ExpectedClientHitPoint = FVector::ZeroVector;
 	FVector ExpectedEnemyMuzzle = FVector::ZeroVector;
 	TArray<FVector> ObservedTracerStarts;
-	TArray<TWeakObjectPtr<AActor>> SeenTracers;
+	TArray<TWeakObjectPtr<ASRTracer>> SeenTracers;
 	FTracerCapture TracerCapture;
 	bool bCaptureTracer = false;
 	bool bCaptureAttempted = false;
 	bool bSentReady = false;
 	float ReadySendRetryTime = 0.0f;
-	bool bLagApplied = false;
-	bool bLossApplied = false;
+	bool bLinkApplied = false;
 	bool bFinished = false;
 };

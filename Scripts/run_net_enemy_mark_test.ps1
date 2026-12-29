@@ -25,8 +25,7 @@ $HostReport = Join-Path $ProjectRoot "Saved\NetEnemyMarkHostReport.txt"
 $ClientReport = Join-Path $ProjectRoot "Saved\NetEnemyMarkClientReport.txt"
 $TracerFrame = Join-Path $ProjectRoot "Saved\NetEnemyMarkClientTracer.png"
 $HostTracerFrame = Join-Path $ProjectRoot "Saved\NetEnemyMarkHostTracer.png"
-$RenderHostArgs = if ($CaptureTracer) { @("-windowed", "-ResX=1280", "-ResY=720", "-SRNetEnemyMarkCapture") } else { @("-nullrhi") }
-$RenderClientArgs = if ($CaptureTracer) { @("-windowed", "-ResX=1280", "-ResY=720", "-SRNetEnemyMarkCapture") } else { @("-nullrhi") }
+$RenderArgs = if ($CaptureTracer) { @("-windowed", "-ResX=1280", "-ResY=720", "-SRNetEnemyMarkCapture") } else { @("-nullrhi") }
 if ($CaptureTracer -and $ClientStartDelayMs -eq 12000) { $ClientStartDelayMs = 25000 }
 
 New-Item -ItemType Directory -Force -Path $Logs | Out-Null
@@ -41,14 +40,14 @@ if ($CaptureTracer) {
 
 $HostArgs = @(
     "`"$Project`"", "`"/Game/Maps/L_Station?listen`"", "-game"
-) + $RenderHostArgs + @(
+) + $RenderArgs + @(
     "-SRNetEnemyMarkTest", "-port=7777", "-log", "-abslog=`"$HostLog`""
 )
 if ($HostLagMs -gt 0) { $HostArgs += "-SRHostLag=$HostLagMs" }
 if ($HostLossPct -gt 0) { $HostArgs += "-SRHostLoss=$HostLossPct" }
 $ClientArgs = @(
     "`"$Project`"", "127.0.0.1:7777", "-game"
-) + $RenderClientArgs + @(
+) + $RenderArgs + @(
     "-ExecCmds=`"t.MaxFPS 30`"", "-SRNetEnemyMarkObserver", "-log", "-abslog=`"$ClientLog`""
 )
 if ($LagMs -gt 0) { $ClientArgs += "-SRLag=$LagMs" }
