@@ -912,7 +912,7 @@ weapon side so the right hand and pistol show from the front. The Heavy default 
 camera is pulled back so the full helmet stays in the frame. Medium and Heavy windowed
 recaptures confirm the pistol grip stays on the right hand and the Heavy pistol and hand
 stay clear of the chest and shoulder armor. The Heavy run of the combined check reported
-**PASS (122 checks, 0 failed)**. Later hold capture runs added more checks; the 12-27
+**PASS (122 checks, 0 failed)**. Later hold capture runs added more checks; the 12-28
 windowed reruns read **PASS (165 checks, 0 failed)** on Light, Medium and Heavy, and the
 12-28 Light and Medium `-ForceLeanRetry` reruns read **PASS (169 checks, 0 failed)** (see
 the report update below).
