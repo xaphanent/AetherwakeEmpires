@@ -27,7 +27,7 @@
 
 namespace
 {
-	const int32 SampleCount = 6;
+	const int32 KuboldSampleCount = 6;
 	const TCHAR* ViewNames[] = { TEXT("Front"), TEXT("FrontLeft"), TEXT("RightSide"), TEXT("BackRight") };
 	const int32 ViewCount = 4;
 }
@@ -335,9 +335,9 @@ bool ASRKuboldCaptureTest::Init()
 	for (int32 ClipIndex = 0; ClipIndex < Clips.Num(); ++ClipIndex)
 	{
 		const FClip& Clip = Clips[ClipIndex];
-		for (int32 Sample = 0; Sample < SampleCount; ++Sample)
+		for (int32 Sample = 0; Sample < KuboldSampleCount; ++Sample)
 		{
-			const float U = Clip.bLoop ? static_cast<float>(Sample) / SampleCount : static_cast<float>(Sample) / (SampleCount - 1);
+			const float U = Clip.bLoop ? static_cast<float>(Sample) / KuboldSampleCount : static_cast<float>(Sample) / (KuboldSampleCount - 1);
 			for (int32 View = 0; View < ViewCount; ++View)
 			{
 				FShot Shot;
@@ -349,7 +349,7 @@ bool ASRKuboldCaptureTest::Init()
 			}
 		}
 	}
-	LogLine(FString::Printf(TEXT("shot list: %d clips, %d views, %d samples -> %d frames in %s"), Clips.Num(), ViewCount, SampleCount, Shots.Num(), *ShotDir));
+	LogLine(FString::Printf(TEXT("shot list: %d clips, %d views, %d samples -> %d frames in %s"), Clips.Num(), ViewCount, KuboldSampleCount, Shots.Num(), *ShotDir));
 	// Each frame takes about 0.3 s (pose, settle, capture). Give the list room plus a fixed margin.
 	TimeoutSeconds = 120.0f + Shots.Num() * 0.9f;
 
