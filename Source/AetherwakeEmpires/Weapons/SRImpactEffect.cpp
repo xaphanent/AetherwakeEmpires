@@ -10,7 +10,6 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "SRTunables.h"
-#include "UObject/ConstructorHelpers.h"
 #include "Weapons/SRProjectile.h"
 #include "Weapons/SRTracer.h"
 
@@ -31,19 +30,6 @@ ASRBulletMarkPool::ASRBulletMarkPool()
 	MarkMesh->SetCanEverAffectNavigation(false);
 	MarkMesh->ComponentTags.Add(FName(TEXT("BulletMark")));
 
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> PlaneMesh(TEXT("/Engine/BasicShapes/Plane.Plane"));
-	if (PlaneMesh.Succeeded())
-	{
-		MarkMesh->SetStaticMesh(PlaneMesh.Object);
-	}
-
-	// Load the impact material with the class so its shader is ready before the first shot lands.
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> ImpactMaterial(TEXT("/Game/Materials/M_BulletImpact.M_BulletImpact"));
-	if (ImpactMaterial.Succeeded())
-	{
-		MarkMesh->SetMaterial(0, ImpactMaterial.Object);
-	}
-
 	SlotTransforms.SetNum(MaxMarks);
 	SlotTimes.Init(0.0, MaxMarks);
 	SlotLive.Init(0, MaxMarks);
@@ -54,24 +40,42 @@ void ASRBulletMarkPool::BeginPlay()
 	Super::BeginPlay();
 	SetActorEnableCollision(false);
 	SetActorTickEnabled(false);
-
-	// One shared material for the whole pool, not one dynamic material per mark.
-	// The procedural material draws the soot splat, crater, bare rim and cracks on a flat plane.
-	if (MarkMesh)
+	if (!MarkMesh)
 	{
-		if (UMaterialInterface* ImpactMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_BulletImpact.M_BulletImpact")))
-		{
-			MarkMesh->SetMaterial(0, ImpactMaterial);
-		}
-		else if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
-		{
-			if (UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(BaseMaterial, this))
-			{
-				Material->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.025f, 0.022f, 0.018f));
-				MarkMesh->SetMaterial(0, Material);
-			}
-		}
+		return;
 	}
+
+	// Load the shared mark material once and compile it before the first mark so it never
+	// draws with the default checkerboard while the shader is still compiling.
+	if (UMaterialInterface* ImpactMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_BulletImpact.M_BulletImpact")))
+	{
+		if (UStaticMesh* PlaneMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane")))
+		{
+			MarkMesh->SetStaticMesh(PlaneMesh);
+			MarkMesh->SetMaterial(0, ImpactMaterial);
+			ImpactMaterial->EnsureIsComplete();
+			bCanDrawMarks = true;
+		}
+		return;
+	}
+
+	// Without M_BulletImpact, use a small dark sphere so a raw plane is never drawn.
+	UStaticMesh* SphereMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	if (!SphereMesh || !BaseMaterial)
+	{
+		return;
+	}
+	MarkMesh->SetStaticMesh(SphereMesh);
+	MarkMesh->SetMaterial(0, BaseMaterial);
+	BaseMaterial->EnsureIsComplete();
+	if (UMaterialInstanceDynamic* Fallback = UMaterialInstanceDynamic::Create(BaseMaterial, this))
+	{
+		Fallback->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.02f, 0.018f, 0.015f));
+		MarkMesh->SetMaterial(0, Fallback);
+	}
+	bUsingFallbackMark = true;
+	bCanDrawMarks = true;
 }
 
 ASRBulletMarkPool* ASRBulletMarkPool::Find(const UWorld* World)
@@ -157,7 +161,7 @@ void ASRBulletMarkPool::Tick(float DeltaSeconds)
 
 bool ASRBulletMarkPool::AddBulletMark(const FVector& ImpactLocation, const FVector& ImpactNormal)
 {
-	if (!MarkMesh || MaxMarks <= 0)
+	if (!MarkMesh || !bCanDrawMarks || MaxMarks <= 0)
 	{
 		return false;
 	}
@@ -173,8 +177,10 @@ bool ASRBulletMarkPool::AddBulletMark(const FVector& ImpactLocation, const FVect
 	const float MarkSize = FMath::FRandRange(0.06f, 0.075f);
 	const float Spin = FMath::FRandRange(0.0f, 2.0f * PI);
 	const FQuat Orientation = FQuat::FindBetweenNormals(FVector::UpVector, Normal) * FQuat(FVector::UpVector, Spin);
-	const FTransform MarkTransform(Orientation, ImpactLocation + Normal * 0.3f,
-		FVector(MarkSize, MarkSize, 1.0f));
+	const FVector MarkScale = bUsingFallbackMark
+		? FVector(0.02f, 0.02f, 0.005f)
+		: FVector(MarkSize, MarkSize, 1.0f);
+	const FTransform MarkTransform(Orientation, ImpactLocation + Normal * 0.3f, MarkScale);
 	int32 Slot = INDEX_NONE;
 	for (int32 Index = 0; Index < InstanceCount; ++Index)
 	{

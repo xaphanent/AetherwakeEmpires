@@ -58,6 +58,8 @@ private:
 	TArray<uint8> SlotLive;
 	int32 InstanceCount = 0;
 	int32 LiveCount = 0;
+	bool bCanDrawMarks = false;
+	bool bUsingFallbackMark = false;
 };
 
 /** A spark and a short light flash where a shot lands. */
