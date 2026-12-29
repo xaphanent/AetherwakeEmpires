@@ -27,3 +27,8 @@ DerivedDataCache/
 # Python bytecode caches
 __pycache__/
 *.pyc
+
+# Unused third-party source packs and test content
+CoverShooter/
+Kubold/
+Content/KuboldTest/
