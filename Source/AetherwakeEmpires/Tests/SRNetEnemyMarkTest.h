@@ -128,6 +128,7 @@ protected:
 	int32 Failures = 0;
 	bool bPlayersLogged = false;
 	bool bWallShotArmed = false;
+	bool bWallShotReleased = false;
 	bool bLinkApplied = false;
 	bool bFinished = false;
 	FTracerCapture TracerCapture;
@@ -189,6 +190,9 @@ protected:
 	bool bCaptureTracer = false;
 	bool bCaptureAttempted = false;
 	bool bSentReady = false;
+	bool bClientEnemySeen = false;
+	FString ClientEnemyDetail;
+	float ClosestClientEnemyMuzzleCm = -1.0f;
 	float ReadySendRetryTime = 0.0f;
 	bool bLinkApplied = false;
 	bool bFinished = false;

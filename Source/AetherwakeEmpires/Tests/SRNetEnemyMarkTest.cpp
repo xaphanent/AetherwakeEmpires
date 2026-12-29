@@ -1,5 +1,6 @@
 #include "Tests/SRNetEnemyMarkTest.h"
 
+#include "AI/SREnemyCharacter.h"
 #include "AI/SRUtilityBrainComponent.h"
 #include "AetherwakeEmpires.h"
 #include "Camera/CameraActor.h"
@@ -7,11 +8,13 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Cover/SRCoverActor.h"
 #include "Cover/SRCoverComponent.h"
 #include "Cover/SRCoverTypes.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -652,7 +655,7 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 		StateTime = 0.0f;
 		break;
 	}
-	case 2: // Let the weapon mount in the enemy's hand, fire, then check the host mark.
+	case 2: // Let the weapon mount in the enemy's hand, settle into combat, fire, then check the host mark.
 	{
 		if (!bWallShotArmed)
 		{
@@ -670,13 +673,37 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 				{
 					Enemy->SetActorRotation(FRotator(0.0f, FireDirection.Rotation().Yaw, 0.0f));
 				}
-				ExpectedEnemyMuzzle = Enemy->GetEnemyWeapon()
-					? Enemy->GetEnemyWeapon()->GetMuzzleLocation() : FVector::ZeroVector;
-				ForceNetUpdate();
+				// Hold the shot until the enemy has switched to its combat stance, so the
+				// shot and the captured frame use the same holding pose.
 				Enemy->ForceAttackTarget(HostMarine);
-				Enemy->AllowOneShotNow();
+				Enemy->DelayAttack(0.5f);
 			}
 			bWallShotArmed = true;
+			StateTime = 0.0f;
+			break;
+		}
+		if (Enemy && !bWallShotReleased)
+		{
+			if (StateTime < 0.5f)
+			{
+				break;
+			}
+			if (HostMarine)
+			{
+				const FVector MarineTarget = HostMarine->GetCapsuleComponent()
+					? HostMarine->GetCapsuleComponent()->GetComponentLocation() : HostMarine->GetActorLocation();
+				const FVector EnemyEye = Enemy->GetActorLocation() + FVector(0.0f, 0.0f, 50.0f);
+				const FVector FireDirection = (MarineTarget - EnemyEye).GetSafeNormal();
+				if (!FireDirection.IsNearlyZero())
+				{
+					Enemy->SetActorRotation(FRotator(0.0f, FireDirection.Rotation().Yaw, 0.0f));
+				}
+				ExpectedEnemyMuzzle = Enemy->GetEnemyWeapon()
+					? Enemy->GetEnemyWeapon()->GetMuzzleLocation() : FVector::ZeroVector;
+			}
+			ForceNetUpdate();
+			Enemy->AllowOneShotNow();
+			bWallShotReleased = true;
 			break;
 		}
 		const ASRBulletMarkPool* Pool = ASRBulletMarkPool::Find(GetWorld());
@@ -1085,6 +1112,35 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 	TotalTime += DeltaSeconds;
 	TArray<ASRTracer*> NewTracers;
 	RecordNewTracers(GetWorld(), SeenTracers, ObservedTracerStarts, NewTracers);
+	for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
+	{
+		ASREnemyCharacter* Enemy = *It;
+		if (!IsValid(Enemy) || !Enemy->HasRiggedEnemyMesh() || !Enemy->GetEnemySkeletalMesh()
+			|| !Enemy->GetEnemySkeletalMesh()->IsVisible() || !Enemy->GetEnemyWeapon())
+		{
+			continue;
+		}
+		const USkeletalMesh* SkinnedMesh = Enemy->GetEnemySkeletalMesh()->GetSkeletalMeshAsset();
+		ASRWeaponBase* Weapon = Enemy->GetEnemyWeapon();
+		const bool bWeaponAttached = Weapon->GetRootComponent() && Weapon->GetRootComponent()->GetAttachParent() != nullptr;
+		if (!bClientEnemySeen)
+		{
+			bClientEnemySeen = true;
+			ClientEnemyDetail = FString::Printf(TEXT("enemy=%s archetype=%d mesh=%s visible=1 weapon=%s catalog=%s attached=%d actor=%s"),
+				*Enemy->GetName(), static_cast<int32>(Enemy->GetEnemyArchetype()),
+				SkinnedMesh ? *SkinnedMesh->GetName() : TEXT("none"), *Weapon->GetName(),
+				*Weapon->GetCatalogWeaponId().ToString(), bWeaponAttached ? 1 : 0,
+				*Enemy->GetActorLocation().ToCompactString());
+		}
+		if (HostTest && !HostTest->GetExpectedEnemyMuzzle().IsNearlyZero())
+		{
+			const float MuzzleDistance = FVector::Dist(Weapon->GetMuzzleLocation(), HostTest->GetExpectedEnemyMuzzle());
+			if (ClosestClientEnemyMuzzleCm < 0.0f || MuzzleDistance < ClosestClientEnemyMuzzleCm)
+			{
+				ClosestClientEnemyMuzzleCm = MuzzleDistance;
+			}
+		}
+	}
 	APlayerController* LocalPC = UGameplayStatics::GetPlayerController(this, 0);
 	PumpTracerCapture(TracerCapture, bCaptureAttempted, bCaptureTracer, this, LocalPC, DeltaSeconds, NewTracers,
 		HostTest ? HostTest->GetExpectedEnemyMuzzle() : FVector::ZeroVector, TEXT("NetEnemyMarkClientTracer.png"),
@@ -1226,6 +1282,8 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 		TEXT("client receives the mark from the enemy shot at the client player"),
 		FString::Printf(TEXT("expectedPoint=%s distance=%.2fcm live=%d"),
 			*ExpectedClientHitPoint.ToCompactString(), ClientDistance, LiveMarks));
+	Check(bClientEnemySeen, TEXT("client sees the replicated enemy model"),
+		FString::Printf(TEXT("%s closestMuzzle=%.2fcm"), *ClientEnemyDetail, ClosestClientEnemyMuzzleCm));
 	const bool bHasFirstTracer = ObservedTracerStarts.Num() > 0;
 	const FVector FirstTracerStart = bHasFirstTracer ? ObservedTracerStarts[0] : FVector::ZeroVector;
 	const float FirstTracerMuzzleDistance = (bHasFirstTracer && !ExpectedEnemyMuzzle.IsNearlyZero())
