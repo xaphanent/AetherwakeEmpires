@@ -619,7 +619,7 @@ static FEnemyMaterialInfo ReadEnemyMaterialInfo(UMaterialInterface* Material)
 	Info.MaterialPath = Material->GetPathName();
 	Info.Master = Material->GetBaseMaterial();
 	Info.bSurfaceMaster = Info.Master && Info.Master->GetName() == FString(TEXT("M_SR_Surface"));
-	Info.bSkeletal = Info.Master && Info.Master->bUsedWithSkeletalMesh;
+	Info.bSkeletal = Info.Master && Info.Master->GetUsageByFlag(MATUSAGE_SkeletalMesh);
 	if (UMaterialInstance* Instance = Cast<UMaterialInstance>(Material))
 	{
 		Info.bInstance = true;

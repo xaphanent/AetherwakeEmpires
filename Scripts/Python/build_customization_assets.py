@@ -269,7 +269,14 @@ def rebuild_master_material(name, marine):
     # static mesh components; the instanced render path replaces any material without
     # the instanced-static usage flag with the engine default checker material, so the
     # room panels showed the default checker tiles instead of the grime material.
-    for usage_name in ("MATUSAGE_SKELETAL_MESH", "MATUSAGE_STATIC_MESH", "MATUSAGE_INSTANCED_STATIC_MESHES"):
+    # Environment meshes, station kit and props use Nanite, so M_SR_Surface needs the
+    # Nanite usage flag or every instance logs a missing usage flag warning and falls
+    # back to the default material. Characters stay off Nanite, so M_SR_MarineArmor
+    # does not enable the flag.
+    usage_names = ["MATUSAGE_SKELETAL_MESH", "MATUSAGE_STATIC_MESH", "MATUSAGE_INSTANCED_STATIC_MESHES"]
+    if not marine:
+        usage_names.append("MATUSAGE_NANITE")
+    for usage_name in usage_names:
         usage = getattr(unreal.MaterialUsage, usage_name, None)
         if usage is None:
             warn("material usage enum missing: " + usage_name)
@@ -278,13 +285,16 @@ def rebuild_master_material(name, marine):
     mat.set_editor_property("used_with_skeletal_mesh", True)
     mat.set_editor_property("used_with_static_mesh", True)
     mat.set_editor_property("used_with_instanced_static_meshes", True)
+    if not marine:
+        mat.set_editor_property("used_with_nanite", True)
 
     mel.recompile_material(mat)
     unreal.EditorAssetLibrary.save_loaded_asset(mat)
-    log("master material usage: SkeletalMesh=%s StaticMesh=%s InstancedStaticMeshes=%s" % (
+    log("master material usage: SkeletalMesh=%s StaticMesh=%s InstancedStaticMeshes=%s Nanite=%s" % (
         mel.has_material_usage(mat, unreal.MaterialUsage.MATUSAGE_SKELETAL_MESH),
         mel.has_material_usage(mat, unreal.MaterialUsage.MATUSAGE_STATIC_MESH),
-        mel.has_material_usage(mat, getattr(unreal.MaterialUsage, "MATUSAGE_INSTANCED_STATIC_MESHES", None))))
+        mel.has_material_usage(mat, getattr(unreal.MaterialUsage, "MATUSAGE_INSTANCED_STATIC_MESHES", None)),
+        mel.has_material_usage(mat, getattr(unreal.MaterialUsage, "MATUSAGE_NANITE", None))))
     log("master material ready: " + path)
     return mat
 
