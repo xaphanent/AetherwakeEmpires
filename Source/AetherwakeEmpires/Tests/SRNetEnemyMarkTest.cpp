@@ -1092,6 +1092,10 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 		{
 			Check(bOk, TEXT("client enemy wall tracer screenshot saved"), Detail);
 		});
+	if (TracerCapture.IsActive())
+	{
+		return;
+	}
 
 	// Optional simulated latency and packet loss on the client's link.
 	if (!bLinkApplied && GetNetMode() == NM_Client)
