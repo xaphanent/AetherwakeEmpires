@@ -55,6 +55,7 @@ private:
 	void ExpireMarks();
 	void HideSlot(int32 Slot);
 	bool IsImpactMaterialReady() const;
+	void BeginFallbackMark();
 	void RefreshImpactMaterial();
 	void ApplyImpactMaterial();
 

@@ -51,41 +51,43 @@ void ASRBulletMarkPool::BeginPlay()
 
 	ImpactMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_BulletImpact.M_BulletImpact"));
 	ImpactPlaneMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
-	if (ImpactMaterial && ImpactPlaneMesh)
+	if (!ImpactMaterial || !ImpactPlaneMesh)
 	{
-		ImpactMaterial->EnsureIsComplete();
-		if (IsImpactMaterialReady())
-		{
-			ApplyImpactMaterial();
-			return;
-		}
-		// The shader map is still compiling (for example on a cold shader cache). Keep the
-		// safe fallback until it is complete so an uncompiled material never draws a checkerboard.
-		bWaitingForImpactMaterial = true;
+		return;
+	}
+	ImpactMaterial->EnsureIsComplete();
+	if (IsImpactMaterialReady())
+	{
+		ApplyImpactMaterial();
+		return;
 	}
 
-	// Without a ready M_BulletImpact, use a small dark sphere so a raw plane or an
-	// incomplete material is never drawn.
+	// The shader map is still compiling (for example on a cold shader cache). Keep a dark
+	// sphere fallback until it is complete so an uncompiled material never draws a checkerboard.
+	bWaitingForImpactMaterial = true;
+	BeginFallbackMark();
+	SetActorTickEnabled(true);
+}
+
+void ASRBulletMarkPool::BeginFallbackMark()
+{
 	UStaticMesh* SphereMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	if (!SphereMesh || !BaseMaterial)
 	{
 		return;
 	}
-	MarkMesh->SetStaticMesh(SphereMesh);
-	MarkMesh->SetMaterial(0, BaseMaterial);
 	BaseMaterial->EnsureIsComplete();
+	UMaterialInterface* MarkMaterial = BaseMaterial;
 	if (UMaterialInstanceDynamic* Fallback = UMaterialInstanceDynamic::Create(BaseMaterial, this))
 	{
 		Fallback->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.02f, 0.018f, 0.015f));
-		MarkMesh->SetMaterial(0, Fallback);
+		MarkMaterial = Fallback;
 	}
+	MarkMesh->SetStaticMesh(SphereMesh);
+	MarkMesh->SetMaterial(0, MarkMaterial);
 	bUsingFallbackMark = true;
 	bCanDrawMarks = true;
-	if (bWaitingForImpactMaterial)
-	{
-		SetActorTickEnabled(true);
-	}
 }
 
 bool ASRBulletMarkPool::IsImpactMaterialReady() const
@@ -130,7 +132,7 @@ void ASRBulletMarkPool::ApplyImpactMaterial()
 			{
 				continue;
 			}
-			const float MarkSize = SlotMarkSizes.IsValidIndex(Index) ? SlotMarkSizes[Index] : 0.065f;
+			const float MarkSize = SlotMarkSizes[Index];
 			FTransform PlaneTransform = SlotTransforms[Index];
 			PlaneTransform.SetScale3D(FVector(MarkSize, MarkSize, 1.0f));
 			SlotTransforms[Index] = PlaneTransform;
