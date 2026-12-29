@@ -1,9 +1,10 @@
 """Build the shared /Game/Materials/M_BulletImpact material for pooled bullet marks.
 
-The mark mesh is a flat engine Plane. This unlit translucent material fills the
+The mark mesh is a flat engine Plane. This lit translucent material fills the
 plane with an irregular bullet crater, a broken chipped-paint ring and a soft
-scorch halo. Alpha fades to zero at the edge so the square plane never shows and
-the hit surface stays visible through the scorch.
+scorch halo. It uses the same lighting as the hit surface, so the mark stays dark
+in dim light instead of glowing. Alpha fades to zero at the edge so the square
+plane never shows and the hit surface stays visible through the scorch.
 
 Run headless:
   UnrealEditor-Cmd.exe <project>.uproject -run=pythonscript -script="Scripts/Python/build_bullet_impact_material.py"
@@ -69,7 +70,7 @@ def main():
         raise RuntimeError("could not create material " + MATERIAL_PATH)
 
     mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
-    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
     mat.set_editor_property("used_with_static_mesh", True)
     mat.set_editor_property("used_with_instanced_static_meshes", True)
 
@@ -91,7 +92,7 @@ def main():
 
     color = custom_node(PATTERN_COLOR, unreal.CustomMaterialOutputType.CMOT_FLOAT3, "BulletImpactColor", -500, -120)
     opacity = custom_node(PATTERN_OPACITY, unreal.CustomMaterialOutputType.CMOT_FLOAT1, "BulletImpactOpacity", -500, 200)
-    mel.connect_material_property(color, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.connect_material_property(color, "", unreal.MaterialProperty.MP_BASE_COLOR)
     mel.connect_material_property(opacity, "", unreal.MaterialProperty.MP_OPACITY)
 
     mel.recompile_material(mat)
