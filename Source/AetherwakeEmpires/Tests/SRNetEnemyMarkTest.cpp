@@ -36,7 +36,6 @@
 
 namespace
 {
-	constexpr float MaxBulletMarkDistanceCm = 3.0f;
 	// The player bolt leaves from the weapon muzzle while the aim trace runs from the eye,
 	// so its wall hit sits a few centimeters from the traced point. Keep a safe margin here.
 	constexpr float MaxPlayerBulletMarkDistanceCm = 6.0f;
@@ -663,7 +662,7 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 		Check(Enemy && FMath::IsNearlyEqual(HealthAfter, HealthBefore, 0.01f),
 			TEXT("host enemy shot stops on the station wall"),
 			FString::Printf(TEXT("targetHealth=%.1f/%.1f wall=%s"), HealthBefore, HealthAfter, *WallComponent));
-		Check((MarksAfter - MarksBefore) == 1 && bHasNewest && MarkDistance <= MaxBulletMarkDistanceCm,
+		Check((MarksAfter - MarksBefore) == 1 && bHasNewest && MarkDistance <= SRBulletMarkToleranceCm,
 			TEXT("host sees the enemy gunshot mark on the wall"),
 			FString::Printf(TEXT("newMarks=%d newest=%s distance=%.2fcm pool=%d"), MarksAfter - MarksBefore,
 				*NewestMark.ToCompactString(), MarkDistance, MarksAfter));
@@ -878,7 +877,7 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 			TEXT("host enemy cover shot stops on the station cover"),
 			FString::Printf(TEXT("targetHealth=%.1f/%.1f cover=%s"), CoverHealthBefore, HealthAfter,
 				Cover ? *Cover->GetName() : TEXT("none")));
-		Check((MarksAfter - CoverMarksBefore) == 1 && bHasNewest && MarkDistance <= MaxBulletMarkDistanceCm,
+		Check((MarksAfter - CoverMarksBefore) == 1 && bHasNewest && MarkDistance <= SRBulletMarkToleranceCm,
 			TEXT("host sees the enemy cover gunshot mark"),
 			FString::Printf(TEXT("newMarks=%d newest=%s distance=%.2fcm pool=%d"), MarksAfter - CoverMarksBefore,
 				*NewestMark.ToCompactString(), MarkDistance, MarksAfter));
@@ -976,7 +975,7 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 		Check(ClientMarine && FMath::IsNearlyEqual(HealthAfter, ClientHealthBefore, 0.01f),
 			TEXT("host enemy shot at client player stops on the station wall"),
 			FString::Printf(TEXT("clientHealth=%.1f/%.1f wall=%s"), ClientHealthBefore, HealthAfter, *WallComponent));
-		Check((MarksAfter - ClientMarksBefore) == 1 && bHasNewest && MarkDistance <= MaxBulletMarkDistanceCm,
+		Check((MarksAfter - ClientMarksBefore) == 1 && bHasNewest && MarkDistance <= SRBulletMarkToleranceCm,
 			TEXT("host sees the enemy mark from the shot at the client player"),
 			FString::Printf(TEXT("newMarks=%d newest=%s distance=%.2fcm pool=%d"), MarksAfter - ClientMarksBefore,
 				*NewestMark.ToCompactString(), MarkDistance, MarksAfter));
@@ -1200,11 +1199,11 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 	const float ClientDistance = NearestDistance(ExpectedClientHitPoint);
 	Check(Pool != nullptr && LiveMarks >= BaselineMarks + 4, TEXT("client receives all four gunshot marks"),
 		FString::Printf(TEXT("baseline=%d live=%d pool=%s"), BaselineMarks, LiveMarks, Pool ? *Pool->GetName() : TEXT("none")));
-	Check(EnemyDistance >= 0.0f && EnemyDistance <= MaxBulletMarkDistanceCm,
+	Check(EnemyDistance >= 0.0f && EnemyDistance <= SRBulletMarkToleranceCm,
 		TEXT("client enemy wall mark sits on the station wall hit point"),
 		FString::Printf(TEXT("expectedPoint=%s distance=%.2fcm live=%d"),
 			*ExpectedHitPoint.ToCompactString(), EnemyDistance, LiveMarks));
-	Check(CoverDistance >= 0.0f && CoverDistance <= MaxBulletMarkDistanceCm,
+	Check(CoverDistance >= 0.0f && CoverDistance <= SRBulletMarkToleranceCm,
 		TEXT("client enemy cover mark sits on the station cover hit point"),
 		FString::Printf(TEXT("expectedPoint=%s distance=%.2fcm live=%d"),
 			*ExpectedCoverHitPoint.ToCompactString(), CoverDistance, LiveMarks));
@@ -1212,7 +1211,7 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 		TEXT("client player mark sits on the station wall hit point"),
 		FString::Printf(TEXT("expectedPoint=%s distance=%.2fcm live=%d"),
 			*ExpectedPlayerHitPoint.ToCompactString(), PlayerDistance, LiveMarks));
-	Check(ClientDistance >= 0.0f && ClientDistance <= MaxBulletMarkDistanceCm,
+	Check(ClientDistance >= 0.0f && ClientDistance <= SRBulletMarkToleranceCm,
 		TEXT("client receives the mark from the enemy shot at the client player"),
 		FString::Printf(TEXT("expectedPoint=%s distance=%.2fcm live=%d"),
 			*ExpectedClientHitPoint.ToCompactString(), ClientDistance, LiveMarks));

@@ -35,7 +35,6 @@
 
 namespace
 {
-	constexpr float MaxBulletMarkDistanceCm = 3.0f;
 	constexpr float MaxSurfacePointOffsetCm = 5.0f;
 	constexpr float TargetBehindOffsetCm = 70.0f;
 	constexpr float TargetBodyHalfHeightCm = 70.0f;
@@ -840,7 +839,7 @@ void ASRStationImpactCheck::EvaluateShot(bool bFirst)
 	const bool bHasNewest = Pool && Pool->GetNewestMarkLocation(NewestMark);
 	const float MarkDistance = bHasNewest ? FVector::Dist(NewestMark, ExpectedHitPoint) : -1.0f;
 	const bool bMarkOk = bSetupOk && bHitSurface && (MarkCountAfter - MarkCountBefore) == 1
-		&& bHasNewest && MarkDistance <= MaxBulletMarkDistanceCm;
+		&& bHasNewest && MarkDistance <= SRBulletMarkToleranceCm;
 	const FString MarkLabel = bFirst
 		? Label + TEXT(" leaves a gunshot mark on the hit surface")
 		: Label + TEXT(" hits the surface past the existing mark");

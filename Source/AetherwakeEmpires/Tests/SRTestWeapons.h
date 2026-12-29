@@ -9,6 +9,9 @@
 
 class ASRWeaponBase;
 
+/** Max distance from a test hit point to the newest bullet mark, in cm. */
+inline constexpr float SRBulletMarkToleranceCm = 3.0f;
+
 /** Fixed spread stream used only by test weapons, so test shot sequences repeat. */
 struct FSRTestSpreadStream
 {

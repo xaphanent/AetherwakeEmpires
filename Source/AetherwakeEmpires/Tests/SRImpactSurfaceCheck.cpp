@@ -29,7 +29,6 @@ namespace
 	constexpr float CoverHeightCm = 110.0f;
 	constexpr float CoverHalfWidthCm = 100.0f;
 	constexpr float CoverDepthCm = 40.0f;
-	constexpr float MaxBulletMarkDistanceCm = 3.0f;
 	const FVector ShotForward(1.0f, 0.0f, 0.0f);
 }
 
@@ -423,7 +422,7 @@ void ASRImpactSurfaceCheck::EvaluateCase()
 	const bool bHasNewest = MarkPool && MarkPool->GetNewestMarkLocation(NewestMark);
 	const float MarkDistance = bHasNewest ? FVector::Dist(NewestMark, HitPoint) : -1.0f;
 	const bool bMarkOk = bHitTarget && NewMarks >= 1 && bHasNewest
-		&& MarkDistance <= MaxBulletMarkDistanceCm;
+		&& MarkDistance <= SRBulletMarkToleranceCm;
 	Check(bMarkOk, Base + TEXT(" spawns a bullet mark on the hit"),
 		FString::Printf(TEXT("newMarks=%d newest=%s distance=%.2fcm poolMarks=%d/%d impact=%s"),
 			NewMarks, *NewestMark.ToCompactString(), MarkDistance,
