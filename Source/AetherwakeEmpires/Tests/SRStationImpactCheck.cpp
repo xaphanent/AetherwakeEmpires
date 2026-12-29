@@ -1013,7 +1013,7 @@ void ASRStationImpactCheck::Tick(float DeltaSeconds)
 		const FString FullPath = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / Current.CaptureFile);
 		if (!bMarkCaptureRequested)
 		{
-			if (PhaseTime >= 0.5f && CaptureCamera)
+			if (PhaseTime >= 1.25f && CaptureCamera)
 			{
 				IFileManager::Get().Delete(*FullPath, false, true, true);
 				MarkCaptureRequestTime = TotalTime;

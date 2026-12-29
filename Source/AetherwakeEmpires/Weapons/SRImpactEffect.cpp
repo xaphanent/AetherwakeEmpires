@@ -7,8 +7,11 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
+#include "MaterialShared.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/App.h"
+#include "RHI.h"
 #include "SRTunables.h"
 #include "Weapons/SRProjectile.h"
 #include "Weapons/SRTracer.h"
@@ -33,6 +36,7 @@ ASRBulletMarkPool::ASRBulletMarkPool()
 	SlotTransforms.SetNum(MaxMarks);
 	SlotTimes.Init(0.0, MaxMarks);
 	SlotLive.Init(0, MaxMarks);
+	SlotMarkSizes.Init(0.0f, MaxMarks);
 }
 
 void ASRBulletMarkPool::BeginPlay()
@@ -45,21 +49,23 @@ void ASRBulletMarkPool::BeginPlay()
 		return;
 	}
 
-	// Load the shared mark material once and compile it before the first mark so it never
-	// draws with the default checkerboard while the shader is still compiling.
-	if (UMaterialInterface* ImpactMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_BulletImpact.M_BulletImpact")))
+	ImpactMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_BulletImpact.M_BulletImpact"));
+	ImpactPlaneMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
+	if (ImpactMaterial && ImpactPlaneMesh)
 	{
-		if (UStaticMesh* PlaneMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane")))
+		ImpactMaterial->EnsureIsComplete();
+		if (IsImpactMaterialReady())
 		{
-			MarkMesh->SetStaticMesh(PlaneMesh);
-			MarkMesh->SetMaterial(0, ImpactMaterial);
-			ImpactMaterial->EnsureIsComplete();
-			bCanDrawMarks = true;
+			ApplyImpactMaterial();
+			return;
 		}
-		return;
+		// The shader map is still compiling (for example on a cold shader cache). Keep the
+		// safe fallback until it is complete so an uncompiled material never draws a checkerboard.
+		bWaitingForImpactMaterial = true;
 	}
 
-	// Without M_BulletImpact, use a small dark sphere so a raw plane is never drawn.
+	// Without a ready M_BulletImpact, use a small dark sphere so a raw plane or an
+	// incomplete material is never drawn.
 	UStaticMesh* SphereMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	if (!SphereMesh || !BaseMaterial)
@@ -76,6 +82,78 @@ void ASRBulletMarkPool::BeginPlay()
 	}
 	bUsingFallbackMark = true;
 	bCanDrawMarks = true;
+	if (bWaitingForImpactMaterial)
+	{
+		SetActorTickEnabled(true);
+	}
+}
+
+bool ASRBulletMarkPool::IsImpactMaterialReady() const
+{
+	if (!ImpactMaterial)
+	{
+		return false;
+	}
+	if (!FApp::CanEverRender())
+	{
+		return true;
+	}
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return false;
+	}
+	const EShaderPlatform ShaderPlatform = GetFeatureLevelShaderPlatform(World->GetFeatureLevel());
+	const FMaterialResource* Resource = ImpactMaterial->GetMaterialResource(ShaderPlatform);
+	return Resource && Resource->GetGameThreadShaderMap() != nullptr && Resource->IsGameThreadShaderMapComplete();
+}
+
+void ASRBulletMarkPool::ApplyImpactMaterial()
+{
+	if (!MarkMesh || !ImpactMaterial || !ImpactPlaneMesh)
+	{
+		return;
+	}
+	bWaitingForImpactMaterial = false;
+	const bool bWasFallback = bUsingFallbackMark;
+	MarkMesh->SetStaticMesh(ImpactPlaneMesh);
+	MarkMesh->SetMaterial(0, ImpactMaterial);
+	bUsingFallbackMark = false;
+	bCanDrawMarks = true;
+
+	// Move any marks placed on the safe fallback onto the flat plane at their full mark size.
+	if (bWasFallback)
+	{
+		for (int32 Index = 0; Index < InstanceCount; ++Index)
+		{
+			if (!SlotLive[Index])
+			{
+				continue;
+			}
+			const float MarkSize = SlotMarkSizes.IsValidIndex(Index) ? SlotMarkSizes[Index] : 0.065f;
+			FTransform PlaneTransform = SlotTransforms[Index];
+			PlaneTransform.SetScale3D(FVector(MarkSize, MarkSize, 1.0f));
+			SlotTransforms[Index] = PlaneTransform;
+			MarkMesh->UpdateInstanceTransform(Index, PlaneTransform, true, true, true);
+		}
+	}
+
+	if (LiveCount <= 0)
+	{
+		SetActorTickEnabled(false);
+	}
+}
+
+void ASRBulletMarkPool::RefreshImpactMaterial()
+{
+	if (!bWaitingForImpactMaterial)
+	{
+		return;
+	}
+	if (IsImpactMaterialReady())
+	{
+		ApplyImpactMaterial();
+	}
 }
 
 ASRBulletMarkPool* ASRBulletMarkPool::Find(const UWorld* World)
@@ -147,7 +225,7 @@ void ASRBulletMarkPool::ExpireMarks()
 			HideSlot(Index);
 		}
 	}
-	if (LiveCount <= 0)
+	if (LiveCount <= 0 && !bWaitingForImpactMaterial)
 	{
 		SetActorTickEnabled(false);
 	}
@@ -156,7 +234,12 @@ void ASRBulletMarkPool::ExpireMarks()
 void ASRBulletMarkPool::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	RefreshImpactMaterial();
 	ExpireMarks();
+	if (LiveCount <= 0 && !bWaitingForImpactMaterial)
+	{
+		SetActorTickEnabled(false);
+	}
 }
 
 bool ASRBulletMarkPool::AddBulletMark(const FVector& ImpactLocation, const FVector& ImpactNormal)
@@ -170,6 +253,7 @@ bool ASRBulletMarkPool::AddBulletMark(const FVector& ImpactLocation, const FVect
 	{
 		return false;
 	}
+	RefreshImpactMaterial();
 	ExpireMarks();
 
 	// The plane mesh faces +Z. A 6-7.5 cm plane holds a small bullet hole and tight soot smudge.
@@ -224,6 +308,7 @@ bool ASRBulletMarkPool::AddBulletMark(const FVector& ImpactLocation, const FVect
 	}
 
 	SlotTransforms[Slot] = MarkTransform;
+	SlotMarkSizes[Slot] = MarkSize;
 	SlotTimes[Slot] = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	if (!SlotLive[Slot])
 	{

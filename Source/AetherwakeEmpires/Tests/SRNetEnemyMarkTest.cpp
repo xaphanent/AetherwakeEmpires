@@ -248,6 +248,7 @@ void ASRNetEnemyMarkTest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedCoverHitPoint);
 	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedClientHitPoint);
 	DOREPLIFETIME(ASRNetEnemyMarkTest, ExpectedEnemyMuzzle);
+	DOREPLIFETIME(ASRNetEnemyMarkTest, bClientReady);
 }
 
 void ASRNetEnemyMarkTest::LogStep(const FString& Step, const FString& Detail)
@@ -430,6 +431,17 @@ void ASRNetEnemyMarkTest::Finish()
 	FFileHelper::SaveStringToFile(FString::Join(Results, TEXT("\n")) + TEXT("\n"), *Path);
 }
 
+void ASRNetEnemyMarkTest::ServerClientReady_Implementation()
+{
+	if (bClientReady)
+	{
+		return;
+	}
+	bClientReady = true;
+	ForceNetUpdate();
+	LogStep(TEXT("client ready received"), TEXT("client station and mark baseline are ready"));
+}
+
 void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -508,10 +520,16 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 
 	switch (State)
 	{
-	case 0: // Wait for both player pawns, then give the client time to rebuild its station.
+	case 0: // Wait for both player pawns and the client's ready signal before the first shot.
 	{
 		APlayerController* LocalPC = FindLocalController();
 		APlayerController* RemotePC = FindRemoteController();
+		// Give the host test actor the client connection so the client can send its ready call.
+		if (RemotePC && HasAuthority() && GetOwner() != RemotePC)
+		{
+			SetOwner(RemotePC);
+			ForceNetUpdate();
+		}
 		HostMarine = LocalPC ? Cast<ASRMarineCharacter>(LocalPC->GetPawn()) : nullptr;
 		ClientMarine = RemotePC ? Cast<ASRMarineCharacter>(RemotePC->GetPawn()) : nullptr;
 		if (!HostMarine || !ClientMarine)
@@ -527,7 +545,7 @@ void ASRNetEnemyMarkTest::Tick(float DeltaSeconds)
 				RemotePC->GetPawn() ? *RemotePC->GetPawn()->GetName() : TEXT("none"),
 				*HostMarine->GetName(), *ClientMarine->GetName()));
 		}
-		if (StateTime < 2.5f)
+		if (!bClientReady)
 		{
 			break;
 		}
@@ -1154,6 +1172,18 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 		return;
 	}
 
+	if (!HostTest->HasClientReady())
+	{
+		ReadySendRetryTime -= DeltaSeconds;
+		if (ReadySendRetryTime <= 0.0f && HostTest->GetNetConnection())
+		{
+			ReadySendRetryTime = 0.5f;
+			HostTest->ServerClientReady();
+			LogStep(TEXT("client ready sent"), FString::Printf(TEXT("baselineMarks=%d"), BaselineMarks));
+		}
+		return;
+	}
+
 	if (HostTest->GetShotSeq() <= 0)
 	{
 		return;
@@ -1215,6 +1245,15 @@ void ASRNetEnemyMarkObserver::Tick(float DeltaSeconds)
 		TEXT("client receives the mark from the enemy shot at the client player"),
 		FString::Printf(TEXT("expectedPoint=%s distance=%.2fcm live=%d"),
 			*ExpectedClientHitPoint.ToCompactString(), ClientDistance, LiveMarks));
+	const bool bHasFirstTracer = ObservedTracerStarts.Num() > 0;
+	const FVector FirstTracerStart = bHasFirstTracer ? ObservedTracerStarts[0] : FVector::ZeroVector;
+	const float FirstTracerMuzzleDistance = (bHasFirstTracer && !ExpectedEnemyMuzzle.IsNearlyZero())
+		? FVector::Dist(FirstTracerStart, ExpectedEnemyMuzzle) : -1.0f;
+	Check(FirstTracerMuzzleDistance >= 0.0f && FirstTracerMuzzleDistance <= MaxTracerMuzzleDistanceCm,
+		TEXT("client enemy muzzle arrives as the first tracer start"),
+		FString::Printf(TEXT("muzzle=%s firstTracerStart=%s distance=%.2fcm observed=%d"),
+			*ExpectedEnemyMuzzle.ToCompactString(), *FirstTracerStart.ToCompactString(), FirstTracerMuzzleDistance,
+			ObservedTracerStarts.Num()));
 	FVector TracerStart = FVector::ZeroVector;
 	const float TracerDistance = NearestTracerStartDistance(ObservedTracerStarts, ExpectedEnemyMuzzle, TracerStart);
 	Check(TracerDistance >= 0.0f && TracerDistance <= MaxTracerMuzzleDistanceCm,

@@ -5,7 +5,9 @@
 #include "SRImpactEffect.generated.h"
 
 class UInstancedStaticMeshComponent;
+class UMaterialInterface;
 class UPointLightComponent;
+class UStaticMesh;
 class UStaticMeshComponent;
 class UWorld;
 
@@ -52,14 +54,25 @@ protected:
 private:
 	void ExpireMarks();
 	void HideSlot(int32 Slot);
+	bool IsImpactMaterialReady() const;
+	void RefreshImpactMaterial();
+	void ApplyImpactMaterial();
 
 	TArray<FTransform> SlotTransforms;
 	TArray<double> SlotTimes;
 	TArray<uint8> SlotLive;
+	TArray<float> SlotMarkSizes;
 	int32 InstanceCount = 0;
 	int32 LiveCount = 0;
 	bool bCanDrawMarks = false;
 	bool bUsingFallbackMark = false;
+	bool bWaitingForImpactMaterial = false;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> ImpactMaterial;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> ImpactPlaneMesh;
 };
 
 /** A spark and a short light flash where a shot lands. */

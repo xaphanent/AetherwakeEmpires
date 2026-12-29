@@ -60,6 +60,10 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
+	UFUNCTION(Server, Reliable)
+	void ServerClientReady();
+	bool HasClientReady() const { return bClientReady; }
+
 	int32 GetShotSeq() const { return ShotSeq; }
 	FVector GetExpectedHitPoint() const { return ExpectedHitPoint; }
 	FVector GetExpectedPlayerHitPoint() const { return ExpectedPlayerHitPoint; }
@@ -110,6 +114,9 @@ protected:
 
 	UPROPERTY(Replicated)
 	FVector ExpectedEnemyMuzzle = FVector::ZeroVector;
+
+	UPROPERTY(Replicated)
+	bool bClientReady = false;
 
 	TArray<FString> Results;
 	TArray<FVector> ObservedTracerStarts;
@@ -183,6 +190,7 @@ protected:
 	bool bCaptureTracer = false;
 	bool bCaptureAttempted = false;
 	bool bSentReady = false;
+	float ReadySendRetryTime = 0.0f;
 	bool bLagApplied = false;
 	bool bLossApplied = false;
 	bool bFinished = false;

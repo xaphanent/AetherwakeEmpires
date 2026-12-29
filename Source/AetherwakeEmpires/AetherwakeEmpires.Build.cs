@@ -26,7 +26,8 @@ public class AetherwakeEmpires : ModuleRules
 		{
 			"Slate",
 			"SlateCore",
-			"EngineCameras"
+			"EngineCameras",
+			"RHI"
 		});
 	}
 }
