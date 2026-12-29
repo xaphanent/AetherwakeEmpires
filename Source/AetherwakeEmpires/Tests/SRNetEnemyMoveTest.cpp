@@ -9,13 +9,17 @@
 #include "EngineUtils.h"
 #include "Game/SRGameMode.h"
 #include "GameFramework/PlayerController.h"
+#include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/SRMarineCharacter.h"
+#include "Tests/SRTestHarness.h"
+#include "Tests/SRTestInput.h"
 #include "Weapons/SRWeaponBase.h"
+#include "Weapons/SRWeaponMountHelper.h"
 
 namespace
 {
@@ -31,6 +35,51 @@ namespace
 	constexpr float NetEnemyMoveAnimationWarmupSeconds = 0.20f;
 	constexpr float NetEnemyMoveTargetStopDistanceCm = 120.0f;
 	constexpr float NetEnemyMoveAttackDelaySeconds = 30.0f;
+	constexpr float NetEnemyMoveMaxHandToWeaponCm = 8.0f;
+	constexpr float NetEnemyMoveMaxSupportBoreCm = 8.0f;
+	constexpr float NetEnemyMoveMinHandGapCm = 11.0f;
+	constexpr float NetEnemyMoveMinSupportAlongPct = 0.38f;
+	constexpr float NetEnemyMoveMaxSupportAlongPct = 1.10f;
+
+	struct FNetEnemySupportHand
+	{
+		float BoreCm = 1000.0f;
+		float AlongPct = -1.0f;
+	};
+
+	float NetEnemyHandToWeaponBox(const USkeletalMeshComponent* Mesh, FName BoneName, const FBox& Bounds)
+	{
+		if (!Mesh || !Bounds.IsValid || BoneName.IsNone() || Mesh->GetBoneIndex(BoneName) == INDEX_NONE)
+		{
+			return -1.0f;
+		}
+		const FVector Point = Mesh->GetBoneLocation(BoneName, EBoneSpaces::WorldSpace);
+		const FVector Closest(FMath::Clamp(Point.X, Bounds.Min.X, Bounds.Max.X),
+			FMath::Clamp(Point.Y, Bounds.Min.Y, Bounds.Max.Y),
+			FMath::Clamp(Point.Z, Bounds.Min.Z, Bounds.Max.Z));
+		return static_cast<float>(FVector::Dist(Point, Closest));
+	}
+
+	FNetEnemySupportHand NetEnemyMeasureSupportHand(const ASRWeaponBase* Weapon, const USkeletalMeshComponent* Mesh, FName BoneName)
+	{
+		FNetEnemySupportHand Result;
+		if (!Weapon || !Mesh || BoneName.IsNone() || Mesh->GetBoneIndex(BoneName) == INDEX_NONE)
+		{
+			return Result;
+		}
+		const FVector Centre = Weapon->GetActorLocation();
+		const FVector Forward = Weapon->GetActorForwardVector().GetSafeNormal();
+		const float HalfLength = static_cast<float>(FVector::DotProduct(Weapon->GetMuzzleLocation() - Centre, Forward)) - 3.0f;
+		if (HalfLength < 5.0f || Forward.IsNearlyZero())
+		{
+			return Result;
+		}
+		const FVector Offset = Mesh->GetBoneLocation(BoneName, EBoneSpaces::WorldSpace) - Centre;
+		const float Along = static_cast<float>(FVector::DotProduct(Offset, Forward));
+		Result.BoreCm = static_cast<float>((Offset - Forward * Along).Size());
+		Result.AlongPct = (Along + HalfLength) / (HalfLength * 2.0f);
+		return Result;
+	}
 }
 
 ASRNetEnemyMoveTest::ASRNetEnemyMoveTest()
@@ -52,6 +101,9 @@ void ASRNetEnemyMoveTest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	DOREPLIFETIME(ASRNetEnemyMoveTest, PublishedEnemyState);
 	DOREPLIFETIME(ASRNetEnemyMoveTest, PublishedEnemySpeed);
 	DOREPLIFETIME(ASRNetEnemyMoveTest, PublishedEnemyArchetype);
+	DOREPLIFETIME(ASRNetEnemyMoveTest, PublishedEnemyWeaponMountBone);
+	DOREPLIFETIME(ASRNetEnemyMoveTest, bPublishedEnemyWeaponHeldInHand);
+	DOREPLIFETIME(ASRNetEnemyMoveTest, bPublishedEnemyWeaponRealMesh);
 	DOREPLIFETIME(ASRNetEnemyMoveTest, bDamagePublished);
 	DOREPLIFETIME(ASRNetEnemyMoveTest, PublishedEnemyHealth);
 	DOREPLIFETIME(ASRNetEnemyMoveTest, bDeathPublished);
@@ -168,6 +220,10 @@ void ASRNetEnemyMoveTest::Tick(float DeltaSeconds)
 		PublishedEnemyState = Enemy->GetEnemyAnimationStateName();
 		PublishedEnemySpeed = static_cast<float>(Enemy->GetVelocity().Size2D());
 		PublishedEnemyArchetype = Enemy->GetEnemyArchetype();
+		const ASRWeaponBase* EnemyWeapon = Enemy->GetEnemyWeapon();
+		PublishedEnemyWeaponMountBone = EnemyWeapon ? EnemyWeapon->GetWeaponMountBone().ToString() : TEXT("none");
+		bPublishedEnemyWeaponHeldInHand = EnemyWeapon && EnemyWeapon->IsWeaponHeldInHand();
+		bPublishedEnemyWeaponRealMesh = EnemyWeapon && EnemyWeapon->IsUsingRealWeaponMesh();
 		PublishedEnemyHealth = Enemy->GetHealth();
 		bEnemyPublished = true;
 	}
@@ -210,17 +266,56 @@ void ASRNetEnemyMoveTest::Tick(float DeltaSeconds)
 		StateTime = 0.0f;
 		break;
 	}
-	case 1: // Spawn a real AI enemy near the host Marine through the normal game spawn path.
+	case 1: // Spawn a real AI enemy through the host Marine's normal T-key gameplay input.
 	{
-		if (StateTime < 0.5f)
+		APlayerController* LocalPC = FindLocalController();
+		if (!HostMarine || !LocalPC)
 		{
 			break;
 		}
-		ASRGameMode* GameMode = Cast<ASRGameMode>(GetWorld() ? GetWorld()->GetAuthGameMode() : nullptr);
-		Enemy = GameMode ? GameMode->SpawnEnemyNear(HostMarine) : nullptr;
+		if (!bSpawnKeyPressed)
+		{
+			if (StateTime < 0.5f)
+			{
+				break;
+			}
+			bSpawnKeyPressed = true;
+			bSpawnKeyDown = true;
+			SpawnKeyReleaseTime = StateTime + 0.03f;
+			SRTestInput::SendKey(LocalPC, EKeys::T, true);
+			LogStep(TEXT("spawn key pressed"), FString::Printf(TEXT("T down hostPC=%s"), *LocalPC->GetName()));
+			break;
+		}
+		if (bSpawnKeyDown)
+		{
+			if (StateTime < SpawnKeyReleaseTime)
+			{
+				break;
+			}
+			SRTestInput::SendKey(LocalPC, EKeys::T, false);
+			bSpawnKeyDown = false;
+			SpawnKeyReleaseTime = StateTime + 0.03f;
+			break;
+		}
+		if (StateTime < SpawnKeyReleaseTime)
+		{
+			break;
+		}
+		for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
+		{
+			if (IsValid(*It))
+			{
+				Enemy = *It;
+				break;
+			}
+		}
 		if (!Enemy)
 		{
-			Check(false, TEXT("host spawns a real AI enemy"), TEXT("normal game spawn returned no enemy"));
+			if (StateTime < 5.0f)
+			{
+				break;
+			}
+			Check(false, TEXT("host T key spawns a real AI enemy"), TEXT("no enemy spawned after the host pressed T"));
 			WriteReport();
 			return;
 		}
@@ -230,13 +325,13 @@ void ASRNetEnemyMoveTest::Tick(float DeltaSeconds)
 		Enemy->AdvanceStopRange = NetEnemyMoveTargetStopDistanceCm;
 		bEnemyHasBrain = Enemy->GetUtilityBrain() != nullptr;
 		StartLocation = Enemy->GetActorLocation();
-		const FString SpawnDetail = FString::Printf(TEXT("enemy=%s class=%s archetype=%d location=%s brain=%d mesh=%s"),
+		const FString SpawnDetail = FString::Printf(TEXT("enemy=%s class=%s archetype=%d location=%s brain=%d mesh=%s via=T"),
 			*Enemy->GetName(), *Enemy->GetClass()->GetName(), static_cast<int32>(Enemy->GetEnemyArchetype()),
 			*StartLocation.ToCompactString(), bEnemyHasBrain ? 1 : 0,
 			Enemy->HasRiggedEnemyMesh() ? TEXT("rigged") : TEXT("fallback"));
 		LogStep(TEXT("enemy spawned"), SpawnDetail);
 		Check(Enemy->GetClass() == ASREnemyCharacter::StaticClass() && bEnemyHasBrain,
-			TEXT("host spawns a real AI enemy with the utility brain"), SpawnDetail);
+			TEXT("host T key spawns a real AI enemy with the utility brain"), SpawnDetail);
 		Check(Enemy->HasRiggedEnemyMesh(), TEXT("host real AI enemy uses a rigged skeletal mesh"), SpawnDetail);
 		State = 2;
 		StateTime = 0.0f;
@@ -576,6 +671,50 @@ void ASRNetEnemyMoveObserver::Tick(float DeltaSeconds)
 						*HostState, *ClientState, *HostClip, *ClientClip));
 				}
 			}
+
+			const ASRWeaponBase* ClientWeapon = Enemy->GetEnemyWeapon();
+			USkeletalMeshComponent* ClientMesh = Enemy->GetEnemySkeletalMesh();
+			if (ClientWeapon && ClientMesh)
+			{
+				const FName RightHandBone = SRWeaponMountHelper::ResolveHandBone(ClientMesh, false);
+				const FName LeftHandBone = SRWeaponMountHelper::ResolveHandBone(ClientMesh, true);
+				const FString ClientMountBone = ClientWeapon->GetWeaponMountBone().ToString();
+				const bool bAttached = ClientWeapon->GetRootComponent()
+					&& ClientWeapon->GetRootComponent()->GetAttachParent() == ClientMesh;
+				const bool bHandMount = ClientWeapon->IsWeaponHeldInHand() && !RightHandBone.IsNone()
+					&& ClientWeapon->GetWeaponMountBone() == RightHandBone;
+				const bool bRealVisible = ClientWeapon->IsUsingRealWeaponMesh() && !ClientWeapon->IsHidden();
+				const bool bHostMatch = ClientMountBone.Equals(HostTest->GetPublishedEnemyWeaponMountBone(), ESearchCase::IgnoreCase)
+					&& ClientWeapon->IsWeaponHeldInHand() == HostTest->IsPublishedEnemyWeaponHeldInHand()
+					&& ClientWeapon->IsUsingRealWeaponMesh() == HostTest->IsPublishedEnemyWeaponRealMesh();
+				bEveryHoldSampleAttached &= bAttached;
+				bEveryHoldSampleHandMount &= bHandMount;
+				bEveryHoldSampleRealVisible &= bRealVisible;
+				bEveryHoldSampleHostMatch &= bHostMatch;
+				const FBox Bounds = SRTestHarness::WeaponBounds(ClientWeapon);
+				if (Bounds.IsValid && !RightHandBone.IsNone() && !LeftHandBone.IsNone()
+					&& ClientMesh->GetBoneIndex(RightHandBone) != INDEX_NONE && ClientMesh->GetBoneIndex(LeftHandBone) != INDEX_NONE)
+				{
+					const FVector HandR = ClientMesh->GetBoneLocation(RightHandBone, EBoneSpaces::WorldSpace);
+					const FVector HandL = ClientMesh->GetBoneLocation(LeftHandBone, EBoneSpaces::WorldSpace);
+					const float HandGap = static_cast<float>(FVector::Dist(HandR, HandL));
+					const float RightHandGap = NetEnemyHandToWeaponBox(ClientMesh, RightHandBone, Bounds);
+					const float LeftHandGap = NetEnemyHandToWeaponBox(ClientMesh, LeftHandBone, Bounds);
+					const FNetEnemySupportHand Support = NetEnemyMeasureSupportHand(ClientWeapon, ClientMesh, LeftHandBone);
+					MinHandGap = FMath::Min(MinHandGap, HandGap);
+					MaxRightHandToWeaponCm = FMath::Max(MaxRightHandToWeaponCm, RightHandGap);
+					MaxLeftHandToWeaponCm = FMath::Max(MaxLeftHandToWeaponCm, LeftHandGap);
+					MaxSupportBoreCm = FMath::Max(MaxSupportBoreCm, Support.BoreCm);
+					MinSupportAlong = FMath::Min(MinSupportAlong, Support.AlongPct);
+					MaxSupportAlong = FMath::Max(MaxSupportAlong, Support.AlongPct);
+					++WeaponHoldSamples;
+					LastHoldDetail = FString::Printf(
+						TEXT("weapon=%s mount=%s hostMount=%s attached=%d handMount=%d realVisible=%d hostMatch=%d handGap=%.1fcm rWpn=%.1fcm lWpn=%.1fcm lBore=%.1fcm lAlong=%.2f..%.2f"),
+						*ClientWeapon->GetName(), *ClientMountBone, *HostTest->GetPublishedEnemyWeaponMountBone(),
+						bAttached ? 1 : 0, bHandMount ? 1 : 0, bRealVisible ? 1 : 0, bHostMatch ? 1 : 0,
+						HandGap, RightHandGap, LeftHandGap, Support.BoreCm, Support.AlongPct, Support.AlongPct);
+				}
+			}
 		}
 	}
 
@@ -610,6 +749,19 @@ void ASRNetEnemyMoveObserver::Tick(float DeltaSeconds)
 			TEXT("client enemy animation plays while moving"),
 			FString::Printf(TEXT("playingSamples=%d animAdvance=%d samples=%d"),
 				AnimationPlayingSamples, bAnimPositionAdvanced ? 1 : 0, MovingSamples));
+		const bool bHoldOk = WeaponHoldSamples >= 5 && bEveryHoldSampleAttached && bEveryHoldSampleHandMount
+			&& bEveryHoldSampleRealVisible && bEveryHoldSampleHostMatch
+			&& MinHandGap >= NetEnemyMoveMinHandGapCm
+			&& MaxRightHandToWeaponCm >= 0.0f && MaxRightHandToWeaponCm <= NetEnemyMoveMaxHandToWeaponCm
+			&& MaxLeftHandToWeaponCm >= 0.0f && MaxLeftHandToWeaponCm <= NetEnemyMoveMaxHandToWeaponCm
+			&& MaxSupportBoreCm <= NetEnemyMoveMaxSupportBoreCm
+			&& MinSupportAlong >= NetEnemyMoveMinSupportAlongPct && MaxSupportAlong <= NetEnemyMoveMaxSupportAlongPct;
+		Check(bHoldOk, TEXT("client enemy weapon stays in the right-hand two-hand hold while moving"),
+			FString::Printf(TEXT("samples=%d attached=%d handMount=%d realVisible=%d hostMatch=%d handGapMin=%.1fcm rWpnMax=%.1fcm lWpnMax=%.1fcm lBoreMax=%.1fcm lAlong=%.2f..%.2f | %s"),
+				WeaponHoldSamples, bEveryHoldSampleAttached ? 1 : 0, bEveryHoldSampleHandMount ? 1 : 0,
+				bEveryHoldSampleRealVisible ? 1 : 0, bEveryHoldSampleHostMatch ? 1 : 0, MinHandGap,
+				MaxRightHandToWeaponCm, MaxLeftHandToWeaponCm, MaxSupportBoreCm, MinSupportAlong,
+				MaxSupportAlong, *LastHoldDetail));
 	}
 
 	if (HostTest->HasPublishedDamage() && !bDeathCheckRecorded)

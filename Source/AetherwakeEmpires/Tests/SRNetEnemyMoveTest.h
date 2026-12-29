@@ -42,6 +42,9 @@ public:
 	FString GetPublishedEnemyState() const { return PublishedEnemyState; }
 	float GetPublishedEnemySpeed() const { return PublishedEnemySpeed; }
 	ESREnemyArchetype GetPublishedEnemyArchetype() const { return PublishedEnemyArchetype; }
+	FString GetPublishedEnemyWeaponMountBone() const { return PublishedEnemyWeaponMountBone; }
+	bool IsPublishedEnemyWeaponHeldInHand() const { return bPublishedEnemyWeaponHeldInHand; }
+	bool IsPublishedEnemyWeaponRealMesh() const { return bPublishedEnemyWeaponRealMesh; }
 	bool HasPublishedDamage() const { return bDamagePublished; }
 	float GetPublishedEnemyHealth() const { return PublishedEnemyHealth; }
 	bool HasPublishedDeath() const { return bDeathPublished; }
@@ -84,6 +87,15 @@ protected:
 	ESREnemyArchetype PublishedEnemyArchetype = ESREnemyArchetype::AlienTrooper;
 
 	UPROPERTY(Replicated)
+	FString PublishedEnemyWeaponMountBone;
+
+	UPROPERTY(Replicated)
+	bool bPublishedEnemyWeaponHeldInHand = false;
+
+	UPROPERTY(Replicated)
+	bool bPublishedEnemyWeaponRealMesh = false;
+
+	UPROPERTY(Replicated)
 	bool bDamagePublished = false;
 
 	UPROPERTY(Replicated)
@@ -103,6 +115,9 @@ protected:
 	bool bEnemyHasBrain = false;
 	bool bSawLocomotion = false;
 	bool bLoggedPlayers = false;
+	bool bSpawnKeyPressed = false;
+	bool bSpawnKeyDown = false;
+	float SpawnKeyReleaseTime = 0.0f;
 	FString LocomotionClip;
 	FString LocomotionState;
 	FString LastClip;
@@ -179,5 +194,17 @@ protected:
 	int32 MaxStateMismatchRun = 0;
 	float MaxSyncError = 0.0f;
 	double SumSyncError = 0.0;
+	int32 WeaponHoldSamples = 0;
+	bool bEveryHoldSampleAttached = true;
+	bool bEveryHoldSampleHandMount = true;
+	bool bEveryHoldSampleRealVisible = true;
+	bool bEveryHoldSampleHostMatch = true;
+	float MinHandGap = 1000.0f;
+	float MaxRightHandToWeaponCm = 0.0f;
+	float MaxLeftHandToWeaponCm = 0.0f;
+	float MaxSupportBoreCm = 0.0f;
+	float MinSupportAlong = 1000.0f;
+	float MaxSupportAlong = -1000.0f;
+	FString LastHoldDetail;
 	FString LastClipMismatch;
 };

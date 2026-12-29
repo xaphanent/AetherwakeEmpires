@@ -1,7 +1,9 @@
-# Focused two-player check on L_CoverTest: the host spawns a real moving AI enemy (utility brain
-# and character movement, not a stationary test enemy), and the client compares its replicated
-# position and animation while it moves. The host then damages and kills the enemy, and the
+# Focused two-player check on L_CoverTest: the host Marine presses T to spawn a real AI enemy
+# through normal gameplay, and the client compares its replicated position, animation and
+# two-hand weapon hold while it moves. The host then damages and kills the enemy, and the
 # client checks the health drop, hit flash, zero health and hidden body and weapon.
+# -Windowed runs both game processes in a real 1280x720 window so skeletal poses and the held
+# weapon update through the renderer; without it both run with -nullrhi.
 # -LagMs adds simulated latency to the client's network packets, in milliseconds.
 # -HostLagMs adds simulated latency to the host's network packets, in milliseconds.
 # -LossPct sets packet loss percent on the client's outgoing link (client to host).
@@ -11,7 +13,8 @@ param(
     [int]$LagMs = 0,
     [int]$HostLagMs = 0,
     [int]$LossPct = 0,
-    [int]$HostLossPct = 0
+    [int]$HostLossPct = 0,
+    [switch]$Windowed
 )
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $Cmd = "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
@@ -27,16 +30,17 @@ foreach ($Path in @($HostLog, $ClientLog, $HostReport, $ClientReport)) {
     Remove-Item $Path -ErrorAction SilentlyContinue
 }
 
+$RenderArgs = if ($Windowed) { @("-windowed", "-ResX=1280", "-ResY=720", "-nosplash") } else { @("-nullrhi") }
 $HostArgs = @(
-    "`"$Project`"", "`"/Game/Maps/L_CoverTest?listen`"", "-game", "-nullrhi",
+    "`"$Project`"", "`"/Game/Maps/L_CoverTest?listen`"", "-game",
     "-SRNetEnemyMoveTest", "-port=7777", "-log", "-abslog=`"$HostLog`""
-)
+) + $RenderArgs
 if ($HostLagMs -gt 0) { $HostArgs += "-SRHostLag=$HostLagMs" }
 if ($HostLossPct -gt 0) { $HostArgs += "-SRHostLoss=$HostLossPct" }
 $ClientArgs = @(
-    "`"$Project`"", "127.0.0.1:7777", "-game", "-nullrhi",
+    "`"$Project`"", "127.0.0.1:7777", "-game",
     "-ExecCmds=`"t.MaxFPS 30`"", "-SRNetEnemyMoveObserver", "-log", "-abslog=`"$ClientLog`""
-)
+) + $RenderArgs
 if ($LagMs -gt 0) { $ClientArgs += "-SRLag=$LagMs" }
 if ($LossPct -gt 0) { $ClientArgs += "-SRLoss=$LossPct" }
 
