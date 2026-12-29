@@ -18,5 +18,5 @@ if (-not (Test-Path $Project)) {
 }
 
 Write-Host "Building AetherwakeEmpiresEditor Win64 $Configuration"
-& $UBT AetherwakeEmpiresEditor Win64 $Configuration -project="$Project" -waitmutex -NoHotReload
+& $UBT AetherwakeEmpiresEditor Win64 $Configuration -project="$Project" -waitmutex -NoHotReload -CompilerArguments=/wd4459
 exit $LASTEXITCODE
