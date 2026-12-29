@@ -1248,7 +1248,7 @@ static FTransform RefBoneComponentSpace(const FReferenceSkeleton& Ref, int32 Bon
 
 // Ratio of the animated wrist-to-middle-fingertip distance to the rest distance.
 // About 0.5 is a closed grip; an open hand stays near 1.0.
-static float FingerCurlRatio(const USkeletalMeshComponent* Mesh, const TCHAR* Side)
+static float FingerCurlRatio(USkeletalMeshComponent* Mesh, const TCHAR* Side)
 {
 	const USkeletalMesh* SkinnedMesh = Mesh ? Mesh->GetSkeletalMeshAsset() : nullptr;
 	const FName WristBone(*FString::Printf(TEXT("hand_%s"), Side));
@@ -1271,9 +1271,10 @@ static float FingerCurlRatio(const USkeletalMeshComponent* Mesh, const TCHAR* Si
 	{
 		return 10.0f;
 	}
-	const FTransform ToComponent = Mesh->GetComponentTransform().Inverse();
-	const FVector Wrist = ToComponent.TransformPosition(Mesh->GetSocketLocation(WristBone));
-	const FVector Tip = ToComponent.TransformPosition(Mesh->GetSocketLocation(TipBone));
+	Mesh->TickAnimation(0.0f, false);
+	Mesh->RefreshBoneTransforms();
+	const FVector Wrist = Mesh->GetBoneLocation(WristBone, EBoneSpaces::ComponentSpace);
+	const FVector Tip = Mesh->GetBoneLocation(TipBone, EBoneSpaces::ComponentSpace);
 	return FVector::Dist(Tip, Wrist) / RestDist;
 }
 
@@ -1351,7 +1352,7 @@ static float ReferenceElbowBendDeg(const USkeletalMeshComponent* Mesh, const TCH
 	return 180.0f - FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(A, B), -1.0f, 1.0f)));
 }
 
-static FReferenceHoldMeasure MeasureReferenceHold(const ASRWeaponBase* Weapon, const USkeletalMeshComponent* Mesh, const AActor* Holder)
+static FReferenceHoldMeasure MeasureReferenceHold(const ASRWeaponBase* Weapon, USkeletalMeshComponent* Mesh, const AActor* Holder)
 {
 	FReferenceHoldMeasure M;
 	const FBox Bounds = GetVisibleWeaponBounds(Weapon);
@@ -2037,7 +2038,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		&& IsBodyStateActive(bPistolHold ? TEXT("CoverCrouching") : TEXT("CoverStanding")) && HighCover.IsValid())
 	{
 		const FBox LoopBounds = GetVisibleWeaponBounds(CurrentWeapon);
-		const USkeletalMeshComponent* LoopMesh = Marine->GetMesh();
+		USkeletalMeshComponent* LoopMesh = Marine->GetMesh();
 		if (LoopBounds.IsValid && LoopMesh)
 		{
 			HighClearance.Add(WeaponFaceClearance(CurrentWeapon, HighCover.Get()));
@@ -2058,7 +2059,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		&& IsBodyStateActive(TEXT("CoverCrouching")) && WallCover.IsValid())
 	{
 		const FBox LoopBounds = GetVisibleWeaponBounds(CurrentWeapon);
-		const USkeletalMeshComponent* LoopMesh = Marine->GetMesh();
+		USkeletalMeshComponent* LoopMesh = Marine->GetMesh();
 		if (LoopBounds.IsValid && LoopMesh)
 		{
 			TallClearance.Add(WeaponFaceClearance(CurrentWeapon, WallCover.Get()));
@@ -2089,7 +2090,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 	}
 	if (bLocomotionPhase && CurrentWeapon && Marine.IsValid())
 	{
-		const USkeletalMeshComponent* HoldMesh = Marine->GetMesh();
+		USkeletalMeshComponent* HoldMesh = Marine->GetMesh();
 		// Walk and Run samples skip the transition ticks and wait 0.12 s after the first
 		// settled tick. Aim stays held while Walk starts, then releases so the body can
 		// reach Run. The Run hold waits out the blend from the two-hand walk clip.
@@ -2181,7 +2182,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			FString::Printf(TEXT("%s idle body animation plays"), *FamilyName),
 			FString::Printf(TEXT("boneDelta=%.3f %s"), IdlePoseDelta, *BodyAnimationDetail(TEXT("Idle"))));
 		const FString IdleMount = WeaponMountDetail(CurrentWeapon, Anim);
-		const USkeletalMeshComponent* IdleMesh = Marine->GetMesh();
+		USkeletalMeshComponent* IdleMesh = Marine->GetMesh();
 		const FVector IdleHandDir = IdleMesh && IdleMesh->GetBoneIndex(FName(TEXT("hand_l"))) != INDEX_NONE
 			? IdleMesh->GetSocketLocation(FName(TEXT("hand_l"))) - IdleMesh->GetSocketLocation(FName(TEXT("hand_r"))) : FVector::ZeroVector;
 		// Long guns rest the left hand under the barrel ahead of the right hand. The pistol
@@ -2976,6 +2977,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		if (!bEnemiesSpawned && PhaseTime >= 0.02f)
 		{
 			bEnemiesSpawned = true;
+			bEnemyBoneSampled = false;
 			if (UWorld* World = GetWorld())
 			{
 				ReleaseAllInput();
@@ -3049,15 +3051,37 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 					SetupCamera(Focus, TowardCamera * 1200.0f + FVector(0.0f, 0.0f, 230.0f), 55.0f);
 			}
 		}
-		if (PhaseTime >= 0.38f && !bEnemyBoneSampled && RiggedEnemies.Num() > 0)
+		// Sample and check the line-up only after every rig plays Combat stance and its
+		// animation has advanced. A long frame on the spawn tick must not catch the rigs
+		// before the stance starts.
+		bool bEnemyCheckReady = false;
+		if (bEnemiesSpawned)
 		{
-			bEnemyBoneSampled = true;
-			for (int32 EnemyIndex = 0; EnemyIndex < RiggedEnemies.Num(); ++EnemyIndex)
+			bool bAllCombat = RiggedEnemies.Num() > 0;
+			float MinEnemyPosition = TNumericLimits<float>::Max();
+			for (const TWeakObjectPtr<ASREnemyCharacter>& EnemyPtr : RiggedEnemies)
 			{
-				RiggedEnemyBoneStarts[EnemyIndex] = EnemyBoneSignature(RiggedEnemies[EnemyIndex].Get());
+				const ASREnemyCharacter* Enemy = EnemyPtr.Get();
+				if (!Enemy || !Enemy->HasRiggedEnemyMesh() || !Enemy->IsEnemyAnimationPlaying()
+					|| Enemy->GetEnemyAnimationName() != TEXT("AS_Combat_Stance")
+					|| Enemy->GetEnemyAnimationStateName() != TEXT("Combat"))
+				{
+					bAllCombat = false;
+					break;
+				}
+				MinEnemyPosition = FMath::Min(MinEnemyPosition, Enemy->GetEnemyAnimationPosition());
 			}
+			if (bAllCombat && !bEnemyBoneSampled && PhaseTime >= 0.38f && MinEnemyPosition >= 0.38f)
+			{
+				bEnemyBoneSampled = true;
+				for (int32 EnemyIndex = 0; EnemyIndex < RiggedEnemies.Num(); ++EnemyIndex)
+				{
+					RiggedEnemyBoneStarts[EnemyIndex] = EnemyBoneSignature(RiggedEnemies[EnemyIndex].Get());
+				}
+			}
+			bEnemyCheckReady = bAllCombat && bEnemyBoneSampled && MinEnemyPosition >= 0.92f;
 		}
-		if (PhaseTime >= 0.85f && !bShotRequested)
+		if (bEnemyCheckReady && PhaseTime >= 0.85f && !bShotRequested)
 		{
 			// The enemies turn to face the Marine, so frame the line-up from their side.
 			FVector AverageForward = FVector::ZeroVector;
@@ -3075,7 +3099,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			SetupCamera(EnemyLineupFocus, AverageForward * 1200.0f + FVector(0.0f, 0.0f, 230.0f), 55.0f);
 			RequestShot(TEXT("EnemyHold_AlienRobot_Pirate.png"));
 		}
-		if (PhaseTime >= 0.92f && !bPhaseActed && (!bShotRequested || ShotFinished()))
+		if (bEnemyCheckReady && PhaseTime >= 0.92f && !bPhaseActed && bShotRequested && ShotFinished())
 		{
 			bPhaseActed = true;
 			const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(TEXT("EnemyHold_AlienRobot_Pirate.png")));
@@ -3088,10 +3112,12 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 					? RiggedEnemyBoneStarts[EnemyIndex] : FVector::ZeroVector;
 				const float BoneDelta = E ? FVector::Dist(BoneStart, EnemyBoneSignature(E)) : 0.0f;
 				const bool bAnimOk = E && E->HasRiggedEnemyMesh() && E->IsEnemyAnimationPlaying()
-					&& !E->GetEnemyAnimationName().IsEmpty() && E->GetEnemyAnimationPosition() > 0.03f && BoneDelta > 0.01f;
+					&& E->GetEnemyAnimationName() == TEXT("AS_Combat_Stance")
+					&& E->GetEnemyAnimationStateName() == TEXT("Combat")
+					&& E->GetEnemyAnimationPosition() > 0.03f && BoneDelta > 0.01f;
 				const FString Detail = EnemyHoldDetail(E) + FString::Printf(TEXT(" boneDelta=%.2f frame=%s"), BoneDelta, bFrame ? TEXT("yes") : TEXT("no"));
 				Check(bAnimOk && bFrame, FString::Printf(TEXT("%s rigged animation plays"), *Label), Detail);
-				const USkeletalMeshComponent* Mesh = E ? E->GetEnemySkeletalMesh() : nullptr;
+				USkeletalMeshComponent* Mesh = E ? E->GetEnemySkeletalMesh() : nullptr;
 				CheckArmStructure(Mesh, Label, TEXT("hold view"));
 				bool bTexturedMaterial = false;
 				const FString MaterialDetail = EnemyMeshMaterialAudit(Mesh, bTexturedMaterial);
@@ -3131,7 +3157,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				}
 			}
 		}
-		if (PhaseTime >= PhaseDuration)
+		if (PhaseTime >= PhaseDuration && bPhaseActed)
 		{
 			BeginPhase(EPhase::EnemyHandCloseups, 1.4f, false);
 		}
@@ -3403,7 +3429,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		else if (bShotRequested && ShotFinished())
 		{
 			const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(CurrentFile));
-			const USkeletalMeshComponent* TargetMesh = Target ? Target->GetEnemySkeletalMesh() : nullptr;
+			USkeletalMeshComponent* TargetMesh = Target ? Target->GetEnemySkeletalMesh() : nullptr;
 			const FString AnimName = Target ? Target->GetEnemyAnimationName() : TEXT("none");
 			const FString AnimState = Target ? Target->GetEnemyAnimationStateName() : TEXT("none");
 			const bool bCombatStance = Target && AnimName == TEXT("AS_Combat_Stance") && AnimState == TEXT("Combat")
