@@ -148,6 +148,15 @@ void ASRMarineCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// Warm the local bullet mark pool before any shot so the impact material shader is ready.
+	if (UWorld* World = GetWorld())
+	{
+		if (GetNetMode() != NM_DedicatedServer)
+		{
+			ASRBulletMarkPool::FindOrCreate(World);
+		}
+	}
+
 	// Focused test switch: simulate an always-relevant Marine without changing normal play.
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRMarineAlwaysRelevantTest")))
 	{
