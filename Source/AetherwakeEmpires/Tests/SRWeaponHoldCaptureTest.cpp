@@ -2977,7 +2977,6 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		if (!bEnemiesSpawned && PhaseTime >= 0.02f)
 		{
 			bEnemiesSpawned = true;
-			bEnemyBoneSampled = false;
 			if (UWorld* World = GetWorld())
 			{
 				ReleaseAllInput();
