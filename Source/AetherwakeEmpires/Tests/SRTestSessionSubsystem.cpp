@@ -26,6 +26,7 @@
 #include "Tests/SRNetProjectileTest.h"
 #include "Tests/SRBulletMarkPoolCheck.h"
 #include "Tests/SRNetEnemyMarkTest.h"
+#include "Tests/SRNetEnemyMoveTest.h"
 #include "Tests/SRNetTestSwitch.h"
 #include "Tests/SRProjectileSelfTest.h"
 #include "Tests/SRRockCaptureTest.h"
@@ -103,6 +104,8 @@ namespace
 			TEXT("SRNetProjectileObserver"),
 			TEXT("SRNetEnemyMarkTest"),
 			TEXT("SRNetEnemyMarkObserver"),
+			TEXT("SRNetEnemyMoveTest"),
+			TEXT("SRNetEnemyMoveObserver"),
 			TEXT("SRNetActiveReloadTest"),
 			TEXT("SRNetActiveReloadObserver"),
 			TEXT("SRNetCustomizationTest"),
@@ -328,6 +331,10 @@ void USRTestSessionSubsystem::SpawnServerHarness(UWorld& World)
 	{
 		Spawn(ASRNetEnemyMarkTest::StaticClass(), TEXT("Enemy gunshot mark net-test harness spawned."));
 	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SRNetEnemyMoveTest")))
+	{
+		Spawn(ASRNetEnemyMoveTest::StaticClass(), TEXT("Moving enemy net-test harness spawned."));
+	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRFiringRange")))
 	{
 		Spawn(ASRFiringRangeTest::StaticClass(), TEXT("Firing range harness spawned."));
@@ -417,9 +424,10 @@ void USRTestSessionSubsystem::TrySpawnObservers()
 	const bool bStationVisualObserver = FParse::Param(FCommandLine::Get(), TEXT("SRStationVisualObserver"));
 	const bool bStationCoverObserver = FParse::Param(FCommandLine::Get(), TEXT("SRStationCoverNetObserver"));
 	const bool bEnemyMarkObserver = FParse::Param(FCommandLine::Get(), TEXT("SRNetEnemyMarkObserver"));
+	const bool bEnemyMoveObserver = FParse::Param(FCommandLine::Get(), TEXT("SRNetEnemyMoveObserver"));
 	if (!bCoverObserver && !bProjectileObserver && !bActiveReloadObserver && !bCustomizationObserver && !bWeaponObserver
 		&& !bBenchObserver && !bStationCrateObserver && !bStationAirlockObserver && !bStationDoorWalkObserver
-		&& !bStationVisualObserver && !bStationCoverObserver && !bEnemyMarkObserver)
+		&& !bStationVisualObserver && !bStationCoverObserver && !bEnemyMarkObserver && !bEnemyMoveObserver)
 	{
 		return;
 	}
@@ -496,5 +504,10 @@ void USRTestSessionSubsystem::TrySpawnObservers()
 		ASRNetEnemyMarkObserver::StaticClass(), FTransform::Identity, SpawnParams))
 	{
 		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Enemy gunshot mark co-op observer spawned on the client."));
+	}
+	if (bEnemyMoveObserver && World->SpawnActor<ASRNetEnemyMoveObserver>(
+		ASRNetEnemyMoveObserver::StaticClass(), FTransform::Identity, SpawnParams))
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Moving enemy co-op observer spawned on the client."));
 	}
 }

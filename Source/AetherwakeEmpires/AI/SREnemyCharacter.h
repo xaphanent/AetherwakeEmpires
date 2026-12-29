@@ -12,6 +12,8 @@
 class ASRCoverActor;
 class ASRWeaponBase;
 class UAnimSequence;
+class UMaterialInstanceDynamic;
+class UMaterialInterface;
 class UStaticMesh;
 class UStaticMeshComponent;
 class USRUtilityBrainComponent;
@@ -71,6 +73,7 @@ public:
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual float TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 
 	// ------------------------------------------------------------- base stats
@@ -129,11 +132,14 @@ public:
 	float CoverArrivalDistance = 12.0f;
 
 	// ------------------------------------------------------------ live state
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy")
+	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy")
 	float MaxHealth = 100.0f;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy")
+	UPROPERTY(ReplicatedUsing = OnRep_Health, VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy")
 	float Health = 100.0f;
+
+	UFUNCTION()
+	void OnRep_Health(float PreviousHealth);
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy")
 	float Armor = 25.0f;
@@ -179,8 +185,11 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Enemy|Visual")
 	TObjectPtr<ASRWeaponBase> EnemyWeapon;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Visual")
+	UPROPERTY(ReplicatedUsing = OnRep_EnemyArchetype, EditAnywhere, BlueprintReadWrite, Category = "Enemy|Visual")
 	ESREnemyArchetype EnemyArchetype = ESREnemyArchetype::AlienTrooper;
+
+	UFUNCTION()
+	void OnRep_EnemyArchetype();
 
 	UFUNCTION(BlueprintCallable, Category = "Enemy|Visual")
 	void SetEnemyArchetype(ESREnemyArchetype NewArchetype);
@@ -200,6 +209,12 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Enemy|Visual")
 	bool HasRiggedEnemyMesh() const;
+
+	/** True while the brief white hit flash is shown on this enemy. */
+	UFUNCTION(BlueprintPure, Category = "Enemy|Visual")
+	bool IsEnemyDamageFlashActive() const { return bDamageFlashActive; }
+
+	int32 GetEnemyDamageFlashCount() const { return DamageFlashCount; }
 
 	UFUNCTION(BlueprintPure, Category = "Enemy|Visual")
 	bool IsEnemyAnimationPlaying() const;
@@ -356,6 +371,10 @@ protected:
 
 	void ResolveEnemyMesh();
 	void ResolveEnemyWeapon();
+	void ApplyEnemyDeathVisuals();
+	void ResetEnemyDamageFlashMaterials();
+	void PlayDamageFlash();
+	void ClearDamageFlash();
 	void UpdateEnemyAnimation(float DeltaSeconds);
 	UAnimSequence* ResolveEnemyAnimation(const FName& ClipKey);
 	void UpdateUtilityContext();
@@ -408,4 +427,21 @@ protected:
 	float LastEnemyAnimationChangeTime = -100.0f;
 	TSet<FName> MissingEnemyAnimations;
 	bool bUsingSkeletalEnemyMesh = false;
+
+	/** Host animation inputs sent to clients: bit 0 combat, bit 1 reload, bit 2 cover. */
+	UPROPERTY(Replicated)
+	uint8 ReplicatedEnemyAnimState = 0;
+
+	/** Dynamic materials used only while the short white hit flash is active. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> DamageFlashMaterials;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInterface>> DamageFlashOriginalMaterials;
+
+	TArray<FLinearColor> DamageFlashPrimaryColors;
+	TArray<float> DamageFlashBaseMapStrengths;
+	FTimerHandle DamageFlashTimer;
+	bool bDamageFlashActive = false;
+	int32 DamageFlashCount = 0;
 };

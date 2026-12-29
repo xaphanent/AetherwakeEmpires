@@ -17,14 +17,16 @@ void USRUtilityBrainComponent::BeginPlay()
 {
 	Super::BeginPlay();
 	EvaluationTimer = 0.0f;
-	SetComponentTickEnabled(bAutoEvaluate);
+	const AActor* Owner = GetOwner();
+	SetComponentTickEnabled(bAutoEvaluate && Owner && Owner->HasAuthority());
 }
 
 void USRUtilityBrainComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
-	if (!bAutoEvaluate)
+	const AActor* Owner = GetOwner();
+	if (!bAutoEvaluate || !Owner || !Owner->HasAuthority())
 	{
 		return;
 	}

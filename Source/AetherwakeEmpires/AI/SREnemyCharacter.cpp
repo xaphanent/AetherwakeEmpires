@@ -21,7 +21,11 @@
 #include "GameFramework/Info.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "Net/UnrealNetwork.h"
 #include "Player/SRMarineCharacter.h"
+#include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Weapons/SRImpactEffect.h"
 #include "Weapons/SRWeaponBase.h"
@@ -573,7 +577,8 @@ namespace
 ASREnemyCharacter::ASREnemyCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
-	bReplicates = false;
+	bReplicates = true;
+	SetReplicateMovement(true);
 
 	GetCapsuleComponent()->InitCapsuleSize(42.0f, 96.0f);
 	// Pawn capsules ignore Visibility by default. Marine hitscan shots trace on Visibility.
@@ -616,11 +621,24 @@ ASREnemyCharacter::ASREnemyCharacter()
 	}
 }
 
+void ASREnemyCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(ASREnemyCharacter, EnemyArchetype);
+	DOREPLIFETIME(ASREnemyCharacter, ReplicatedEnemyAnimState);
+	DOREPLIFETIME(ASREnemyCharacter, MaxHealth);
+	DOREPLIFETIME(ASREnemyCharacter, Health);
+}
+
 void ASREnemyCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 
 	ResolveEnemyMesh();
+	if (UtilityBrain && !HasAuthority())
+	{
+		UtilityBrain->SetComponentTickEnabled(false);
+	}
 
 	if (UtilityBrain)
 	{
@@ -647,9 +665,12 @@ void ASREnemyCharacter::BeginPlay()
 void ASREnemyCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	UpdateNoiseInvestigation(DeltaSeconds);
-	UpdateCombatState(DeltaSeconds);
-	UpdateUtilityContext();
+	if (HasAuthority())
+	{
+		UpdateNoiseInvestigation(DeltaSeconds);
+		UpdateCombatState(DeltaSeconds);
+		UpdateUtilityContext();
+	}
 	UpdateEnemyAnimation(DeltaSeconds);
 }
 
@@ -675,6 +696,18 @@ void ASREnemyCharacter::SetEnemyArchetype(ESREnemyArchetype NewArchetype)
 		return;
 	}
 	ResolveEnemyMesh();
+	if (HasAuthority())
+	{
+		ForceNetUpdate();
+	}
+}
+
+void ASREnemyCharacter::OnRep_EnemyArchetype()
+{
+	if (GetWorld() && GetWorld()->HasBegunPlay())
+	{
+		ResolveEnemyMesh();
+	}
 }
 
 bool ASREnemyCharacter::HasRiggedEnemyMesh() const
@@ -738,6 +771,7 @@ void ASREnemyCharacter::ReleaseCaptureHold()
 
 void ASREnemyCharacter::ResolveEnemyMesh()
 {
+	ResetEnemyDamageFlashMaterials();
 	const FEnemyVisualInfo Info = GetEnemyVisualInfo(EnemyArchetype);
 	EnemySkeletalMesh->SetHoldOverride(SRWeaponMountHelper::GetEnemyHoldOverride(EnemyArchetype));
 	USkeletalMesh* SkinnedMesh = nullptr;
@@ -775,6 +809,10 @@ void ASREnemyCharacter::ResolveEnemyMesh()
 			*GetName(), *SkinnedMesh->GetName(),
 			SkinnedMesh->GetSkeleton() ? *SkinnedMesh->GetSkeleton()->GetName() : TEXT("None"),
 			HeightScale, Info.HeightCm);
+		if (!IsAlive())
+		{
+			ApplyEnemyDeathVisuals();
+		}
 		return;
 	}
 
@@ -790,6 +828,10 @@ void ASREnemyCharacter::ResolveEnemyMesh()
 
 	if (!EnemyMesh)
 	{
+		if (!IsAlive())
+		{
+			ApplyEnemyDeathVisuals();
+		}
 		return;
 	}
 
@@ -817,6 +859,10 @@ void ASREnemyCharacter::ResolveEnemyMesh()
 	ResolveEnemyWeapon();
 	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[EnemyMesh] %s uses static %s (bounds %.1f x %.1f x %.1f cm)."),
 		*GetName(), *EnemyMeshObject->GetName(), Bounds.BoxExtent.X * 2.0f, Bounds.BoxExtent.Y * 2.0f, Bounds.BoxExtent.Z * 2.0f);
+	if (!IsAlive())
+	{
+		ApplyEnemyDeathVisuals();
+	}
 }
 
 void ASREnemyCharacter::ResolveEnemyWeapon()
@@ -879,7 +925,7 @@ UAnimSequence* ASREnemyCharacter::ResolveEnemyAnimation(const FName& ClipKey)
 
 void ASREnemyCharacter::UpdateEnemyAnimation(float DeltaSeconds)
 {
-	if (bAnimationHeldForCapture || !HasRiggedEnemyMesh() || !EnemySkeletalMesh)
+	if (!IsAlive() || bAnimationHeldForCapture || !HasRiggedEnemyMesh() || !EnemySkeletalMesh)
 	{
 		return;
 	}
@@ -891,16 +937,31 @@ void ASREnemyCharacter::UpdateEnemyAnimation(float DeltaSeconds)
 	}
 
 	const float Speed2D = GetVelocity().Size2D();
-	const bool bCombatAction = CurrentTargetActor.IsValid() || CurrentActionId == TEXT("attack")
-		|| CurrentActionId == TEXT("suppress") || CurrentActionId == TEXT("advance");
+	bool bCombatAction;
+	bool bAnimReloading;
+	bool bAnimInCover;
+	if (HasAuthority())
+	{
+		bCombatAction = CurrentTargetActor.IsValid() || CurrentActionId == TEXT("attack")
+			|| CurrentActionId == TEXT("suppress") || CurrentActionId == TEXT("advance");
+		bAnimReloading = bReloading;
+		bAnimInCover = bInCover;
+		ReplicatedEnemyAnimState = static_cast<uint8>((bCombatAction ? 1 : 0) | (bAnimReloading ? 2 : 0) | (bAnimInCover ? 4 : 0));
+	}
+	else
+	{
+		bCombatAction = (ReplicatedEnemyAnimState & 1) != 0;
+		bAnimReloading = (ReplicatedEnemyAnimState & 2) != 0;
+		bAnimInCover = (ReplicatedEnemyAnimState & 4) != 0;
+	}
 	FString State;
 	FString ClipKey;
-	if (bReloading)
+	if (bAnimReloading)
 	{
 		State = TEXT("Reload");
 		ClipKey = TEXT("Cautious_Crouch_Walk_Backward_inplace");
 	}
-	else if (bInCover)
+	else if (bAnimInCover)
 	{
 		State = TEXT("Cover");
 		ClipKey = TEXT("Crouch_and_Step_Back");
@@ -986,7 +1047,15 @@ void ASREnemyCharacter::ApplyDifficultyProfile(const FSRDifficultyProfile& Profi
 	const float HealthFraction = OldMaxHealth > 0.0f ? FMath::Clamp(Health / OldMaxHealth, 0.0f, 1.0f) : 1.0f;
 
 	MaxHealth = FMath::Max(1.0f, FMath::RoundToFloat(BaseHealth * FMath::Max(0.1f, Profile.EnemyHealthMultiplier)));
-	Health = bDifficultyApplied ? FMath::Clamp(HealthFraction * MaxHealth, 1.0f, MaxHealth) : MaxHealth;
+	if (HasAuthority())
+	{
+		Health = bDifficultyApplied ? FMath::Clamp(HealthFraction * MaxHealth, 1.0f, MaxHealth) : MaxHealth;
+	}
+	else
+	{
+		// A client copy keeps the health value sent by the host; local difficulty setup must not reset it.
+		Health = FMath::Min(Health, MaxHealth);
+	}
 	Armor = FMath::Max(0.0f, BaseArmor * Profile.EnemyArmorMultiplier);
 	AttackDamage = FMath::Max(0.0f, BaseDamage * Profile.EnemyDamageMultiplier);
 	AimErrorDegrees = FMath::Max(0.0f, BaseAimErrorDegrees / FMath::Max(0.1f, Profile.EnemyAccuracyMultiplier));
@@ -1007,9 +1076,138 @@ void ASREnemyCharacter::ApplyDifficultyProfile(const FSRDifficultyProfile& Profi
 	UpdateUtilityContext();
 }
 
+void ASREnemyCharacter::OnRep_Health(float PreviousHealth)
+{
+	if (Health <= 0.0f)
+	{
+		ApplyEnemyDeathVisuals();
+		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[EnemyHealth] %s client copy defeated (health %.1f -> %.1f)."),
+			*GetName(), PreviousHealth, Health);
+	}
+	else if (PreviousHealth > Health + 0.01f)
+	{
+		PlayDamageFlash();
+		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[EnemyHealth] %s client health %.1f -> %.1f (%.1f / %.1f)."),
+			*GetName(), PreviousHealth, Health, Health, MaxHealth);
+	}
+}
+
+void ASREnemyCharacter::ApplyEnemyDeathVisuals()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(DamageFlashTimer);
+	}
+	bDamageFlashActive = false;
+	if (EnemySkeletalMesh)
+	{
+		EnemySkeletalMesh->Stop();
+		EnemySkeletalMesh->SetVisibility(false);
+	}
+	if (EnemyMesh)
+	{
+		EnemyMesh->SetVisibility(false);
+	}
+	if (EnemyWeapon)
+	{
+		EnemyWeapon->SetActorHiddenInGame(true);
+		EnemyWeapon->SetActorEnableCollision(false);
+	}
+	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+	{
+		Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	SetActorEnableCollision(false);
+	SetActorHiddenInGame(true);
+}
+
+void ASREnemyCharacter::ResetEnemyDamageFlashMaterials()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(DamageFlashTimer);
+	}
+	bDamageFlashActive = false;
+	DamageFlashMaterials.Reset();
+	DamageFlashOriginalMaterials.Reset();
+	DamageFlashPrimaryColors.Reset();
+	DamageFlashBaseMapStrengths.Reset();
+}
+
+void ASREnemyCharacter::PlayDamageFlash()
+{
+	if (!IsAlive() || !EnemySkeletalMesh)
+	{
+		return;
+	}
+	if (DamageFlashMaterials.Num() == 0)
+	{
+		const int32 NumMaterials = EnemySkeletalMesh->GetNumMaterials();
+		for (int32 Index = 0; Index < NumMaterials; ++Index)
+		{
+			UMaterialInterface* Original = EnemySkeletalMesh->GetMaterial(Index);
+			DamageFlashOriginalMaterials.Add(Original);
+			UMaterialInstanceDynamic* MID = Original ? UMaterialInstanceDynamic::Create(Original, this) : nullptr;
+			DamageFlashMaterials.Add(MID);
+			DamageFlashPrimaryColors.Add(MID ? MID->K2_GetVectorParameterValue(TEXT("PrimaryColor")) : FLinearColor::White);
+			DamageFlashBaseMapStrengths.Add(MID ? MID->K2_GetScalarParameterValue(TEXT("BaseColorMapStrength")) : 1.0f);
+		}
+	}
+	if (DamageFlashMaterials.Num() == 0)
+	{
+		return;
+	}
+	const int32 NumSlots = FMath::Min(DamageFlashMaterials.Num(), EnemySkeletalMesh->GetNumMaterials());
+	for (int32 Index = 0; Index < DamageFlashMaterials.Num(); ++Index)
+	{
+		if (UMaterialInstanceDynamic* MID = DamageFlashMaterials[Index])
+		{
+			if (Index < NumSlots)
+			{
+				EnemySkeletalMesh->SetMaterial(Index, MID);
+			}
+			MID->SetVectorParameterValue(TEXT("PrimaryColor"), FLinearColor(1.0f, 0.82f, 0.70f));
+			MID->SetScalarParameterValue(TEXT("BaseColorMapStrength"), 0.0f);
+		}
+	}
+	bDamageFlashActive = true;
+	++DamageFlashCount;
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(DamageFlashTimer, this, &ASREnemyCharacter::ClearDamageFlash, 0.12f, false);
+	}
+}
+
+void ASREnemyCharacter::ClearDamageFlash()
+{
+	if (EnemySkeletalMesh)
+	{
+		const int32 NumSlots = FMath::Min(DamageFlashOriginalMaterials.Num(), EnemySkeletalMesh->GetNumMaterials());
+		for (int32 Index = 0; Index < NumSlots; ++Index)
+		{
+			EnemySkeletalMesh->SetMaterial(Index, DamageFlashOriginalMaterials[Index]);
+		}
+	}
+	for (int32 Index = 0; Index < DamageFlashMaterials.Num(); ++Index)
+	{
+		if (UMaterialInstanceDynamic* MID = DamageFlashMaterials[Index])
+		{
+			if (DamageFlashPrimaryColors.IsValidIndex(Index))
+			{
+				MID->SetVectorParameterValue(TEXT("PrimaryColor"), DamageFlashPrimaryColors[Index]);
+			}
+			if (DamageFlashBaseMapStrengths.IsValidIndex(Index))
+			{
+				MID->SetScalarParameterValue(TEXT("BaseColorMapStrength"), DamageFlashBaseMapStrengths[Index]);
+			}
+		}
+	}
+	bDamageFlashActive = false;
+}
+
 float ASREnemyCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
-	if (DamageAmount <= 0.0f || !IsAlive() || !CanBeDamaged())
+	if (!HasAuthority() || DamageAmount <= 0.0f || !IsAlive() || !CanBeDamaged())
 	{
 		return 0.0f;
 	}
@@ -1039,15 +1237,21 @@ float ASREnemyCharacter::TakeDamage(float DamageAmount, const FDamageEvent& Dama
 			UtilityBrain->SetComponentTickEnabled(false);
 		}
 		if (UCharacterMovementComponent* Movement = GetCharacterMovement())
-	{
+		{
 			Movement->StopMovementImmediately();
 			Movement->DisableMovement();
 		}
-		if (UCapsuleComponent* Capsule = GetCapsuleComponent())
-		{
-			Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		}
-		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[UtilityIntelligence] %s defeated"), *GetName());
+		ApplyEnemyDeathVisuals();
+		ForceNetUpdate();
+		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[UtilityIntelligence] %s defeated (health %.1f / %.1f)."),
+			*GetName(), Health, MaxHealth);
+	}
+	else
+	{
+		PlayDamageFlash();
+		ForceNetUpdate();
+		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[EnemyHealth] %s damaged %.1f -> %.1f / %.1f."),
+			*GetName(), Health + Mitigated, Health, MaxHealth);
 	}
 	return Mitigated;
 }
