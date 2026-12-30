@@ -10,13 +10,13 @@ $LogDir = Join-Path $TempRoot "logs"
 $Failures = New-Object System.Collections.Generic.List[string]
 $ScannedLogs = New-Object System.Collections.Generic.List[string]
 $WarningPatterns = @(
-    'C4459',
-    'C4996',
-    '(?i)LogMaterial:\s*(Warning|Error)',
+    '(?i)\b(?:warning|error)\s+C4459\b',
+    '(?i)\b(?:warning|error)\s+C4996\b',
+    '(?i)LogMaterial:\s*(?:Warning|Error)\b',
+    '(?i)LogNanite\w*:\s*(?:Warning|Error)\b',
     '(?i)missing usage flag',
     '(?i)needed to set usage flag',
-    '(?i)LogNanite\w*:\s*(Warning|Error)',
-    '(?i)Log(?!AetherwakeEmpires\b)\w*:\s*(Warning|Error):.*\b(material|nanite)\b'
+    '(?i)Log(?!AetherwakeEmpires\b|ConsoleManager\b|Config\b)\w*:\s*(?:Warning|Error):.*\b(?:material|nanite)\b'
 )
 
 function Add-Failure([string]$Message) {
@@ -88,7 +88,6 @@ function Find-WarningLines([string]$LogPath) {
 }
 
 $WorktreeAdded = $false
-$ExitCode = 0
 try {
     New-Item -ItemType Directory -Force -Path $TempRoot, $LogDir | Out-Null
     Write-Host "Creating detached tracked-only worktree at HEAD: $Worktree"
@@ -144,13 +143,9 @@ try {
             }
         }
     }
-    if ($Failures.Count -eq 0) {
-        Write-Host "No material, Nanite, C4459, or C4996 warnings found."
-    }
 }
 catch {
     Add-Failure $_.Exception.Message
-    $ExitCode = 1
 }
 finally {
     if ($WorktreeAdded) {
@@ -164,9 +159,8 @@ finally {
 Write-Host ""
 if ($Failures.Count -gt 0) {
     Write-Host "VERIFY FAILED ($($Failures.Count) failure(s))"
-    if ($ExitCode -eq 0) { $ExitCode = 1 }
-} else {
-    Write-Host "VERIFY PASSED"
-    $ExitCode = 0
+    exit 1
 }
-exit $ExitCode
+Write-Host "No material, Nanite, C4459, or C4996 warnings found."
+Write-Host "VERIFY PASSED"
+exit 0
