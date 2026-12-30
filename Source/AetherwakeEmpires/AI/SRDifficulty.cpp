@@ -87,6 +87,17 @@ FSRDifficultyProfile USRDifficultySettings::GetProfile(ESRDifficultyMode Mode) c
 	return MakeBuiltInProfile(Mode);
 }
 
+FSRCoopScalingProfile USRDifficultySettings::GetCoopScaling(int32 PlayerCount) const
+{
+	FSRCoopScalingProfile Scaling;
+	const int32 MaxPlayers = FMath::Max(1, CoopMaxPlayers);
+	const int32 Players = FMath::Clamp(PlayerCount, 1, MaxPlayers);
+	const float ExtraPlayers = static_cast<float>(Players - 1);
+	Scaling.HealthMultiplier = 1.0f + ExtraPlayers * FMath::Max(0.0f, CoopHealthPercentPerExtraPlayer) / 100.0f;
+	Scaling.DamageMultiplier = 1.0f + ExtraPlayers * FMath::Max(0.0f, CoopDamagePercentPerExtraPlayer) / 100.0f;
+	return Scaling;
+}
+
 bool USRDifficultySubsystem::ParseDifficultyName(const FString& Name, ESRDifficultyMode& OutMode)
 {
 	const FString Clean = Name.TrimStartAndEnd().ToLower();

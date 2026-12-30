@@ -6,6 +6,7 @@
 #include "Game/SRPlayerState.h"
 #include "AI/SREnemyCharacter.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -55,6 +56,52 @@ void ASRGameMode::PreLogin(const FString& Options, const FString& Address, const
 		}
 	}
 	Super::PreLogin(Options, Address, UniqueId, ErrorMessage);
+}
+
+void ASRGameMode::PostLogin(APlayerController* NewPlayer)
+{
+	Super::PostLogin(NewPlayer);
+	RefreshEnemyCoopScaling();
+}
+
+void ASRGameMode::Logout(AController* Exiting)
+{
+	Super::Logout(Exiting);
+	RefreshEnemyCoopScaling(Exiting);
+}
+
+int32 ASRGameMode::CountConnectedPlayers(const AController* IgnoredController) const
+{
+	int32 Players = 0;
+	if (const UWorld* World = GetWorld())
+	{
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			const APlayerController* PC = It->Get();
+			if (IsValid(PC) && PC != IgnoredController)
+			{
+				++Players;
+			}
+		}
+	}
+	return FMath::Max(1, Players);
+}
+
+void ASRGameMode::RefreshEnemyCoopScaling(AController* IgnoredController)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const int32 Players = CountConnectedPlayers(IgnoredController);
+	for (TActorIterator<ASREnemyCharacter> It(World); It; ++It)
+	{
+		if (IsValid(*It))
+		{
+			It->ApplyCoopScaling(Players);
+		}
+	}
 }
 
 ASREnemyCharacter* ASRGameMode::SpawnEnemyNear(ASRMarineCharacter* NearMarine)

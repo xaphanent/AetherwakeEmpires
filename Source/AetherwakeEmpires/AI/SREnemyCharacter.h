@@ -57,6 +57,46 @@ enum class ESREnemyArchetype : uint8
 	Count
 };
 
+/** Base combat numbers for one enemy archetype before difficulty and co-op scaling. */
+USTRUCT(BlueprintType)
+struct FSREnemyArchetypeProfile
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Archetype", meta = (ClampMin = "1.0"))
+	float Health = 100.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Archetype", meta = (ClampMin = "0.0"))
+	float Armor = 25.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Archetype", meta = (ClampMin = "0.0"))
+	float Damage = 15.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Archetype", meta = (ClampMin = "0.0"))
+	float AimErrorDegrees = 6.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Archetype", meta = (ClampMin = "1.0"))
+	float MoveSpeed = 360.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Archetype", meta = (ClampMin = "0.02"))
+	float DecisionInterval = 0.35f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Archetype", meta = (ClampMin = "1.0"))
+	float AwarenessRange = 4000.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Archetype", meta = (ClampMin = "1.0"))
+	float HearingRange = 3500.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Archetype", meta = (ClampMin = "1"))
+	int32 MagazineSize = 12;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Archetype", meta = (ClampMin = "0.1"))
+	float ReloadTime = 1.8f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Archetype", meta = (ClampMin = "0.05"))
+	float FireInterval = 0.45f;
+};
+
 /**
  * Enemy character driven by Utility Intelligence. Its brain scores every decision for
  * every target. Difficulty modes change its health, armor, damage, accuracy, movement,
@@ -193,6 +233,17 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Enemy|Visual")
 	void SetEnemyArchetype(ESREnemyArchetype NewArchetype);
+
+	/** Base combat numbers for the given archetype before difficulty and co-op scaling. */
+	UFUNCTION(BlueprintPure, Category = "Enemy|Visual")
+	static FSREnemyArchetypeProfile GetArchetypeProfile(ESREnemyArchetype Archetype);
+
+	/** Applies co-op health and damage multipliers for the given player count. */
+	UFUNCTION(BlueprintCallable, Category = "Difficulty")
+	void ApplyCoopScaling(int32 PlayerCount);
+
+	UFUNCTION(BlueprintPure, Category = "Difficulty")
+	int32 GetAppliedCoopPlayers() const { return AppliedCoopPlayers; }
 
 	UFUNCTION(BlueprintPure, Category = "Enemy|Visual")
 	ESREnemyArchetype GetEnemyArchetype() const { return EnemyArchetype; }
@@ -369,6 +420,9 @@ protected:
 	UFUNCTION()
 	void HandleUtilityDecisionChosen(const FSRUtilitySelection& Selection);
 
+	void ApplyArchetypeProfile(ESREnemyArchetype Archetype);
+	void RefreshCombatStats();
+	int32 CountActivePlayers() const;
 	void ResolveEnemyMesh();
 	void ResolveEnemyWeapon();
 	void ApplyEnemyDeathVisuals();
@@ -413,6 +467,9 @@ protected:
 	float NoiseInvestigationTimeout = 15.0f;
 	float NoiseArrivalDistance = 120.0f;
 	bool bDifficultyApplied = false;
+	int32 AppliedCoopPlayers = 1;
+	FSRDifficultyProfile ActiveDifficultyProfile;
+	bool bStatsInitialized = false;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimSequence> ActiveEnemyAnimation = nullptr;

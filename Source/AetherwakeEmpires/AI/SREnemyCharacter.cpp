@@ -574,6 +574,135 @@ namespace
 	}
 }
 
+FSREnemyArchetypeProfile ASREnemyCharacter::GetArchetypeProfile(ESREnemyArchetype Archetype)
+{
+	FSREnemyArchetypeProfile Profile;
+	switch (Archetype)
+	{
+	case ESREnemyArchetype::PirateRaider:
+		Profile.Health = 95.0f;
+		Profile.Armor = 20.0f;
+		Profile.Damage = 14.0f;
+		Profile.AimErrorDegrees = 6.0f;
+		Profile.MoveSpeed = 380.0f;
+		Profile.DecisionInterval = 0.30f;
+		Profile.AwarenessRange = 3800.0f;
+		Profile.HearingRange = 3500.0f;
+		Profile.MagazineSize = 12;
+		Profile.ReloadTime = 1.7f;
+		Profile.FireInterval = 0.40f;
+		break;
+	case ESREnemyArchetype::AlienMarksman:
+		Profile.Health = 85.0f;
+		Profile.Armor = 15.0f;
+		Profile.Damage = 28.0f;
+		Profile.AimErrorDegrees = 1.5f;
+		Profile.MoveSpeed = 320.0f;
+		Profile.DecisionInterval = 0.45f;
+		Profile.AwarenessRange = 5200.0f;
+		Profile.HearingRange = 3400.0f;
+		Profile.MagazineSize = 5;
+		Profile.ReloadTime = 2.4f;
+		Profile.FireInterval = 0.90f;
+		break;
+	case ESREnemyArchetype::PirateGunner:
+		Profile.Health = 150.0f;
+		Profile.Armor = 35.0f;
+		Profile.Damage = 16.0f;
+		Profile.AimErrorDegrees = 6.5f;
+		Profile.MoveSpeed = 300.0f;
+		Profile.DecisionInterval = 0.40f;
+		Profile.AwarenessRange = 3800.0f;
+		Profile.HearingRange = 3500.0f;
+		Profile.MagazineSize = 20;
+		Profile.ReloadTime = 2.2f;
+		Profile.FireInterval = 0.22f;
+		break;
+	case ESREnemyArchetype::AlienDrone:
+		Profile.Health = 55.0f;
+		Profile.Armor = 5.0f;
+		Profile.Damage = 8.0f;
+		Profile.AimErrorDegrees = 5.0f;
+		Profile.MoveSpeed = 450.0f;
+		Profile.DecisionInterval = 0.22f;
+		Profile.AwarenessRange = 2800.0f;
+		Profile.HearingRange = 4500.0f;
+		Profile.MagazineSize = 16;
+		Profile.ReloadTime = 1.3f;
+		Profile.FireInterval = 0.20f;
+		break;
+	case ESREnemyArchetype::PirateBrute:
+		Profile.Health = 200.0f;
+		Profile.Armor = 45.0f;
+		Profile.Damage = 22.0f;
+		Profile.AimErrorDegrees = 8.0f;
+		Profile.MoveSpeed = 280.0f;
+		Profile.DecisionInterval = 0.50f;
+		Profile.AwarenessRange = 3200.0f;
+		Profile.HearingRange = 3000.0f;
+		Profile.MagazineSize = 8;
+		Profile.ReloadTime = 2.4f;
+		Profile.FireInterval = 0.70f;
+		break;
+	case ESREnemyArchetype::AlienHeavy:
+		Profile.Health = 240.0f;
+		Profile.Armor = 60.0f;
+		Profile.Damage = 20.0f;
+		Profile.AimErrorDegrees = 7.0f;
+		Profile.MoveSpeed = 250.0f;
+		Profile.DecisionInterval = 0.45f;
+		Profile.AwarenessRange = 3600.0f;
+		Profile.HearingRange = 3200.0f;
+		Profile.MagazineSize = 18;
+		Profile.ReloadTime = 2.6f;
+		Profile.FireInterval = 0.25f;
+		break;
+	case ESREnemyArchetype::PirateCaptain:
+		Profile.Health = 320.0f;
+		Profile.Armor = 60.0f;
+		Profile.Damage = 24.0f;
+		Profile.AimErrorDegrees = 4.0f;
+		Profile.MoveSpeed = 300.0f;
+		Profile.DecisionInterval = 0.30f;
+		Profile.AwarenessRange = 4500.0f;
+		Profile.HearingRange = 3800.0f;
+		Profile.MagazineSize = 18;
+		Profile.ReloadTime = 2.2f;
+		Profile.FireInterval = 0.28f;
+		break;
+	case ESREnemyArchetype::AlienMiniBoss:
+		Profile.Health = 460.0f;
+		Profile.Armor = 75.0f;
+		Profile.Damage = 24.0f;
+		Profile.AimErrorDegrees = 4.0f;
+		Profile.MoveSpeed = 280.0f;
+		Profile.DecisionInterval = 0.32f;
+		Profile.AwarenessRange = 4800.0f;
+		Profile.HearingRange = 4000.0f;
+		Profile.MagazineSize = 24;
+		Profile.ReloadTime = 2.4f;
+		Profile.FireInterval = 0.28f;
+		break;
+	case ESREnemyArchetype::AlienBoss:
+		Profile.Health = 950.0f;
+		Profile.Armor = 95.0f;
+		Profile.Damage = 32.0f;
+		Profile.AimErrorDegrees = 3.0f;
+		Profile.MoveSpeed = 260.0f;
+		Profile.DecisionInterval = 0.30f;
+		Profile.AwarenessRange = 5600.0f;
+		Profile.HearingRange = 4500.0f;
+		Profile.MagazineSize = 30;
+		Profile.ReloadTime = 2.8f;
+		Profile.FireInterval = 0.30f;
+		break;
+	case ESREnemyArchetype::AlienTrooper:
+	default:
+		break;
+	}
+	return Profile;
+}
+
 ASREnemyCharacter::ASREnemyCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -634,6 +763,7 @@ void ASREnemyCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 
+	ApplyArchetypeProfile(EnemyArchetype);
 	ResolveEnemyMesh();
 	if (UtilityBrain && !HasAuthority())
 	{
@@ -659,6 +789,7 @@ void ASREnemyCharacter::BeginPlay()
 		{
 			ApplyDifficultyProfile(USRDifficultySettings::Get().GetProfile(ESRDifficultyMode::Medium));
 		}
+		ApplyCoopScaling(CountActivePlayers());
 	}
 }
 
@@ -691,6 +822,7 @@ ESRFaction ASREnemyCharacter::GetFaction() const
 void ASREnemyCharacter::SetEnemyArchetype(ESREnemyArchetype NewArchetype)
 {
 	EnemyArchetype = NewArchetype;
+	ApplyArchetypeProfile(NewArchetype);
 	if (!GetWorld() || !GetWorld()->HasBegunPlay())
 	{
 		return;
@@ -1043,21 +1175,83 @@ void ASREnemyCharacter::ApplyDifficultyMode(ESRDifficultyMode NewMode)
 
 void ASREnemyCharacter::ApplyDifficultyProfile(const FSRDifficultyProfile& Profile)
 {
-	const float OldMaxHealth = MaxHealth;
-	const float HealthFraction = OldMaxHealth > 0.0f ? FMath::Clamp(Health / OldMaxHealth, 0.0f, 1.0f) : 1.0f;
+	ActiveDifficultyProfile = Profile;
+	AppliedDifficulty = Profile.Mode;
+	bDifficultyApplied = true;
+	RefreshCombatStats();
+}
 
-	MaxHealth = FMath::Max(1.0f, FMath::RoundToFloat(BaseHealth * FMath::Max(0.1f, Profile.EnemyHealthMultiplier)));
+int32 ASREnemyCharacter::CountActivePlayers() const
+{
+	int32 Players = 0;
+	if (const UWorld* World = GetWorld())
+	{
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (It->Get())
+			{
+				++Players;
+			}
+		}
+	}
+	return FMath::Max(1, Players);
+}
+
+void ASREnemyCharacter::ApplyCoopScaling(int32 PlayerCount)
+{
+	const int32 MaxPlayers = FMath::Max(1, USRDifficultySettings::Get().CoopMaxPlayers);
+	const int32 NewCount = FMath::Clamp(PlayerCount, 1, MaxPlayers);
+	if (bStatsInitialized && NewCount == AppliedCoopPlayers)
+	{
+		return;
+	}
+	AppliedCoopPlayers = NewCount;
+	RefreshCombatStats();
+}
+
+void ASREnemyCharacter::ApplyArchetypeProfile(ESREnemyArchetype Archetype)
+{
+	const FSREnemyArchetypeProfile Profile = GetArchetypeProfile(Archetype);
+	BaseHealth = Profile.Health;
+	BaseArmor = Profile.Armor;
+	BaseDamage = Profile.Damage;
+	BaseAimErrorDegrees = Profile.AimErrorDegrees;
+	BaseMoveSpeed = Profile.MoveSpeed;
+	BaseDecisionInterval = Profile.DecisionInterval;
+	BaseAwarenessRange = Profile.AwarenessRange;
+	BaseHearingRange = Profile.HearingRange;
+	MagazineSize = Profile.MagazineSize;
+	ReloadTime = Profile.ReloadTime;
+	FireInterval = Profile.FireInterval;
+	if (IsAlive())
+	{
+		CurrentAmmo = MagazineSize;
+		bReloading = false;
+	}
+	RefreshCombatStats();
+}
+
+void ASREnemyCharacter::RefreshCombatStats()
+{
+	const FSRDifficultyProfile& Profile = ActiveDifficultyProfile;
+	const FSRCoopScalingProfile Coop = USRDifficultySettings::Get().GetCoopScaling(AppliedCoopPlayers);
+	const float OldMaxHealth = MaxHealth;
+	const bool bHadStats = bStatsInitialized;
+	const bool bWasDead = bHadStats && Health <= 0.0f;
+	const float HealthFraction = bHadStats && OldMaxHealth > 0.0f ? FMath::Clamp(Health / OldMaxHealth, 0.0f, 1.0f) : 1.0f;
+
+	MaxHealth = FMath::Max(1.0f, FMath::RoundToFloat(BaseHealth * FMath::Max(0.1f, Profile.EnemyHealthMultiplier) * Coop.HealthMultiplier));
 	if (HasAuthority())
 	{
-		Health = bDifficultyApplied ? FMath::Clamp(HealthFraction * MaxHealth, 1.0f, MaxHealth) : MaxHealth;
+		Health = bWasDead ? 0.0f : (bHadStats ? FMath::Clamp(HealthFraction * MaxHealth, 1.0f, MaxHealth) : MaxHealth);
 	}
 	else
 	{
-		// A client copy keeps the health value sent by the host; local difficulty setup must not reset it.
+		// A client copy keeps the health value sent by the host; local setup must not reset it.
 		Health = FMath::Min(Health, MaxHealth);
 	}
 	Armor = FMath::Max(0.0f, BaseArmor * Profile.EnemyArmorMultiplier);
-	AttackDamage = FMath::Max(0.0f, BaseDamage * Profile.EnemyDamageMultiplier);
+	AttackDamage = FMath::Max(0.0f, BaseDamage * Profile.EnemyDamageMultiplier * Coop.DamageMultiplier);
 	AimErrorDegrees = FMath::Max(0.0f, BaseAimErrorDegrees / FMath::Max(0.1f, Profile.EnemyAccuracyMultiplier));
 
 	if (UCharacterMovementComponent* Move = GetCharacterMovement())
@@ -1070,9 +1264,7 @@ void ASREnemyCharacter::ApplyDifficultyProfile(const FSRDifficultyProfile& Profi
 		UtilityBrain->SetTargetRange(BaseAwarenessRange * Profile.AwarenessRangeMultiplier);
 	}
 	HearingRange = FMath::Max(1.0f, BaseHearingRange * Profile.AwarenessRangeMultiplier);
-
-	AppliedDifficulty = Profile.Mode;
-	bDifficultyApplied = true;
+	bStatsInitialized = true;
 	UpdateUtilityContext();
 }
 

@@ -1,7 +1,7 @@
 # Space Marines: Sector Reclamation — Production Plan
 
 Version 1.0 target: Unreal Engine 5.8, Steam release, solo developer + AI.
-Status: **M1 build running.** This file is the living plan; the document you wrote is the source.
+Status: **M3 done; M4 in progress.** This file is the living plan; the document you wrote is the source.
 
 ## Decisions
 
@@ -17,8 +17,8 @@ Status: **M1 build running.** This file is the living plan; the document you wro
 |---|---|---|
 | M1 | Playable cover core | Project compiles, cover snap/lean/vault works in the test room, rifle + active reload, grenades, armor tiers change speed and vault |
 | M2 | Weapon feel + hit feedback **done** | Recoil, ADS, tracers, impact VFX, camera shake, projectile and plasma families |
-| M3 | Station generation v1 **core done** | Modular kit, graph layout, guaranteed Bridge/Engineering/Medical/Hangar, no cover or nav violations over 100 seeds |
-| M4 | Robot Alien faction | StateTree AI, four archetypes, cover use, flanking, boss + mini-boss, co-op scaling |
+| M3 | Station generation v1 **done** | Modular kit, graph layout, guaranteed Bridge/Engineering/Medical/Hangar, no cover or nav violations over 100 seeds |
+| M4 | Robot Alien faction **in progress** | Utility Intelligence AI, four robot archetypes, cover use, flanking, boss + mini-boss, co-op scaling |
 | M5 | Meta loop | Pre-deploy loadout screen, persistent Marine, XP + skill tree, Quartermaster, save/load |
 | M6 | Sector map + quests | 3D sector view, station select, systemic quests, branching dialogue |
 | M7 | Polish and Steam | Pirates and three-way fights, second layout style, packaging, depot |
@@ -1960,7 +1960,7 @@ The seed check runs 100 seeds, tests every layout, then builds one kit and tests
 .\Scripts\run_station_seeds.ps1
 ```
 
-Last run: **PASS (35 checks, 0 failed)**, report `Saved/StationSeedReport.txt`. Bridge,
+Last run: **PASS (42 checks, 0 failed)**, report `Saved/StationSeedReport.txt`. Bridge,
 Engineering, Medical and Hangar in 100 of 100 seeds; 6 to 8 rooms per seed (mean 6.81); 26 to
 42 cover pieces per seed (mean 32.26); no nav, cover or corridor violation over 100 seeds. Seed
 100 has 6 rooms, 4 corridors and 28 cover pieces. The kit built 158 collision parts for seed
@@ -2057,6 +2057,35 @@ light sum 111108 to 111787, range 679.1 over 2.3 s; corporate 37 lights, white, 
 2000 cm, min intensity 6000), lighting capture exit 0 (15 frames), corridor capture exit 0
 (39 PASS, 0 FAIL, audit failures 0). The new frames show dim, muted rose, warm amber and dusty
 green pools with dark gaps, and the corporate Bridge stays bright white.
+
+### Robot Alien faction (M4)
+
+M4 is the next step after the M3 station gate. The early plan named StateTree for the AI;
+the faction runs on the Utility Intelligence brain instead (`AI/SRUtilityBrainComponent`).
+It scores ten decisions (attack, finish_target, take_cover, flank, suppress, retreat, reload,
+advance, investigate, idle) for every hostile target, and the enemy actor runs the chosen action
+on the authority. The four robot archetypes are Trooper, Marksman, Drone and Heavy; the Boss and
+MiniBoss are separate rigs, and the four pirate rigs are also present for the later three-way
+fights. Cover use, flank movement, boss and mini-boss spawn, and authority enemy replication are
+in `ASREnemyCharacter` and the existing faction, utility, hand and net enemy checks.
+
+M4 foundation added on 12-30:
+- `FSREnemyArchetypeProfile` and `ASREnemyCharacter::GetArchetypeProfile` give every archetype
+  its own health, armor, damage, aim error, move speed, brain interval, awareness, hearing,
+  magazine, reload time and fire interval. Difficulty and co-op multipliers apply on top.
+- `USRDifficultySettings::GetCoopScaling` gives +50% enemy health and +20% enemy damage for each
+  Marine after the first, capped at 4 players. `ASRGameMode::PostLogin` and `Logout` refresh every
+  enemy when the player count changes. Scaling preserves the current health fraction and does
+  not revive a dead enemy.
+- `SRUtilitySelfTest` checks the four robot archetypes, boss and mini-boss stat order, archetype
+  stats under Nightmare, and 1/2/4 player co-op scaling.
+
+Last runs: build **Succeeded**; `Scripts/run_utility_selftest.ps1` **PASS (62 checks, 0 failed)**;
+`Scripts/run_station_seeds.ps1` **PASS (42 checks, 0 failed)** with 0 nav, cover and corridor
+violations over 100 seeds; `Scripts/run_faction_combat_test.ps1` **PASS (30 checks, 0 failed)**;
+`Scripts/run_station_hand_check.ps1 -Enemies` **PASS (49 checks, 0 failed)** with 10 of 10
+archetypes and the Boss spawned. M4 still open: boss phases and abilities, and enemy count
+scaling by player count. M5 (meta loop) starts after those.
 
 ### Derelict grime, blood splats and interior props (done)
 
@@ -2306,7 +2335,8 @@ A violation here is a layout or geometry rule, not a navmesh result. Nav counts 
 sealed shared wall, a corridor through a room, a room with no door, a door narrower than 200 cm, a
 room the bridge cannot reach, and a wall that crosses a door opening. Cover counts a piece outside
 its room, a piece within 120 cm of a door, two pieces that overlap, and a room with no cover. This
-check builds no navmesh; that comes with the AI work in M4.
+check also builds the navmesh for seed 100 and confirms Bridge, Medical, Engineering, Hangar
+and the optional rooms are reachable from Bridge.
 
 ### Door-frame collision follow-up (done)
 
@@ -2336,7 +2366,7 @@ sweeps the Marine capsule into the fully closed blast door at X -4192.13 cm (362
 sweep), checks that the door still blocks at 0.25 open (X -4192.13 to -4192.49 cm), and checks
 that the same sweep passes to X -4450 cm once the door is 0.99 open.
 
-Last checked: seed **PASS (35 checks, 0 failed)**, walk **PASS (20 checks, 0 failed)**,
+Last checked: seed **PASS (42 checks, 0 failed)**, walk **PASS (20 checks, 0 failed)**,
 atmosphere **PASS (26 checks, 0 failed)**, corridor capture **0 audit failures**, and
 corporate capture **0 audit failures**.
 
@@ -2360,11 +2390,11 @@ and both capture audits have 0 audit failures.
   at the end (`SetCoverState` in `SRCoverComponent`). Normal play keeps movement error checks,
   corrections and movement active.
 - `FlashBlindEndTime` is a server world-time stamp compared against the client clock. Correct on
-  a listen server, wrong on a dedicated server. M4 replaces it with a remaining duration.
+  a listen server, wrong on a dedicated server. This still needs a remaining duration.
 - `Server_ThrowGrenade` trusts the grenade type and cook time from the client. Low risk in co-op.
 - `Server_EnterCover` trusts the approach direction from the client instead of re-deriving it
   from the pawn's aim. Matters only if PvP arrives.
-- No enemies yet, no sector map, no quests. The station generator core is in, and `/Game/Maps/L_Station` uses it.
+- The Robot Alien faction is in progress (M4); no sector map or quests yet. `/Game/Maps/L_Station` uses the finished M3 station generator.
 - The HUD is blockout text and lines, not a designed UI.
 
 ## Clean-checkout limits

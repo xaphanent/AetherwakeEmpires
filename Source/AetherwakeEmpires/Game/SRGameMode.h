@@ -29,4 +29,10 @@ protected:
 
 	virtual void BeginPlay() override;
 	virtual void PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
+	virtual void PostLogin(APlayerController* NewPlayer) override;
+	virtual void Logout(AController* Exiting) override;
+
+	/** Applies the co-op multipliers for the current player count to every enemy. */
+	void RefreshEnemyCoopScaling(AController* IgnoredController = nullptr);
+	int32 CountConnectedPlayers(const AController* IgnoredController = nullptr) const;
 };

@@ -13,6 +13,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Game/SRShootTarget.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Player/SRMarineCharacter.h"
 #include "Weapons/SRWeaponBase.h"
@@ -408,6 +409,98 @@ void ASRUtilitySelfTest::RunChecks()
 			FString::Printf(TEXT("interval %.3f/%.3f/%.3f/%.3f s awareness %.0f/%.0f/%.0f/%.0f cm"),
 				IntervalValues[0], IntervalValues[1], IntervalValues[2], IntervalValues[3],
 				RangeValues[0], RangeValues[1], RangeValues[2], RangeValues[3]));
+
+		// Co-op scaling: extra Marines raise enemy health and damage, capped at the setting.
+		Enemy->ApplyCoopScaling(1);
+		Enemy->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+		const float SoloHealth = Enemy->GetMaxHealth();
+		const float SoloDamage = Enemy->GetAttackDamage();
+		Enemy->ApplyCoopScaling(2);
+		const float DuoHealth = Enemy->GetMaxHealth();
+		const float DuoDamage = Enemy->GetAttackDamage();
+		const FSRCoopScalingProfile DuoScaling = USRDifficultySettings::Get().GetCoopScaling(2);
+		Enemy->ApplyCoopScaling(4);
+		const float SquadHealth = Enemy->GetMaxHealth();
+		const FSRCoopScalingProfile SquadScaling = USRDifficultySettings::Get().GetCoopScaling(4);
+		Check(DuoHealth > SoloHealth && SquadHealth > DuoHealth
+			&& FMath::IsNearlyEqual(DuoHealth, SoloHealth * DuoScaling.HealthMultiplier, 1.0f)
+			&& FMath::IsNearlyEqual(SquadHealth, SoloHealth * SquadScaling.HealthMultiplier, 1.0f)
+			&& FMath::IsNearlyEqual(DuoDamage, SoloDamage * DuoScaling.DamageMultiplier, 0.1f)
+			&& Enemy->GetAppliedCoopPlayers() == 4,
+			TEXT("co-op scaling raises enemy health and damage per extra Marine"),
+			FString::Printf(TEXT("health %.0f/%.0f/%.0f damage %.1f/%.1f for 1/2/4 players, cap %d"),
+				SoloHealth, DuoHealth, SquadHealth, SoloDamage, DuoDamage,
+				USRDifficultySettings::Get().CoopMaxPlayers));
+		Enemy->ApplyCoopScaling(1);
+		Enemy->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+
+		// Four robot archetypes plus the boss and mini-boss must have distinct combat profiles.
+		if (ASREnemyCharacter* ArchetypeEnemy = GetWorld()->SpawnActor<ASREnemyCharacter>(
+			ASREnemyCharacter::StaticClass(), FVector(0.0f, -200.0f, 120.0f), FRotator::ZeroRotator, SpawnParams))
+		{
+			if (USRUtilityBrainComponent* ArchetypeBrain = ArchetypeEnemy->GetUtilityBrain())
+			{
+				ArchetypeBrain->bAutoEvaluate = false;
+				ArchetypeBrain->SetComponentTickEnabled(false);
+			}
+			ArchetypeEnemy->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+			ArchetypeEnemy->ApplyCoopScaling(1);
+
+			struct FArchetypeSample
+			{
+				float Health = 0.0f;
+				float Armor = 0.0f;
+				float Damage = 0.0f;
+				float MoveSpeed = 0.0f;
+				int32 Magazine = 0;
+			};
+			const ESREnemyArchetype RobotArchetypes[] = {
+				ESREnemyArchetype::AlienTrooper, ESREnemyArchetype::AlienMarksman, ESREnemyArchetype::AlienDrone,
+				ESREnemyArchetype::AlienHeavy, ESREnemyArchetype::AlienMiniBoss, ESREnemyArchetype::AlienBoss
+			};
+			TArray<FArchetypeSample> Samples;
+			for (const ESREnemyArchetype Archetype : RobotArchetypes)
+			{
+				ArchetypeEnemy->SetEnemyArchetype(Archetype);
+				FArchetypeSample& Sample = Samples.AddDefaulted_GetRef();
+				Sample.Health = ArchetypeEnemy->GetMaxHealth();
+				Sample.Armor = ArchetypeEnemy->GetArmor();
+				Sample.Damage = ArchetypeEnemy->GetAttackDamage();
+				Sample.MoveSpeed = ArchetypeEnemy->GetCharacterMovement() ? ArchetypeEnemy->GetCharacterMovement()->MaxWalkSpeed : 0.0f;
+				Sample.Magazine = ArchetypeEnemy->GetMagazineSize();
+			}
+			const FSREnemyArchetypeProfile TrooperProfile = ASREnemyCharacter::GetArchetypeProfile(ESREnemyArchetype::AlienTrooper);
+			const bool bDistinctArchetypes = Samples.Num() == 6
+				&& FMath::IsNearlyEqual(Samples[0].Health, TrooperProfile.Health, 1.0f)
+				&& Samples[1].Damage > Samples[0].Damage && Samples[1].Magazine < Samples[0].Magazine
+				&& Samples[2].Health < Samples[0].Health && Samples[2].MoveSpeed > Samples[0].MoveSpeed
+				&& Samples[3].Health > Samples[0].Health && Samples[3].MoveSpeed < Samples[0].MoveSpeed
+				&& Samples[4].Health > Samples[3].Health && Samples[5].Health > Samples[4].Health
+				&& Samples[5].Damage > Samples[0].Damage && Samples[5].Armor > Samples[0].Armor;
+			Check(bDistinctArchetypes, TEXT("four robot archetypes plus boss and mini-boss have distinct stats"),
+				FString::Printf(TEXT("HP %.0f/%.0f/%.0f/%.0f/%.0f/%.0f damage %.0f/%.0f/%.0f/%.0f/%.0f/%.0f speed %.0f/%.0f/%.0f/%.0f/%.0f/%.0f mag %d/%d/%d/%d/%d/%d"),
+					Samples[0].Health, Samples[1].Health, Samples[2].Health, Samples[3].Health, Samples[4].Health, Samples[5].Health,
+					Samples[0].Damage, Samples[1].Damage, Samples[2].Damage, Samples[3].Damage, Samples[4].Damage, Samples[5].Damage,
+					Samples[0].MoveSpeed, Samples[1].MoveSpeed, Samples[2].MoveSpeed, Samples[3].MoveSpeed, Samples[4].MoveSpeed, Samples[5].MoveSpeed,
+					Samples[0].Magazine, Samples[1].Magazine, Samples[2].Magazine, Samples[3].Magazine, Samples[4].Magazine, Samples[5].Magazine));
+
+			ArchetypeEnemy->SetEnemyArchetype(ESREnemyArchetype::AlienHeavy);
+			ArchetypeEnemy->ApplyDifficultyMode(ESRDifficultyMode::Nightmare);
+			const FSREnemyArchetypeProfile HeavyProfile = ASREnemyCharacter::GetArchetypeProfile(ESREnemyArchetype::AlienHeavy);
+			const FSRDifficultyProfile NightmareProfile = USRDifficultySettings::Get().GetProfile(ESRDifficultyMode::Nightmare);
+			const float ExpectedHeavyHealth = FMath::RoundToFloat(HeavyProfile.Health * NightmareProfile.EnemyHealthMultiplier);
+			Check(FMath::IsNearlyEqual(ArchetypeEnemy->GetMaxHealth(), ExpectedHeavyHealth, 1.0f)
+				&& ArchetypeEnemy->GetMagazineSize() == HeavyProfile.MagazineSize
+				&& FMath::IsNearlyEqual(ArchetypeEnemy->GetAttackDamage(), HeavyProfile.Damage * NightmareProfile.EnemyDamageMultiplier, 0.1f),
+				TEXT("archetype stats stay in place under difficulty scaling"),
+				FString::Printf(TEXT("Heavy Nightmare health %.0f (expected %.0f), damage %.1f, magazine %d"),
+					ArchetypeEnemy->GetMaxHealth(), ExpectedHeavyHealth, ArchetypeEnemy->GetAttackDamage(), ArchetypeEnemy->GetMagazineSize()));
+			ArchetypeEnemy->Destroy();
+		}
+		else
+		{
+			Check(false, TEXT("archetype test enemy spawns"), TEXT("spawn failed"));
+		}
 
 		// Advance scales up with distance while Suppress scales down. Because TargetDistance
 		// is normalized by awareness range, the crossover moves with difficulty. Check the

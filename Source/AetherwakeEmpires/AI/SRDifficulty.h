@@ -52,6 +52,21 @@ struct FSRDifficultyProfile
 	float AwarenessRangeMultiplier = 1.0f;
 };
 
+/** Co-op multipliers applied to every enemy for the number of Marines in the world. */
+USTRUCT(BlueprintType)
+struct FSRCoopScalingProfile
+{
+	GENERATED_BODY()
+
+	/** Multiplier on enemy health before armor. */
+	UPROPERTY(BlueprintReadOnly, Category = "Co-op")
+	float HealthMultiplier = 1.0f;
+
+	/** Multiplier on enemy damage. */
+	UPROPERTY(BlueprintReadOnly, Category = "Co-op")
+	float DamageMultiplier = 1.0f;
+};
+
 /** Project Settings > Game > Utility Intelligence Difficulty. */
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "Utility Intelligence Difficulty"))
 class AETHERWAKEEMPIRES_API USRDifficultySettings : public UDeveloperSettings
@@ -70,8 +85,24 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Difficulty")
 	TArray<FSRDifficultyProfile> Profiles;
 
+	/** Extra enemy health, in percent, for each Marine after the first. */
+	UPROPERTY(Config, EditAnywhere, Category = "Co-op", meta = (ClampMin = "0.0", ClampMax = "500.0"))
+	float CoopHealthPercentPerExtraPlayer = 50.0f;
+
+	/** Extra enemy damage, in percent, for each Marine after the first. */
+	UPROPERTY(Config, EditAnywhere, Category = "Co-op", meta = (ClampMin = "0.0", ClampMax = "500.0"))
+	float CoopDamagePercentPerExtraPlayer = 20.0f;
+
+	/** Player count cap for co-op scaling. */
+	UPROPERTY(Config, EditAnywhere, Category = "Co-op", meta = (ClampMin = "1", ClampMax = "8"))
+	int32 CoopMaxPlayers = 4;
+
 	UFUNCTION(BlueprintPure, Category = "Difficulty")
 	FSRDifficultyProfile GetProfile(ESRDifficultyMode Mode) const;
+
+	/** Returns the health and damage multipliers for the given player count. */
+	UFUNCTION(BlueprintPure, Category = "Difficulty")
+	FSRCoopScalingProfile GetCoopScaling(int32 PlayerCount) const;
 
 	static FSRDifficultyProfile MakeBuiltInProfile(ESRDifficultyMode Mode);
 	static TArray<FSRDifficultyProfile> MakeBuiltInProfiles();
