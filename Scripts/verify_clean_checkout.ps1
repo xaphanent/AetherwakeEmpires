@@ -139,33 +139,41 @@ try {
     }
     $WorktreeAdded = $true
 
+    $BuildLog = Join-Path $LogDir "build.log"
+    $FailuresBeforeBuild = $Failures.Count
     $BuildScript = Join-Path $Worktree "Scripts\build.ps1"
-    Invoke-CommandStep "Build tracked-only worktree" $BuildScript @() (Join-Path $LogDir "build.log")
-    $BuildText = Get-Content -Path (Join-Path $LogDir "build.log") -Raw
+    Invoke-CommandStep "Build tracked-only worktree" $BuildScript @() $BuildLog
+    $BuildText = Get-Content -Path $BuildLog -Raw
     if ($BuildText -notmatch 'Result:\s*Succeeded') {
         Add-Failure "Build did not report Result: Succeeded"
     }
+    $BuildFailed = $Failures.Count -gt $FailuresBeforeBuild
 
-    $ImpactScript = Join-Path $Worktree "Scripts\run_station_impact_check.ps1"
-    Invoke-CommandStep "Station impact check" $ImpactScript @() (Join-Path $LogDir "station_impact.log")
-    Test-PassReport "Station impact" (Join-Path $Worktree "Saved\StationImpactReport.txt")
+    if ($BuildFailed) {
+        Write-Host ""
+        Write-Host "Skipping runtime checks because the build failed."
+    } else {
+        $ImpactScript = Join-Path $Worktree "Scripts\run_station_impact_check.ps1"
+        Invoke-CommandStep "Station impact check" $ImpactScript @() (Join-Path $LogDir "station_impact.log")
+        Test-PassReport "Station impact" (Join-Path $Worktree "Saved\StationImpactReport.txt")
 
-    $CorridorScript = Join-Path $Worktree "Scripts\run_station_corridor_capture.ps1"
-    Invoke-CommandStep "Station corridor capture" $CorridorScript @() (Join-Path $LogDir "station_corridor.log")
-    Test-CorridorReport (Join-Path $Worktree "Saved\StationCorridorShots\StationCorridorReport.txt")
+        $CorridorScript = Join-Path $Worktree "Scripts\run_station_corridor_capture.ps1"
+        Invoke-CommandStep "Station corridor capture" $CorridorScript @() (Join-Path $LogDir "station_corridor.log")
+        Test-CorridorReport (Join-Path $Worktree "Saved\StationCorridorShots\StationCorridorReport.txt")
 
-    $HoldScript = Join-Path $Worktree "Scripts\run_weapon_hold_capture.ps1"
-    Invoke-CommandStep "Headless weapon hold captures" $HoldScript @("-Tiers", "Light,Medium,Heavy", "-Headless") (Join-Path $LogDir "weapon_hold.log")
-    foreach ($Tier in @("Light", "Medium", "Heavy")) {
-        Test-PassReport "$Tier headless hold" (Join-Path $Worktree "Saved\WeaponHoldCapture_${Tier}Report.txt")
-    }
+        $HoldScript = Join-Path $Worktree "Scripts\run_weapon_hold_capture.ps1"
+        Invoke-CommandStep "Headless weapon hold captures" $HoldScript @("-Tiers", "Light,Medium,Heavy", "-Headless") (Join-Path $LogDir "weapon_hold.log")
+        foreach ($Tier in @("Light", "Medium", "Heavy")) {
+            Test-PassReport "$Tier headless hold" (Join-Path $Worktree "Saved\WeaponHoldCapture_${Tier}Report.txt")
+        }
 
-    foreach ($LogName in $EngineLogNames) {
-        $EngineLog = Join-Path $Worktree "Saved\Logs\$LogName"
-        if (Test-Path $EngineLog) {
-            $ScannedLogs.Add($EngineLog)
-        } else {
-            Add-Failure "Engine log missing: $EngineLog"
+        foreach ($LogName in $EngineLogNames) {
+            $EngineLog = Join-Path $Worktree "Saved\Logs\$LogName"
+            if (Test-Path $EngineLog) {
+                $ScannedLogs.Add($EngineLog)
+            } else {
+                Add-Failure "Engine log missing: $EngineLog"
+            }
         }
     }
 
