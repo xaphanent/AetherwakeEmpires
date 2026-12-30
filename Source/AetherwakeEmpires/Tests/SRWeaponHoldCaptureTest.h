@@ -215,8 +215,6 @@ protected:
 	bool bShotRequested = false;
 	/** True with -SRWeaponHoldHeadless (no renderer): screenshots are skipped and frame checks pass. */
 	bool bHeadless = false;
-	FVector LocomotionOffsetA = FVector::ZeroVector;
-	FVector LocomotionOffsetB = FVector::ZeroVector;
 	FVector LocomotionOffsetMin = FVector::ZeroVector;
 	FVector LocomotionOffsetMax = FVector::ZeroVector;
 	bool bLocomotionOffsetRangeValid = false;

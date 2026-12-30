@@ -1710,8 +1710,6 @@ void ASRWeaponHoldCaptureTest::StartWeaponCase()
 	bWalkBodySeen = false;
 	bRunBodySeen = false;
 	bSprintBodySeen = false;
-	LocomotionOffsetA = FVector::ZeroVector;
-	LocomotionOffsetB = FVector::ZeroVector;
 	bLocomotionOffsetRangeValid = false;
 	LocomotionMinAimDot = 1.0f;
 	LocomotionMaxAbsPitch = 0.0f;
@@ -2300,14 +2298,6 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 						FMath::Max(LocomotionOffsetMax.Z, CurrentOffset.Z));
 				}
 			}
-			if (PhaseTime >= 0.20f && LocomotionOffsetA.IsNearlyZero())
-			{
-				LocomotionOffsetA = CurrentOffset;
-			}
-			if (PhaseTime >= 0.42f)
-			{
-				LocomotionOffsetB = CurrentOffset;
-			}
 		}
 		if (bPhaseActed && !bLocomotionAimReleased
 			&& (bWalkHandSampled || PhaseTime >= 0.90f))
@@ -2347,6 +2337,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			&& (bHandHeld || FVector::Dist(CurrentWeapon->GetRootComponent()->GetRelativeLocation(),
 				CurrentWeapon->GetMountLocation() + Anim->GetLastAppliedLocationOffset()) < 1.0f);
 		const float BobSpan = bLocomotionOffsetRangeValid ? (LocomotionOffsetMax - LocomotionOffsetMin).Size() : 0.0f;
+		const float BobSpanZ = bLocomotionOffsetRangeValid ? (LocomotionOffsetMax.Z - LocomotionOffsetMin.Z) : 0.0f;
 		const bool bBob = BobSpan > 0.02f;
 		const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(ShotFile));
 		const bool bRunBodyOk = IsBodyStateActive(TEXT("Run"));
@@ -2358,7 +2349,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				&& bWalkBodySeen && bRunBodyOk && RunPoseDelta > 0.01f && bRunAimOk,
 			FString::Printf(TEXT("%s locomotion pose displays and the weapon bobs"), *FamilyName),
 			FString::Printf(TEXT("moved=%.0f cm bob=(%.2f vs %.2f) frame=%s aimDotMin=%.3f aimPitchMax=%.1f %s %s | %s"),
-				Moved, BobSpan, LocomotionOffsetB.Z,
+				Moved, BobSpan, BobSpanZ,
 				bFrame ? TEXT("yes") : TEXT("no"), LocomotionMinAimDot, LocomotionMaxAbsPitch,
 				*BodyDetail, *FString::Join(Extra, TEXT(" ")), *ShotFile));
 		if (Case.Family == ESRWeaponFamily::Pistol)
