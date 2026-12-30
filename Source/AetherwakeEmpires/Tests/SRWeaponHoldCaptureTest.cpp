@@ -2280,7 +2280,9 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		if (Anim)
 		{
 			const FVector CurrentOffset = Anim->GetLastAppliedLocationOffset();
-			if (PhaseTime >= 0.12f)
+			// Measure the bob only while the Run pose is active, so the range covers
+			// a full sample window of the run sway and does not depend on phase timing.
+			if (Anim->GetCurrentPose() == ESRWeaponHeldPose::LocomotionRun)
 			{
 				if (!bLocomotionOffsetRangeValid)
 				{
