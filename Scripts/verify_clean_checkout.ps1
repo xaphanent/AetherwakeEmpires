@@ -148,10 +148,19 @@ catch {
     Add-Failure $_.Exception.Message
 }
 finally {
+    $HadFailures = $Failures.Count -gt 0
     if ($WorktreeAdded) {
+        if ($HadFailures) {
+            foreach ($LogName in @("StationImpactCheck.log", "StationCorridorCapture.log", "WeaponHoldCapture_Light.log", "WeaponHoldCapture_Medium.log", "WeaponHoldCapture_Heavy.log")) {
+                $SourceLog = Join-Path $Worktree "Saved\Logs\$LogName"
+                if (Test-Path $SourceLog) {
+                    Copy-Item -Path $SourceLog -Destination (Join-Path $LogDir $LogName) -Force
+                }
+            }
+        }
         & git -C $ProjectRoot worktree remove --force $Worktree 2>$null | Out-Null
     }
-    if (Test-Path $TempRoot) {
+    if (-not $HadFailures -and (Test-Path $TempRoot)) {
         Remove-Item -Recurse -Force $TempRoot -ErrorAction SilentlyContinue
     }
 }
@@ -159,6 +168,9 @@ finally {
 Write-Host ""
 if ($Failures.Count -gt 0) {
     Write-Host "VERIFY FAILED ($($Failures.Count) failure(s))"
+    if (Test-Path $LogDir) {
+        Write-Host "Logs kept: $LogDir"
+    }
     exit 1
 }
 Write-Host "No material, Nanite, C4459, or C4996 warnings found."
