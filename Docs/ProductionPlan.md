@@ -2369,6 +2369,18 @@ and both capture audits have 0 audit failures.
 
 ## Clean-checkout limits
 
+Run the clean-checkout checks from the project root:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File Scripts/verify_clean_checkout.ps1
+```
+
+The script creates a temporary tracked-only worktree at `HEAD`, builds it, and runs the station
+impact check, station corridor capture, and Light, Medium, and Heavy headless weapon hold
+captures. It scans the logs for material, Nanite, C4459, and C4996 warnings. A pass exits 0 and
+removes the temporary files. A failure exits 1 and keeps the logs in a temp folder named
+`ae-verify-*`; the path is printed at the end. The run takes about 4 minutes.
+
 Runtime content is tracked in Git: all 52 environment meshes with their textures and material instances (9 station biomes, 13 station kit modules, 6 cover pieces, 19 props, and 5 planets); the Marine static armor meshes and textures (`Content/Characters/MarineArmor/`) plus the rigged Marine meshes, skeleton, and physics assets (`Content/Characters/Marine/`); the static alien robot and pirate meshes with textures, and the rigged enemy meshes, skeleton, physics assets, textures, and materials (`Content/Characters/EnemyRigs/`); the 12 weapon meshes with textures and material instances; the Marine and enemy animation sequences and montages, plus `AS_Vault` and `AM_Vault`; the surface, Marine armor, and bullet impact materials, the character, environment, and weapon material instances, and the 49 customization palette material instances (`Content/Materials/Customization/`); the default utility profile and decision preview (`Content/AI/UT_DefaultProfile.uasset`, `Content/AI/UT_DecisionPreview.uasset`); and the maps `L_CoverTest`, `L_Station`, and `L_AssetImportTest`.
 
 The content build scripts are also tracked, including the Meshy asset generation and import scripts, station kit and prop geometry builders, map builders, enemy rig and animation generators, Marine armor rig and animation generators, the vault animation generator, customization asset builders, the bullet impact material builder, the utility asset builder, and the animation editing, skeleton normalization, texture transfer, and retarget scripts. The 15 mesh `.uasset` files larger than 100 MB are stored in Git LFS, so a clean checkout needs Git LFS to fetch their real contents. A tracked-only checkout with Git LFS builds, runs the game, and passes the station impact check and station corridor capture without missing environment asset warnings. `Scripts/build.ps1` runs UnrealBuildTool for `AetherwakeEmpiresEditor Win64 Development` with `-project="$Project" -waitmutex -NoHotReload`. The `C4459` `SampleCount` shadowing warning in the unity build is fixed in source by renaming `SampleCount` to `KuboldSampleCount` in `SRKuboldCaptureTest.cpp`.
