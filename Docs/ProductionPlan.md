@@ -1,7 +1,7 @@
 # Space Marines: Sector Reclamation — Production Plan
 
 Version 1.0 target: Unreal Engine 5.8, Steam release, solo developer + AI.
-Status: **M3 done; M4 in progress.** This file is the living plan; the document you wrote is the source.
+Status: **M4 done; M5 next.** This file is the living plan; the document you wrote is the source.
 
 ## Decisions
 
@@ -18,7 +18,7 @@ Status: **M3 done; M4 in progress.** This file is the living plan; the document 
 | M1 | Playable cover core | Project compiles, cover snap/lean/vault works in the test room, rifle + active reload, grenades, armor tiers change speed and vault |
 | M2 | Weapon feel + hit feedback **done** | Recoil, ADS, tracers, impact VFX, camera shake, projectile and plasma families |
 | M3 | Station generation v1 **done** | Modular kit, graph layout, guaranteed Bridge/Engineering/Medical/Hangar, no cover or nav violations over 100 seeds |
-| M4 | Robot Alien faction **in progress** | Utility Intelligence AI, four robot archetypes, cover use, flanking, boss + mini-boss, co-op scaling |
+| M4 | Robot Alien faction **done** | Utility Intelligence AI, four robot archetypes, cover use, flanking, boss + mini-boss, co-op scaling |
 | M5 | Meta loop | Pre-deploy loadout screen, persistent Marine, XP + skill tree, Quartermaster, save/load |
 | M6 | Sector map + quests | 3D sector view, station select, systemic quests, branching dialogue |
 | M7 | Polish and Steam | Pirates and three-way fights, second layout style, packaging, depot |
@@ -2080,12 +2080,33 @@ M4 foundation added on 12-30:
 - `SRUtilitySelfTest` checks the four robot archetypes, boss and mini-boss stat order, archetype
   stats under Nightmare, and 1/2/4 player co-op scaling.
 
-Last runs: build **Succeeded**; `Scripts/run_utility_selftest.ps1` **PASS (62 checks, 0 failed)**;
-`Scripts/run_station_seeds.ps1` **PASS (42 checks, 0 failed)** with 0 nav, cover and corridor
-violations over 100 seeds; `Scripts/run_faction_combat_test.ps1` **PASS (30 checks, 0 failed)**;
+M4 completion added on 12-30:
+- Boss phases: `ASREnemyCharacter` gives the AlienBoss 3 phases (health above 66%, 33% and
+  0%) and the AlienMiniBoss 2 phases (above 50% and 0%), with `GetBossPhaseCount`,
+  `GetBossPhaseForHealth` and `GetBossPhaseProfile`. Each later phase raises damage, move
+  speed and fire rate and lowers the ability cooldown. `BossPhase` is replicated. The Boss
+  deploys 2 Drone adds on Phase2 and 3 on Phase3; the MiniBoss deploys 2 on Phase2.
+- Boss abilities: `Volley`, `Shockwave` and `DeployDrones`, used through
+  `TryUseBossAbility` and `UpdateBossAbilities` on the authority. Volley fires a rapid burst
+  (MiniBoss 2/3 shots, Boss 3/4 shots over the phases); Shockwave unlocks in Phase2 and deals
+  75% attack damage to hostiles within 550 cm; DeployDrones spawns Drone adds.
+- Enemy count scaling: `FSRCoopScalingProfile` now carries `EnemyCountMultiplier` (+50% per
+  extra Marine, capped at 4 players; `CoopEnemyCountPercentPerExtraPlayer=50`).
+  `USRDifficultySettings::GetCoopEnemyCount` and `ASRGameMode::GetScaledEnemyCount` round
+  the scaled count. The T-key spawn burst cap in `ASRMarineCharacter::Input_SpawnEnemy` is
+  now 10 for 1 player, 15 for 2 players and 25 for 4 players. `SpawnEnemyNear` applies the
+  current co-op scaling, and destroyed burst enemies free their burst slot immediately.
+- `SRUtilitySelfTest` adds six checks: co-op enemy count scaling, boss phase counts and
+  thresholds, Phase1 volley with locked Shockwave, phase transitions raising stats and
+  spawning Drone adds, shockwave damage to a nearby Marine, and the Phase3 four-shot volley
+  plus DeployDrones.
+
+Last runs: build **Succeeded**; `Scripts/run_utility_selftest.ps1` **PASS (68 checks, 0 failed)**;
+`Scripts/run_faction_combat_test.ps1` **PASS (30 checks, 0 failed)**;
 `Scripts/run_station_hand_check.ps1 -Enemies` **PASS (49 checks, 0 failed)** with 10 of 10
-archetypes and the Boss spawned. M4 still open: boss phases and abilities, and enemy count
-scaling by player count. M5 (meta loop) starts after those.
+archetypes and the Boss spawned. `Scripts/run_station_seeds.ps1` was not rerun on this
+change; its last M4-foundation run passed 42 checks with 0 nav, cover and corridor violations
+over 100 seeds. M5 (meta loop) starts next.
 
 ### Derelict grime, blood splats and interior props (done)
 
@@ -2394,7 +2415,7 @@ and both capture audits have 0 audit failures.
 - `Server_ThrowGrenade` trusts the grenade type and cook time from the client. Low risk in co-op.
 - `Server_EnterCover` trusts the approach direction from the client instead of re-deriving it
   from the pawn's aim. Matters only if PvP arrives.
-- The Robot Alien faction is in progress (M4); no sector map or quests yet. `/Game/Maps/L_Station` uses the finished M3 station generator.
+- The Robot Alien faction is complete (M4); no sector map or quests yet. `/Game/Maps/L_Station` uses the finished M3 station generator.
 - The HUD is blockout text and lines, not a designed UI.
 
 ## Clean-checkout limits
@@ -2405,11 +2426,12 @@ Run the clean-checkout checks from the project root:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File Scripts/verify_clean_checkout.ps1
 ```
 
-The script creates a temporary tracked-only worktree at `HEAD`, builds it, and runs the station
-impact check, station corridor capture, and Light, Medium, and Heavy headless weapon hold
-captures. It scans the logs for material, Nanite, C4459, and C4996 warnings. A pass exits 0 and
-removes the temporary files. A failure exits 1 and keeps the logs in a temp folder named
-`ae-verify-*`; the path is printed at the end. The run takes about 4 minutes.
+The script creates a temporary tracked-only worktree at `HEAD`, builds it, and runs the
+Utility Intelligence self-test, the station seed gate (100 seeds), the station impact check,
+station corridor capture, and Light, Medium, and Heavy headless weapon hold captures. It scans
+the logs for material, Nanite, C4459, and C4996 warnings. A pass exits 0 and removes the
+temporary files. A failure exits 1 and keeps the logs in a temp folder named
+`ae-verify-*`; the path is printed at the end. The run takes about 6 minutes.
 
 Runtime content is tracked in Git: all 52 environment meshes with their textures and material instances (9 station biomes, 13 station kit modules, 6 cover pieces, 19 props, and 5 planets); the Marine static armor meshes and textures (`Content/Characters/MarineArmor/`) plus the rigged Marine meshes, skeleton, and physics assets (`Content/Characters/Marine/`); the static alien robot and pirate meshes with textures, and the rigged enemy meshes, skeleton, physics assets, textures, and materials (`Content/Characters/EnemyRigs/`); the 12 weapon meshes with textures and material instances; the Marine and enemy animation sequences and montages, plus `AS_Vault` and `AM_Vault`; the surface, Marine armor, and bullet impact materials, the character, environment, and weapon material instances, and the 49 customization palette material instances (`Content/Materials/Customization/`); the default utility profile and decision preview (`Content/AI/UT_DefaultProfile.uasset`, `Content/AI/UT_DecisionPreview.uasset`); and the maps `L_CoverTest`, `L_Station`, and `L_AssetImportTest`.
 

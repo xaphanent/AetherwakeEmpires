@@ -23,6 +23,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Enemy")
 	ASREnemyCharacter* SpawnEnemyNear(ASRMarineCharacter* NearMarine);
 
+	/** Scales a base enemy count for the number of connected players. */
+	UFUNCTION(BlueprintPure, Category = "Enemy")
+	int32 GetScaledEnemyCount(int32 BaseCount) const;
+
 protected:
 	/** Cycles alien robot and pirate archetypes so each spawn shows a different rig. */
 	int32 EnemySpawnSerial = 0;

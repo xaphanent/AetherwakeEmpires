@@ -65,6 +65,10 @@ struct FSRCoopScalingProfile
 	/** Multiplier on enemy damage. */
 	UPROPERTY(BlueprintReadOnly, Category = "Co-op")
 	float DamageMultiplier = 1.0f;
+
+	/** Multiplier on base enemy spawn count. */
+	UPROPERTY(BlueprintReadOnly, Category = "Co-op")
+	float EnemyCountMultiplier = 1.0f;
 };
 
 /** Project Settings > Game > Utility Intelligence Difficulty. */
@@ -93,6 +97,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Co-op", meta = (ClampMin = "0.0", ClampMax = "500.0"))
 	float CoopDamagePercentPerExtraPlayer = 20.0f;
 
+	/** Extra enemy spawn count, in percent, for each Marine after the first. */
+	UPROPERTY(Config, EditAnywhere, Category = "Co-op", meta = (ClampMin = "0.0", ClampMax = "500.0"))
+	float CoopEnemyCountPercentPerExtraPlayer = 50.0f;
+
 	/** Player count cap for co-op scaling. */
 	UPROPERTY(Config, EditAnywhere, Category = "Co-op", meta = (ClampMin = "1", ClampMax = "8"))
 	int32 CoopMaxPlayers = 4;
@@ -100,9 +108,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Difficulty")
 	FSRDifficultyProfile GetProfile(ESRDifficultyMode Mode) const;
 
-	/** Returns the health and damage multipliers for the given player count. */
+	/** Returns the health, damage and enemy-count multipliers for the given player count. */
 	UFUNCTION(BlueprintPure, Category = "Difficulty")
 	FSRCoopScalingProfile GetCoopScaling(int32 PlayerCount) const;
+
+	/** Returns a base enemy count scaled and rounded for the given player count. */
+	UFUNCTION(BlueprintPure, Category = "Difficulty")
+	int32 GetCoopEnemyCount(int32 BaseCount, int32 PlayerCount) const;
 
 	static FSRDifficultyProfile MakeBuiltInProfile(ESRDifficultyMode Mode);
 	static TArray<FSRDifficultyProfile> MakeBuiltInProfiles();

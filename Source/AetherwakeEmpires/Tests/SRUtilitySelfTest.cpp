@@ -502,6 +502,172 @@ void ASRUtilitySelfTest::RunChecks()
 			Check(false, TEXT("archetype test enemy spawns"), TEXT("spawn failed"));
 		}
 
+		// Co-op enemy count scaling: 50% more per extra Marine, rounded, with a floor at base.
+		{
+			const USRDifficultySettings& Settings = USRDifficultySettings::Get();
+			const FSRCoopScalingProfile DuoCount = Settings.GetCoopScaling(2);
+			const FSRCoopScalingProfile FourCount = Settings.GetCoopScaling(4);
+			ASRGameMode* GameMode = GetWorld() ? Cast<ASRGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+			const int32 SoloBurst = GameMode ? GameMode->GetScaledEnemyCount(10) : 0;
+			Check(FMath::IsNearlyEqual(DuoCount.EnemyCountMultiplier, 1.5f, 0.01f)
+				&& FMath::IsNearlyEqual(FourCount.EnemyCountMultiplier, 2.5f, 0.01f)
+				&& Settings.GetCoopEnemyCount(10, 1) == 10
+				&& Settings.GetCoopEnemyCount(10, 2) == 15
+				&& Settings.GetCoopEnemyCount(10, 4) == 25
+				&& Settings.GetCoopEnemyCount(0, 4) == 0
+				&& SoloBurst == 10,
+				TEXT("co-op enemy count scales with player count"),
+				FString::Printf(TEXT("2p mult %.2f 4p mult %.2f counts base 10: %d/%d/%d solo burst %d"),
+					DuoCount.EnemyCountMultiplier, FourCount.EnemyCountMultiplier,
+					Settings.GetCoopEnemyCount(10, 1), Settings.GetCoopEnemyCount(10, 2),
+					Settings.GetCoopEnemyCount(10, 4), SoloBurst));
+		}
+
+		Check(ASREnemyCharacter::GetBossPhaseCount(ESREnemyArchetype::AlienBoss) == 3
+			&& ASREnemyCharacter::GetBossPhaseCount(ESREnemyArchetype::AlienMiniBoss) == 2
+			&& ASREnemyCharacter::GetBossPhaseCount(ESREnemyArchetype::AlienDrone) == 0
+			&& ASREnemyCharacter::GetBossPhaseForHealth(ESREnemyArchetype::AlienBoss, 0.67f) == ESRBossPhase::Phase1
+			&& ASREnemyCharacter::GetBossPhaseForHealth(ESREnemyArchetype::AlienBoss, 0.50f) == ESRBossPhase::Phase2
+			&& ASREnemyCharacter::GetBossPhaseForHealth(ESREnemyArchetype::AlienBoss, 0.34f) == ESRBossPhase::Phase2
+			&& ASREnemyCharacter::GetBossPhaseForHealth(ESREnemyArchetype::AlienBoss, 0.25f) == ESRBossPhase::Phase3
+			&& ASREnemyCharacter::GetBossPhaseForHealth(ESREnemyArchetype::AlienMiniBoss, 0.51f) == ESRBossPhase::Phase1
+			&& ASREnemyCharacter::GetBossPhaseForHealth(ESREnemyArchetype::AlienMiniBoss, 0.50f) == ESRBossPhase::Phase2
+			&& ASREnemyCharacter::GetBossPhaseForHealth(ESREnemyArchetype::AlienDrone, 0.50f) == ESRBossPhase::None,
+			TEXT("boss phase counts and thresholds match archetypes"),
+			FString::Printf(TEXT("Boss=%d MiniBoss=%d Drone=%d thresholds 67/50/34/25 -> %s/%s/%s/%s"),
+				ASREnemyCharacter::GetBossPhaseCount(ESREnemyArchetype::AlienBoss),
+				ASREnemyCharacter::GetBossPhaseCount(ESREnemyArchetype::AlienMiniBoss),
+				ASREnemyCharacter::GetBossPhaseCount(ESREnemyArchetype::AlienDrone),
+				*UEnum::GetValueAsString(ASREnemyCharacter::GetBossPhaseForHealth(ESREnemyArchetype::AlienBoss, 0.67f)),
+				*UEnum::GetValueAsString(ASREnemyCharacter::GetBossPhaseForHealth(ESREnemyArchetype::AlienBoss, 0.50f)),
+				*UEnum::GetValueAsString(ASREnemyCharacter::GetBossPhaseForHealth(ESREnemyArchetype::AlienBoss, 0.34f)),
+				*UEnum::GetValueAsString(ASREnemyCharacter::GetBossPhaseForHealth(ESREnemyArchetype::AlienBoss, 0.25f))));
+
+		UWorld* BossWorld = GetWorld();
+		TSet<ASREnemyCharacter*> ExistingEnemies;
+		if (BossWorld)
+		{
+			for (TActorIterator<ASREnemyCharacter> It(BossWorld); It; ++It)
+			{
+				ExistingEnemies.Add(*It);
+			}
+		}
+		FActorSpawnParameters BossSpawnParams;
+		BossSpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ASRMarineCharacter* BossDummy = BossWorld ? BossWorld->SpawnActor<ASRMarineCharacter>(ASRMarineCharacter::StaticClass(),
+			FVector(-1000.0f, 1720.0f, 120.0f), FRotator::ZeroRotator, BossSpawnParams) : nullptr;
+		ASREnemyCharacter* Boss = BossWorld ? BossWorld->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
+			FVector(-1000.0f, 1500.0f, 120.0f), FRotator::ZeroRotator, BossSpawnParams) : nullptr;
+		if (Boss && BossDummy && BossWorld)
+		{
+			Boss->SetEnemyArchetype(ESREnemyArchetype::AlienBoss);
+			Boss->BaseAimErrorDegrees = 0.0f;
+			Boss->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+			Boss->ApplyCoopScaling(1);
+			Boss->SetCombatTarget(BossDummy);
+			if (USRUtilityBrainComponent* Brain = Boss->GetUtilityBrain())
+			{
+				Brain->bAutoEvaluate = false;
+				Brain->bAutoFindPlayerMarines = false;
+			}
+			auto CountBossAdds = [Boss, BossWorld, &ExistingEnemies]()
+			{
+				int32 Count = 0;
+				for (TActorIterator<ASREnemyCharacter> It(BossWorld); It; ++It)
+				{
+					if (*It != Boss && !ExistingEnemies.Contains(*It) && It->IsAlive())
+					{
+						++Count;
+					}
+				}
+				return Count;
+			};
+
+			const float Phase1Damage = Boss->GetAttackDamage();
+			const float Phase1Speed = Boss->GetCharacterMovement() ? Boss->GetCharacterMovement()->MaxWalkSpeed : 0.0f;
+			const int32 ShotsBeforeVolley = Boss->GetShotsFired();
+			const bool bPhase1Shockwave = Boss->TryUseBossAbility(ESRBossAbility::Shockwave, true);
+			const bool bPhase1Deploy = Boss->TryUseBossAbility(ESRBossAbility::DeployDrones, true);
+			const bool bPhase1Volley = Boss->TryUseBossAbility(ESRBossAbility::Volley, true);
+			const int32 VolleyRemainingP1 = Boss->GetBossVolleyShotsRemaining();
+			const int32 ShotsAfterVolley = Boss->GetShotsFired();
+			Check(!bPhase1Shockwave && !bPhase1Deploy && bPhase1Volley
+				&& ShotsAfterVolley > ShotsBeforeVolley && VolleyRemainingP1 == 2
+				&& Boss->GetLastBossAbility() == ESRBossAbility::Volley
+				&& Boss->GetActiveBossAbility() == ESRBossAbility::Volley,
+				TEXT("boss volley fires in Phase1 and Shockwave waits for Phase2"),
+				FString::Printf(TEXT("shockwave=%d deploy=%d volley=%d shots %d->%d remaining=%d"),
+					bPhase1Shockwave ? 1 : 0, bPhase1Deploy ? 1 : 0, bPhase1Volley ? 1 : 0,
+					ShotsBeforeVolley, ShotsAfterVolley, VolleyRemainingP1));
+
+			const float BossMaxHealth = Boss->GetMaxHealth();
+			const float ArmorFactor = FMath::Max(0.05f, 1.0f - Boss->GetArmorDamageResistance());
+			Boss->TakeDamage((BossMaxHealth * 0.40f) / ArmorFactor, FDamageEvent(), nullptr, nullptr);
+			const bool bPhase2 = Boss->GetBossPhase() == ESRBossPhase::Phase2;
+			const float Phase2Damage = Boss->GetAttackDamage();
+			const float Phase2Speed = Boss->GetCharacterMovement() ? Boss->GetCharacterMovement()->MaxWalkSpeed : 0.0f;
+			const int32 AddsAfterP2 = CountBossAdds();
+			Boss->TakeDamage((BossMaxHealth * 0.35f) / ArmorFactor, FDamageEvent(), nullptr, nullptr);
+			const bool bPhase3 = Boss->GetBossPhase() == ESRBossPhase::Phase3;
+			const float Phase3Damage = Boss->GetAttackDamage();
+			const float Phase3Speed = Boss->GetCharacterMovement() ? Boss->GetCharacterMovement()->MaxWalkSpeed : 0.0f;
+			const int32 AddsAfterP3 = CountBossAdds();
+			Check(bPhase2 && bPhase3
+				&& Phase2Damage > Phase1Damage + 0.1f && Phase3Damage > Phase2Damage + 0.1f
+				&& Phase2Speed > Phase1Speed + 0.1f && Phase3Speed > Phase2Speed + 0.1f
+				&& Boss->GetBossPhaseTransitionCount() == 2
+				&& AddsAfterP2 == 2 && AddsAfterP3 == 5 && Boss->GetBossSummonedCount() == 5,
+				TEXT("boss phase transitions raise damage and speed and deploy Drone adds"),
+				FString::Printf(TEXT("phases=%s/%s transitions=%d damage %.1f/%.1f/%.1f speed %.0f/%.0f/%.0f adds %d/%d summoned=%d"),
+					bPhase2 ? TEXT("P2") : TEXT("no"), bPhase3 ? TEXT("P3") : TEXT("no"),
+					Boss->GetBossPhaseTransitionCount(), Phase1Damage, Phase2Damage, Phase3Damage,
+					Phase1Speed, Phase2Speed, Phase3Speed, AddsAfterP2, AddsAfterP3, Boss->GetBossSummonedCount()));
+
+			const float DummyHealthBefore = BossDummy->GetHealth();
+			const bool bShockwave = Boss->TryUseBossAbility(ESRBossAbility::Shockwave, true);
+			const float DummyHealthAfter = BossDummy->GetHealth();
+			Check(BossDummy->IsAlive() && bShockwave && DummyHealthAfter < DummyHealthBefore - 0.5f
+				&& Boss->GetLastBossAbility() == ESRBossAbility::Shockwave,
+				TEXT("boss shockwave damages a nearby Marine"),
+				FString::Printf(TEXT("used=%d dummy health %.1f -> %.1f alive=%d"),
+					bShockwave ? 1 : 0, DummyHealthBefore, DummyHealthAfter, BossDummy->IsAlive() ? 1 : 0));
+
+			const int32 ShotsBeforePhase3Volley = Boss->GetShotsFired();
+			const bool bPhase3Volley = Boss->TryUseBossAbility(ESRBossAbility::Volley, true);
+			const int32 Phase3VolleyRemaining = Boss->GetBossVolleyShotsRemaining();
+			const bool bPhase3VolleyOk = bPhase3Volley
+				&& (Phase3VolleyRemaining == 4 || (Phase3VolleyRemaining == 3 && Boss->GetShotsFired() > ShotsBeforePhase3Volley));
+			const int32 AddsBeforeDeploy = CountBossAdds();
+			const bool bDeploy = Boss->TryUseBossAbility(ESRBossAbility::DeployDrones, true);
+			const int32 AddsAfterDeploy = CountBossAdds();
+			Check(bPhase3VolleyOk && bDeploy && AddsAfterDeploy == AddsBeforeDeploy + 3,
+				TEXT("boss Phase3 volley has four shots and DeployDrones adds three Drone adds"),
+				FString::Printf(TEXT("volley=%d remaining=%d deploy=%d adds %d->%d"),
+					bPhase3Volley ? 1 : 0, Phase3VolleyRemaining, bDeploy ? 1 : 0, AddsBeforeDeploy, AddsAfterDeploy));
+		}
+		else
+		{
+			Check(false, TEXT("boss test actors spawn"),
+				FString::Printf(TEXT("boss=%s dummy=%s"), Boss ? TEXT("yes") : TEXT("no"), BossDummy ? TEXT("yes") : TEXT("no")));
+		}
+		if (BossWorld)
+		{
+			TArray<ASREnemyCharacter*> BossSpawnedEnemies;
+			for (TActorIterator<ASREnemyCharacter> It(BossWorld); It; ++It)
+			{
+				if (*It != Boss && !ExistingEnemies.Contains(*It))
+				{
+					BossSpawnedEnemies.Add(*It);
+				}
+			}
+			for (ASREnemyCharacter* Spawned : BossSpawnedEnemies)
+			{
+				if (IsValid(Spawned)) { Spawned->Destroy(); }
+			}
+		}
+		if (Boss) { Boss->Destroy(); }
+		if (BossDummy) { BossDummy->Destroy(); }
+
 		// Advance scales up with distance while Suppress scales down. Because TargetDistance
 		// is normalized by awareness range, the crossover moves with difficulty. Check the
 		// actual crossover in every mode, then check one target below it and one above it.

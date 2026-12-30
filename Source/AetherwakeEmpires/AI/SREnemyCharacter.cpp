@@ -574,6 +574,117 @@ namespace
 	}
 }
 
+int32 ASREnemyCharacter::GetBossPhaseCount(ESREnemyArchetype Archetype)
+{
+	switch (Archetype)
+	{
+	case ESREnemyArchetype::AlienMiniBoss:
+		return 2;
+	case ESREnemyArchetype::AlienBoss:
+		return 3;
+	default:
+		return 0;
+	}
+}
+
+ESRBossPhase ASREnemyCharacter::GetBossPhaseForHealth(ESREnemyArchetype Archetype, float HealthFraction)
+{
+	if (HealthFraction <= 0.0f)
+	{
+		return ESRBossPhase::None;
+	}
+	switch (Archetype)
+	{
+	case ESREnemyArchetype::AlienMiniBoss:
+		return HealthFraction > 0.5f ? ESRBossPhase::Phase1 : ESRBossPhase::Phase2;
+	case ESREnemyArchetype::AlienBoss:
+		if (HealthFraction > 0.66f)
+		{
+			return ESRBossPhase::Phase1;
+		}
+		if (HealthFraction > 0.33f)
+		{
+			return ESRBossPhase::Phase2;
+		}
+		return ESRBossPhase::Phase3;
+	default:
+		return ESRBossPhase::None;
+	}
+}
+
+FSRBossPhaseProfile ASREnemyCharacter::GetBossPhaseProfile(ESREnemyArchetype Archetype, ESRBossPhase Phase)
+{
+	FSRBossPhaseProfile Profile;
+	Profile.Phase = Phase;
+	if (Archetype == ESREnemyArchetype::AlienMiniBoss)
+	{
+		switch (Phase)
+		{
+		case ESRBossPhase::Phase1:
+			Profile.MinHealthFraction = 0.50f;
+			Profile.DamageMultiplier = 1.0f;
+			Profile.MoveSpeedMultiplier = 1.0f;
+			Profile.FireIntervalScale = 1.0f;
+			Profile.AbilityCooldown = 7.0f;
+			Profile.AddSpawnCount = 0;
+			Profile.bUnlocksVolley = true;
+			Profile.bUnlocksShockwave = false;
+			break;
+		case ESRBossPhase::Phase2:
+			Profile.MinHealthFraction = 0.0f;
+			Profile.DamageMultiplier = 1.25f;
+			Profile.MoveSpeedMultiplier = 1.15f;
+			Profile.FireIntervalScale = 0.80f;
+			Profile.AbilityCooldown = 5.5f;
+			Profile.AddSpawnCount = 2;
+			Profile.bUnlocksVolley = true;
+			Profile.bUnlocksShockwave = true;
+			break;
+		default:
+			break;
+		}
+	}
+	else if (Archetype == ESREnemyArchetype::AlienBoss)
+	{
+		switch (Phase)
+		{
+		case ESRBossPhase::Phase1:
+			Profile.MinHealthFraction = 0.66f;
+			Profile.DamageMultiplier = 1.0f;
+			Profile.MoveSpeedMultiplier = 1.0f;
+			Profile.FireIntervalScale = 1.0f;
+			Profile.AbilityCooldown = 6.0f;
+			Profile.AddSpawnCount = 0;
+			Profile.bUnlocksVolley = true;
+			Profile.bUnlocksShockwave = false;
+			break;
+		case ESRBossPhase::Phase2:
+			Profile.MinHealthFraction = 0.33f;
+			Profile.DamageMultiplier = 1.20f;
+			Profile.MoveSpeedMultiplier = 1.10f;
+			Profile.FireIntervalScale = 0.85f;
+			Profile.AbilityCooldown = 5.0f;
+			Profile.AddSpawnCount = 2;
+			Profile.bUnlocksVolley = true;
+			Profile.bUnlocksShockwave = true;
+			break;
+		case ESRBossPhase::Phase3:
+			Profile.MinHealthFraction = 0.0f;
+			Profile.DamageMultiplier = 1.45f;
+			Profile.MoveSpeedMultiplier = 1.25f;
+			Profile.FireIntervalScale = 0.65f;
+			Profile.AbilityCooldown = 4.0f;
+			Profile.AddSpawnCount = 3;
+			Profile.bUnlocksVolley = true;
+			Profile.bUnlocksShockwave = true;
+			break;
+		default:
+			break;
+		}
+	}
+	return Profile;
+}
+
 FSREnemyArchetypeProfile ASREnemyCharacter::GetArchetypeProfile(ESREnemyArchetype Archetype)
 {
 	FSREnemyArchetypeProfile Profile;
@@ -755,6 +866,7 @@ void ASREnemyCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ASREnemyCharacter, EnemyArchetype);
 	DOREPLIFETIME(ASREnemyCharacter, ReplicatedEnemyAnimState);
+	DOREPLIFETIME(ASREnemyCharacter, BossPhase);
 	DOREPLIFETIME(ASREnemyCharacter, MaxHealth);
 	DOREPLIFETIME(ASREnemyCharacter, Health);
 }
@@ -1228,13 +1340,292 @@ void ASREnemyCharacter::ApplyArchetypeProfile(ESREnemyArchetype Archetype)
 		CurrentAmmo = MagazineSize;
 		bReloading = false;
 	}
+	BossPhase = GetBossPhaseForHealth(Archetype, 1.0f);
+	ActiveBossAbility = ESRBossAbility::None;
+	LastBossAbility = ESRBossAbility::None;
+	BossVolleyShotsRemaining = 0;
+	BossPhaseTransitionCount = 0;
+	BossAbilityUseCount = 0;
+	BossSummonedCount = 0;
+	NextBossAbilityTime = 0.0f;
+	NextBossVolleyShotTime = 0.0f;
 	RefreshCombatStats();
+}
+
+void ASREnemyCharacter::SetCombatTarget(AActor* NewTarget)
+{
+	CurrentTargetActor = NewTarget;
+}
+
+void ASREnemyCharacter::OnRep_BossPhase()
+{
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[Boss] %s replicated phase %s."),
+		*GetName(), *UEnum::GetValueAsString(BossPhase));
+}
+
+void ASREnemyCharacter::RefreshBossPhase()
+{
+	if (!HasAuthority() || !IsBossEnemy())
+	{
+		return;
+	}
+	const ESRBossPhase NewPhase = IsAlive()
+		? GetBossPhaseForHealth(EnemyArchetype, MaxHealth > 0.0f ? Health / MaxHealth : 0.0f)
+		: ESRBossPhase::None;
+	if (NewPhase == BossPhase)
+	{
+		return;
+	}
+	const ESRBossPhase PreviousPhase = BossPhase;
+	BossPhase = NewPhase;
+	if (BossPhase == ESRBossPhase::None)
+	{
+		BossVolleyShotsRemaining = 0;
+		ActiveBossAbility = ESRBossAbility::None;
+		ForceNetUpdate();
+		return;
+	}
+	++BossPhaseTransitionCount;
+	const FSRBossPhaseProfile PhaseProfile = GetBossPhaseProfile(EnemyArchetype, BossPhase);
+	RefreshCombatStats();
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	NextBossAbilityTime = Now + 0.75f;
+	if (PhaseProfile.AddSpawnCount > 0)
+	{
+		SpawnBossAdds(PhaseProfile.AddSpawnCount);
+	}
+	ForceNetUpdate();
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Boss] %s phase %s -> %s at health %.0f/%.0f (adds %d, damage %.1f, speed %.0f)."),
+		*GetName(), *UEnum::GetValueAsString(PreviousPhase), *UEnum::GetValueAsString(BossPhase),
+		Health, MaxHealth, PhaseProfile.AddSpawnCount, AttackDamage,
+		GetCharacterMovement() ? GetCharacterMovement()->MaxWalkSpeed : 0.0f);
+}
+
+bool ASREnemyCharacter::TryUseBossAbility(ESRBossAbility Ability, bool bIgnoreCooldown)
+{
+	if (!HasAuthority() || !IsAlive() || !IsBossEnemy() || Ability == ESRBossAbility::None
+		|| BossPhase == ESRBossPhase::None)
+	{
+		return false;
+	}
+	const FSRBossPhaseProfile PhaseProfile = GetBossPhaseProfile(EnemyArchetype, BossPhase);
+	if (Ability == ESRBossAbility::Volley && !PhaseProfile.bUnlocksVolley)
+	{
+		return false;
+	}
+	if (Ability == ESRBossAbility::Shockwave && !PhaseProfile.bUnlocksShockwave)
+	{
+		return false;
+	}
+	if (Ability == ESRBossAbility::DeployDrones && PhaseProfile.AddSpawnCount <= 0)
+	{
+		return false;
+	}
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	if (!bIgnoreCooldown && Now < NextBossAbilityTime)
+	{
+		return false;
+	}
+	if (Ability != ESRBossAbility::Volley)
+	{
+		BossVolleyShotsRemaining = 0;
+		if (ActiveBossAbility == ESRBossAbility::Volley)
+		{
+			ActiveBossAbility = ESRBossAbility::None;
+		}
+	}
+
+	switch (Ability)
+	{
+	case ESRBossAbility::Volley:
+	{
+		int32 VolleyShots = 2;
+		if (EnemyArchetype == ESREnemyArchetype::AlienBoss)
+		{
+			VolleyShots = BossPhase == ESRBossPhase::Phase3 ? 4 : 3;
+		}
+		else if (EnemyArchetype == ESREnemyArchetype::AlienMiniBoss)
+		{
+			VolleyShots = BossPhase == ESRBossPhase::Phase2 ? 3 : 2;
+		}
+		ActiveBossAbility = ESRBossAbility::Volley;
+		BossVolleyShotsRemaining = VolleyShots;
+		NextBossVolleyShotTime = Now;
+		if (IsValid(CurrentTargetActor.Get()) && CurrentAmmo > 0 && !bReloading && Now >= NextShotTime)
+		{
+			const int32 ShotsBefore = ShotsFired;
+			UpdateShooting(Now);
+			if (ShotsFired > ShotsBefore)
+			{
+				--BossVolleyShotsRemaining;
+			}
+		}
+		if (BossVolleyShotsRemaining <= 0)
+		{
+			ActiveBossAbility = ESRBossAbility::None;
+		}
+		NextBossVolleyShotTime = Now + FMath::Max(0.02f, BossVolleyInterval);
+		break;
+	}
+	case ESRBossAbility::Shockwave:
+		ActiveBossAbility = ESRBossAbility::Shockwave;
+		ApplyBossShockwaveDamage();
+		ActiveBossAbility = ESRBossAbility::None;
+		break;
+	case ESRBossAbility::DeployDrones:
+		ActiveBossAbility = ESRBossAbility::DeployDrones;
+		SpawnBossAdds(FMath::Max(1, PhaseProfile.AddSpawnCount));
+		ActiveBossAbility = ESRBossAbility::None;
+		break;
+	default:
+		return false;
+	}
+
+	LastBossAbility = Ability;
+	++BossAbilityUseCount;
+	NextBossAbilityTime = Now + FMath::Max(0.5f, PhaseProfile.AbilityCooldown);
+	ForceNetUpdate();
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Boss] %s used %s in %s (volley remaining %d, cooldown %.1f s)."),
+		*GetName(), *UEnum::GetValueAsString(Ability), *UEnum::GetValueAsString(BossPhase),
+		BossVolleyShotsRemaining, FMath::Max(0.5f, PhaseProfile.AbilityCooldown));
+	return true;
+}
+
+void ASREnemyCharacter::UpdateBossAbilities(float Now)
+{
+	if (!HasAuthority() || !IsAlive() || !IsBossEnemy() || BossPhase == ESRBossPhase::None)
+	{
+		return;
+	}
+	if (BossVolleyShotsRemaining > 0)
+	{
+		AActor* Target = CurrentTargetActor.Get();
+		if (!IsValid(Target) || bReloading || CurrentAmmo <= 0)
+		{
+			BossVolleyShotsRemaining = 0;
+			if (ActiveBossAbility == ESRBossAbility::Volley)
+			{
+				ActiveBossAbility = ESRBossAbility::None;
+			}
+			return;
+		}
+		if (Now < NextBossVolleyShotTime)
+		{
+			return;
+		}
+		const float MaxRange = UtilityBrain ? FMath::Max(500.0f, UtilityBrain->Context.MaxRange) : BaseAwarenessRange;
+		if (FVector::Dist(GetActorLocation(), Target->GetActorLocation()) > MaxRange)
+		{
+			return;
+		}
+		NextShotTime = FMath::Min(NextShotTime, Now);
+		const int32 ShotsBefore = ShotsFired;
+		UpdateShooting(Now);
+		if (ShotsFired > ShotsBefore)
+		{
+			--BossVolleyShotsRemaining;
+		}
+		NextBossVolleyShotTime = Now + FMath::Max(0.02f, BossVolleyInterval);
+		if (BossVolleyShotsRemaining <= 0 && ActiveBossAbility == ESRBossAbility::Volley)
+		{
+			ActiveBossAbility = ESRBossAbility::None;
+		}
+		return;
+	}
+	if (Now < NextBossAbilityTime || Now < NextShotTime)
+	{
+		return;
+	}
+	AActor* Target = CurrentTargetActor.Get();
+	if (!IsValid(Target))
+	{
+		return;
+	}
+	const FSRBossPhaseProfile PhaseProfile = GetBossPhaseProfile(EnemyArchetype, BossPhase);
+	const float Distance = FVector::Dist2D(GetActorLocation(), Target->GetActorLocation());
+	if (PhaseProfile.bUnlocksShockwave && Distance <= FMath::Max(50.0f, BossShockwaveRadius))
+	{
+		TryUseBossAbility(ESRBossAbility::Shockwave, false);
+	}
+	else if (PhaseProfile.bUnlocksVolley)
+	{
+		TryUseBossAbility(ESRBossAbility::Volley, false);
+	}
+}
+
+void ASREnemyCharacter::SpawnBossAdds(int32 Count)
+{
+	UWorld* World = GetWorld();
+	if (!World || !HasAuthority() || Count <= 0)
+	{
+		return;
+	}
+	constexpr int32 MaxSummonedAdds = 12;
+	const int32 DesiredCount = FMath::Max(1, Count);
+	const int32 SpawnCount = FMath::Min(DesiredCount, FMath::Max(0, MaxSummonedAdds - BossSummonedCount));
+	for (int32 Index = 0; Index < SpawnCount; ++Index)
+	{
+		const float Yaw = (360.0f / static_cast<float>(DesiredCount)) * Index + 45.0f;
+		FVector SpawnLocation = GetActorLocation() + FRotator(0.0f, Yaw, 0.0f).Vector() * 220.0f;
+		SpawnLocation.Z = GetActorLocation().Z;
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+		ASREnemyCharacter* Add = World->SpawnActor<ASREnemyCharacter>(
+			ASREnemyCharacter::StaticClass(), SpawnLocation, GetActorRotation(), Params);
+		if (!Add)
+		{
+			continue;
+		}
+		Add->SetEnemyArchetype(ESREnemyArchetype::AlienDrone);
+		Add->ApplyDifficultyMode(AppliedDifficulty);
+		Add->ApplyCoopScaling(AppliedCoopPlayers);
+		Add->DelayAttack(0.75f);
+		++BossSummonedCount;
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Boss] %s deployed Drone add %s at %s."),
+			*GetName(), *Add->GetName(), *SpawnLocation.ToCompactString());
+	}
+}
+
+void ASREnemyCharacter::ApplyBossShockwaveDamage()
+{
+	UWorld* World = GetWorld();
+	if (!World || !HasAuthority())
+	{
+		return;
+	}
+	const float Radius = FMath::Max(50.0f, BossShockwaveRadius);
+	const float Damage = FMath::Max(1.0f, AttackDamage * 0.75f);
+	const FVector Origin = GetActorLocation();
+	if (SRFactionsAreHostile(GetFaction(), ESRFaction::Marines))
+	{
+		for (TActorIterator<ASRMarineCharacter> It(World); It; ++It)
+		{
+			ASRMarineCharacter* Marine = *It;
+			if (IsValid(Marine) && Marine->IsAlive() && FVector::Dist2D(Origin, Marine->GetActorLocation()) <= Radius)
+			{
+				UGameplayStatics::ApplyDamage(Marine, Damage, GetController(), this, nullptr);
+				UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Boss] shockwave hit %s for %.1f damage."),
+					*Marine->GetName(), Damage);
+			}
+		}
+	}
+	for (TActorIterator<ASREnemyCharacter> It(World); It; ++It)
+	{
+		ASREnemyCharacter* Other = *It;
+		if (Other != this && IsValid(Other) && Other->IsAlive()
+			&& SRFactionsAreHostile(GetFaction(), Other->GetFaction())
+			&& FVector::Dist2D(Origin, Other->GetActorLocation()) <= Radius)
+		{
+			UGameplayStatics::ApplyDamage(Other, Damage, GetController(), this, nullptr);
+		}
+	}
 }
 
 void ASREnemyCharacter::RefreshCombatStats()
 {
 	const FSRDifficultyProfile& Profile = ActiveDifficultyProfile;
 	const FSRCoopScalingProfile Coop = USRDifficultySettings::Get().GetCoopScaling(AppliedCoopPlayers);
+	const FSRBossPhaseProfile BossProfile = GetBossPhaseProfile(EnemyArchetype, BossPhase);
 	const float OldMaxHealth = MaxHealth;
 	const bool bHadStats = bStatsInitialized;
 	const bool bWasDead = bHadStats && Health <= 0.0f;
@@ -1251,12 +1642,14 @@ void ASREnemyCharacter::RefreshCombatStats()
 		Health = FMath::Min(Health, MaxHealth);
 	}
 	Armor = FMath::Max(0.0f, BaseArmor * Profile.EnemyArmorMultiplier);
-	AttackDamage = FMath::Max(0.0f, BaseDamage * Profile.EnemyDamageMultiplier * Coop.DamageMultiplier);
+	AttackDamage = FMath::Max(0.0f, BaseDamage * Profile.EnemyDamageMultiplier * Coop.DamageMultiplier
+		* FMath::Max(0.0f, BossProfile.DamageMultiplier));
 	AimErrorDegrees = FMath::Max(0.0f, BaseAimErrorDegrees / FMath::Max(0.1f, Profile.EnemyAccuracyMultiplier));
 
 	if (UCharacterMovementComponent* Move = GetCharacterMovement())
 	{
-		Move->MaxWalkSpeed = FMath::Max(1.0f, BaseMoveSpeed * Profile.EnemyMoveSpeedMultiplier);
+		Move->MaxWalkSpeed = FMath::Max(1.0f, BaseMoveSpeed * Profile.EnemyMoveSpeedMultiplier
+			* FMath::Max(0.1f, BossProfile.MoveSpeedMultiplier));
 	}
 	if (UtilityBrain)
 	{
@@ -1417,6 +1810,9 @@ float ASREnemyCharacter::TakeDamage(float DamageAmount, const FDamageEvent& Dama
 	LastDamagedTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
 	if (!IsAlive())
 	{
+		BossPhase = ESRBossPhase::None;
+		BossVolleyShotsRemaining = 0;
+		ActiveBossAbility = ESRBossAbility::None;
 		bInvestigatingNoise = false;
 		HeardNoiseLocation = FVector::ZeroVector;
 		CurrentTargetActor = nullptr;
@@ -1440,6 +1836,7 @@ float ASREnemyCharacter::TakeDamage(float DamageAmount, const FDamageEvent& Dama
 	}
 	else
 	{
+		RefreshBossPhase();
 		PlayDamageFlash();
 		ForceNetUpdate();
 		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[EnemyHealth] %s damaged %.1f -> %.1f / %.1f."),
@@ -2091,7 +2488,9 @@ void ASREnemyCharacter::UpdateShooting(float Now)
 
 	--CurrentAmmo;
 	++ShotsFired;
-	NextShotTime = Now + FMath::Max(0.05f, FireInterval);
+	const FSRBossPhaseProfile BossPhaseProfile = GetBossPhaseProfile(EnemyArchetype, BossPhase);
+	const float ShotInterval = FMath::Max(0.05f, FireInterval * FMath::Max(0.1f, BossPhaseProfile.FireIntervalScale));
+	NextShotTime = Now + ShotInterval;
 	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[UtilityIntelligence] %s fires at %s (%s), ammo %d / %d"),
 		*GetName(), *Target->GetName(), HitActor == Target ? TEXT("hit") : TEXT("miss"), CurrentAmmo, MagazineSize);
 	if (CurrentAmmo <= 0)
@@ -2232,6 +2631,11 @@ void ASREnemyCharacter::UpdateCombatState(float DeltaSeconds)
 		CurrentAmmo = MagazineSize;
 		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[UtilityIntelligence] %s reloaded to %d / %d ammo"),
 			*GetName(), CurrentAmmo, MagazineSize);
+	}
+	if (IsBossEnemy())
+	{
+		RefreshBossPhase();
+		UpdateBossAbilities(Now);
 	}
 	const bool bAdvanceShooting = CurrentActionId == TEXT("advance") && CurrentTargetActor.IsValid()
 		&& FVector::Dist2D(GetActorLocation(), CurrentTargetActor->GetActorLocation()) <= AdvanceStopRange;

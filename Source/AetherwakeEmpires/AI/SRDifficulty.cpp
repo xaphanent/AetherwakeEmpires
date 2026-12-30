@@ -95,7 +95,19 @@ FSRCoopScalingProfile USRDifficultySettings::GetCoopScaling(int32 PlayerCount) c
 	const float ExtraPlayers = static_cast<float>(Players - 1);
 	Scaling.HealthMultiplier = 1.0f + ExtraPlayers * FMath::Max(0.0f, CoopHealthPercentPerExtraPlayer) / 100.0f;
 	Scaling.DamageMultiplier = 1.0f + ExtraPlayers * FMath::Max(0.0f, CoopDamagePercentPerExtraPlayer) / 100.0f;
+	Scaling.EnemyCountMultiplier = 1.0f + ExtraPlayers * FMath::Max(0.0f, CoopEnemyCountPercentPerExtraPlayer) / 100.0f;
 	return Scaling;
+}
+
+int32 USRDifficultySettings::GetCoopEnemyCount(int32 BaseCount, int32 PlayerCount) const
+{
+	const int32 SafeBase = FMath::Max(0, BaseCount);
+	if (SafeBase == 0)
+	{
+		return 0;
+	}
+	const FSRCoopScalingProfile Scaling = GetCoopScaling(PlayerCount);
+	return FMath::Max(SafeBase, FMath::RoundToInt(static_cast<float>(SafeBase) * Scaling.EnemyCountMultiplier));
 }
 
 bool USRDifficultySubsystem::ParseDifficultyName(const FString& Name, ESRDifficultyMode& OutMode)

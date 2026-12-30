@@ -1,6 +1,7 @@
 # Clean-checkout verification for AetherwakeEmpires.
-# Creates a fresh tracked-only worktree at HEAD, builds it, runs the station impact check,
-# the station corridor capture, and the Light, Medium, and Heavy headless weapon hold captures.
+# Creates a fresh tracked-only worktree at HEAD, builds it, runs the Utility Intelligence
+# self-test, the station seed gate, the station impact check, the station corridor capture,
+# and the Light, Medium, and Heavy headless weapon hold captures.
 # Fails if any command, report, or log shows a failure, or a material, Nanite, C4459, or C4996 warning.
 $ErrorActionPreference = "Continue"
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
@@ -21,6 +22,8 @@ $WarningPatterns = @(
     '(?i)\bLog(?!AetherwakeEmpires\b|ConsoleManager\b|Config\b|EditorDataStorageUI\b)\w*\s*:\s*(?:Warning|Error)\s*:.*\b(?:material|nanite)\b'
 )
 $EngineLogNames = @(
+    "StationSeeds.log",
+    "AetherwakeEmpires.log",
     "StationImpactCheck.log",
     "StationCorridorCapture.log",
     "WeaponHoldCapture_Light.log",
@@ -160,6 +163,14 @@ try {
         $CorridorScript = Join-Path $Worktree "Scripts\run_station_corridor_capture.ps1"
         Invoke-CommandStep "Station corridor capture" $CorridorScript @() (Join-Path $LogDir "station_corridor.log")
         Test-CorridorReport (Join-Path $Worktree "Saved\StationCorridorShots\StationCorridorReport.txt")
+
+        $UtilityScript = Join-Path $Worktree "Scripts\run_utility_selftest.ps1"
+        Invoke-CommandStep "Utility Intelligence self-test" $UtilityScript @() (Join-Path $LogDir "utility_selftest.log")
+        Test-PassReport "Utility Intelligence self-test" (Join-Path $Worktree "Saved\UtilityIntelligenceTestReport.txt")
+
+        $SeedScript = Join-Path $Worktree "Scripts\run_station_seeds.ps1"
+        Invoke-CommandStep "Station seed gate" $SeedScript @() (Join-Path $LogDir "station_seeds.log")
+        Test-PassReport "Station seed gate" (Join-Path $Worktree "Saved\StationSeedReport.txt")
 
         $HoldScript = Join-Path $Worktree "Scripts\run_weapon_hold_capture.ps1"
         Invoke-CommandStep "Headless weapon hold captures" $HoldScript @("-Tiers", "Light,Medium,Heavy", "-Headless") (Join-Path $LogDir "weapon_hold.log")

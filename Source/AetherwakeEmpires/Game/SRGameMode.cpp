@@ -5,6 +5,7 @@
 #include "Game/SRShootTarget.h"
 #include "Game/SRPlayerState.h"
 #include "AI/SREnemyCharacter.h"
+#include "AI/SRDifficulty.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -85,6 +86,11 @@ int32 ASRGameMode::CountConnectedPlayers(const AController* IgnoredController) c
 		}
 	}
 	return FMath::Max(1, Players);
+}
+
+int32 ASRGameMode::GetScaledEnemyCount(int32 BaseCount) const
+{
+	return USRDifficultySettings::Get().GetCoopEnemyCount(BaseCount, CountConnectedPlayers());
 }
 
 void ASRGameMode::RefreshEnemyCoopScaling(AController* IgnoredController)
@@ -175,6 +181,7 @@ ASREnemyCharacter* ASRGameMode::SpawnEnemyNear(ASRMarineCharacter* NearMarine)
 		const ESREnemyArchetype NewArchetype = static_cast<ESREnemyArchetype>(
 			ArchetypeCount > 0 ? (EnemySpawnSerial++ % ArchetypeCount) : 0);
 		Enemy->SetEnemyArchetype(NewArchetype);
+		Enemy->ApplyCoopScaling(CountConnectedPlayers());
 		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[EnemySpawn] spawned %s archetype %d at %s near %s (distance %.0f cm)"),
 			*Enemy->GetName(), static_cast<int32>(NewArchetype), *Enemy->GetActorLocation().ToCompactString(), *NearMarine->GetName(),
 			FVector::Dist(Enemy->GetActorLocation(), Start));

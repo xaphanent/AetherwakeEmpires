@@ -57,6 +57,60 @@ enum class ESREnemyArchetype : uint8
 	Count
 };
 
+/** Scripted health phase for AlienBoss and AlienMiniBoss enemies. */
+UENUM(BlueprintType)
+enum class ESRBossPhase : uint8
+{
+	None,
+	Phase1,
+	Phase2,
+	Phase3
+};
+
+/** Special ability used by AlienBoss and AlienMiniBoss enemies. */
+UENUM(BlueprintType)
+enum class ESRBossAbility : uint8
+{
+	None,
+	Volley,
+	Shockwave,
+	DeployDrones
+};
+
+/** Tuning for one boss phase. */
+USTRUCT(BlueprintType)
+struct FSRBossPhaseProfile
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Boss")
+	ESRBossPhase Phase = ESRBossPhase::None;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Boss")
+	float MinHealthFraction = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Boss")
+	float DamageMultiplier = 1.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Boss")
+	float MoveSpeedMultiplier = 1.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Boss")
+	float FireIntervalScale = 1.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Boss")
+	float AbilityCooldown = 6.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Boss")
+	int32 AddSpawnCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Boss")
+	bool bUnlocksVolley = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Boss")
+	bool bUnlocksShockwave = false;
+};
+
 /** Base combat numbers for one enemy archetype before difficulty and co-op scaling. */
 USTRUCT(BlueprintType)
 struct FSREnemyArchetypeProfile
@@ -208,6 +262,24 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Cover")
 	FVector CoverTargetLocation = FVector::ZeroVector;
 
+	UPROPERTY(ReplicatedUsing = OnRep_BossPhase, VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Boss")
+	ESRBossPhase BossPhase = ESRBossPhase::None;
+
+	UFUNCTION()
+	void OnRep_BossPhase();
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Boss", meta = (ClampMin = "100.0"))
+	float BossShockwaveRadius = 550.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Boss", meta = (ClampMin = "0.02"))
+	float BossVolleyInterval = 0.12f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Boss")
+	ESRBossAbility ActiveBossAbility = ESRBossAbility::None;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Boss")
+	ESRBossAbility LastBossAbility = ESRBossAbility::None;
+
 	// ---------------------------------------------------------------- Visual
 	/** Body mesh. Keeps a simple cylinder fallback when the asset is missing. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Visual")
@@ -244,6 +316,54 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Difficulty")
 	int32 GetAppliedCoopPlayers() const { return AppliedCoopPlayers; }
+
+	/** Number of health phases for the archetype: 3 for the Boss, 2 for the MiniBoss, 0 otherwise. */
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	static int32 GetBossPhaseCount(ESREnemyArchetype Archetype);
+
+	/** Maps a health fraction to the boss phase for the archetype. */
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	static ESRBossPhase GetBossPhaseForHealth(ESREnemyArchetype Archetype, float HealthFraction);
+
+	/** Returns the tuning profile for one boss phase. */
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	static FSRBossPhaseProfile GetBossPhaseProfile(ESREnemyArchetype Archetype, ESRBossPhase Phase);
+
+	/** Updates the boss phase from current health and runs phase transition effects. */
+	UFUNCTION(BlueprintCallable, Category = "Enemy|Boss")
+	void RefreshBossPhase();
+
+	/** Starts one boss ability when the phase allows it. */
+	UFUNCTION(BlueprintCallable, Category = "Enemy|Boss")
+	bool TryUseBossAbility(ESRBossAbility Ability, bool bIgnoreCooldown = false);
+
+	/** Sets the current combat target for scripted or test use. */
+	UFUNCTION(BlueprintCallable, Category = "Enemy|Combat")
+	void SetCombatTarget(AActor* NewTarget);
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	bool IsBossEnemy() const { return GetBossPhaseCount(EnemyArchetype) > 0; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	ESRBossPhase GetBossPhase() const { return BossPhase; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	ESRBossAbility GetLastBossAbility() const { return LastBossAbility; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	ESRBossAbility GetActiveBossAbility() const { return ActiveBossAbility; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	int32 GetBossPhaseTransitionCount() const { return BossPhaseTransitionCount; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	int32 GetBossAbilityUseCount() const { return BossAbilityUseCount; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	int32 GetBossVolleyShotsRemaining() const { return BossVolleyShotsRemaining; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	int32 GetBossSummonedCount() const { return BossSummonedCount; }
 
 	UFUNCTION(BlueprintPure, Category = "Enemy|Visual")
 	ESREnemyArchetype GetEnemyArchetype() const { return EnemyArchetype; }
@@ -422,6 +542,9 @@ protected:
 
 	void ApplyArchetypeProfile(ESREnemyArchetype Archetype);
 	void RefreshCombatStats();
+	void UpdateBossAbilities(float Now);
+	void SpawnBossAdds(int32 Count);
+	void ApplyBossShockwaveDamage();
 	int32 CountActivePlayers() const;
 	void ResolveEnemyMesh();
 	void ResolveEnemyWeapon();
@@ -468,6 +591,12 @@ protected:
 	float NoiseArrivalDistance = 120.0f;
 	bool bDifficultyApplied = false;
 	int32 AppliedCoopPlayers = 1;
+	float NextBossAbilityTime = 0.0f;
+	float NextBossVolleyShotTime = 0.0f;
+	int32 BossVolleyShotsRemaining = 0;
+	int32 BossPhaseTransitionCount = 0;
+	int32 BossAbilityUseCount = 0;
+	int32 BossSummonedCount = 0;
 	FSRDifficultyProfile ActiveDifficultyProfile;
 	bool bStatsInitialized = false;
 

@@ -2209,13 +2209,14 @@ void ASRMarineCharacter::Input_SpawnEnemy(const FInputActionValue& Value)
 	}
 	if (ASRGameMode* GameMode = Cast<ASRGameMode>(World->GetAuthGameMode()))
 	{
-		constexpr int32 MaxSpawnBurstEnemies = 10;
+		constexpr int32 BaseSpawnBurstEnemies = 10;
+		const int32 MaxSpawnBurstEnemies = FMath::Max(1, GameMode->GetScaledEnemyCount(BaseSpawnBurstEnemies));
 		// Killed enemies free their burst slot, so a T press after kills spawns a
 		// replacement and the 2.5 s hold reaches the surviving enemies too.
 		SpawnSequenceEnemies.RemoveAll([](const TWeakObjectPtr<ASREnemyCharacter>& Entry)
 		{
 			const ASREnemyCharacter* EntryEnemy = Entry.Get();
-			return !EntryEnemy || !EntryEnemy->IsAlive();
+			return !IsValid(EntryEnemy) || !EntryEnemy->IsAlive();
 		});
 		if (SpawnSequenceEnemies.Num() >= MaxSpawnBurstEnemies)
 		{
@@ -2232,7 +2233,7 @@ void ASRMarineCharacter::Input_SpawnEnemy(const FInputActionValue& Value)
 			// Marine stays damageable; this only holds the first shot.
 			for (const TWeakObjectPtr<ASREnemyCharacter>& Entry : SpawnSequenceEnemies)
 			{
-				if (ASREnemyCharacter* BurstEnemy = Entry.Get())
+				if (ASREnemyCharacter* BurstEnemy = Entry.Get(); IsValid(BurstEnemy))
 				{
 					BurstEnemy->DelayAttack(2.5f);
 				}
