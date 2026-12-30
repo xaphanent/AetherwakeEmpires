@@ -10,13 +10,15 @@ $LogDir = Join-Path $TempRoot "logs"
 $Failures = New-Object System.Collections.Generic.List[string]
 $ScannedLogs = New-Object System.Collections.Generic.List[string]
 $WarningPatterns = @(
-    '(?i)\b(?:warning|error)\s+C4459\b',
-    '(?i)\b(?:warning|error)\s+C4996\b',
-    '(?i)LogMaterial:\s*(?:Warning|Error)\b',
-    '(?i)LogNanite\w*:\s*(?:Warning|Error)\b',
+    '(?i)\b(?:warning|error)\s*:?\s*C4459\b',
+    '(?i)\b(?:warning|error)\s*:?\s*C4996\b',
+    '(?i)\bC4459\s*:',
+    '(?i)\bC4996\s*:',
+    '(?i)\bLogMaterial\s*:\s*(?:Warning|Error)\b',
+    '(?i)\bLogNanite\w*\s*:\s*(?:Warning|Error)\b',
     '(?i)missing usage flag',
     '(?i)needed to set usage flag',
-    '(?i)Log(?!AetherwakeEmpires\b|ConsoleManager\b|Config\b|EditorDataStorageUI\b)\w*:\s*(?:Warning|Error):.*\b(?:material|nanite)\b'
+    '(?i)\bLog(?!AetherwakeEmpires\b|ConsoleManager\b|Config\b|EditorDataStorageUI\b)\w*\s*:\s*(?:Warning|Error)\s*:.*\b(?:material|nanite)\b'
 )
 $EngineLogNames = @(
     "StationImpactCheck.log",
@@ -80,21 +82,54 @@ function Test-CorridorReport([string]$ReportPath) {
     }
 }
 
+function Test-WarningLine([string]$Line) {
+    foreach ($Pattern in $WarningPatterns) {
+        if ($Line -match $Pattern) {
+            return $true
+        }
+    }
+    return $false
+}
+
 function Find-WarningLines([string]$LogPath) {
     if (-not (Test-Path $LogPath)) { return @() }
     $Hits = New-Object System.Collections.Generic.List[string]
     foreach ($Line in (Get-Content -Path $LogPath)) {
-        foreach ($Pattern in $WarningPatterns) {
-            if ($Line -match $Pattern) {
-                $Hits.Add($Line)
-                break
-            }
+        if (Test-WarningLine $Line) {
+            $Hits.Add($Line)
         }
     }
     return $Hits
 }
 
+# Real warning lines must match, so a broken pattern cannot hide a warning.
+function Test-WarningPatterns {
+    $Samples = @(
+        'SRFile.cpp(42): warning C4459: declaration hides global declaration',
+        'SRFile.cpp(77): error C4996: deprecated API',
+        'warning: C4459: declaration hides global declaration',
+        'C4996: deprecated API',
+        '[2026.12.30-10.00.00:000][  0]LogMaterial: Warning: Material /Game/Materials/MI_Foo missing usage flag Nanite!',
+        '[2026.12.30-10.00.00:000][  0]LogNanite: Warning: Fallback mesh is used',
+        '[2026.12.30-10.00.00:000][  0]LogRenderer: Error: Material slot has no texture',
+        '[2026.12.30-10.00.00:000][  0]LogMaterial: Display: Material /Game/Materials/MI_Foo needed to set usage flag Nanite'
+    )
+    $Missed = @($Samples | Where-Object { -not (Test-WarningLine $_) })
+    if ($Missed.Count -gt 0) {
+        Add-Failure "Warning scan self-test missed $($Missed.Count) real warning sample(s)"
+    }
+    $Benign = @(
+        '[2026.12.30-10.00.00:000][  0]LogAetherwakeEmpires: Warning: [StationAtmosphere] PASS clean material check',
+        '[2026.12.30-10.00.00:000][  0]LogEditorDataStorageUI: Warning: Unable to register widget factory'
+    )
+    $FalseHits = @($Benign | Where-Object { Test-WarningLine $_ })
+    if ($FalseHits.Count -gt 0) {
+        Add-Failure "Warning scan self-test matched $($FalseHits.Count) benign line(s)"
+    }
+}
+
 $WorktreeAdded = $false
+Test-WarningPatterns
 try {
     New-Item -ItemType Directory -Force -Path $TempRoot, $LogDir | Out-Null
     Write-Host "Creating detached tracked-only worktree at HEAD: $Worktree"
