@@ -1710,6 +1710,9 @@ void ASRWeaponHoldCaptureTest::StartWeaponCase()
 	bWalkBodySeen = false;
 	bRunBodySeen = false;
 	bSprintBodySeen = false;
+	LocomotionOffsetA = FVector::ZeroVector;
+	LocomotionOffsetB = FVector::ZeroVector;
+	bLocomotionOffsetRangeValid = false;
 	LocomotionMinAimDot = 1.0f;
 	LocomotionMaxAbsPitch = 0.0f;
 	SprintMinAimDot = 1.0f;
@@ -2276,13 +2279,32 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 		}
 		if (Anim)
 		{
+			const FVector CurrentOffset = Anim->GetLastAppliedLocationOffset();
+			if (PhaseTime >= 0.12f)
+			{
+				if (!bLocomotionOffsetRangeValid)
+				{
+					LocomotionOffsetMin = CurrentOffset;
+					LocomotionOffsetMax = CurrentOffset;
+					bLocomotionOffsetRangeValid = true;
+				}
+				else
+				{
+					LocomotionOffsetMin = FVector(FMath::Min(LocomotionOffsetMin.X, CurrentOffset.X),
+						FMath::Min(LocomotionOffsetMin.Y, CurrentOffset.Y),
+						FMath::Min(LocomotionOffsetMin.Z, CurrentOffset.Z));
+					LocomotionOffsetMax = FVector(FMath::Max(LocomotionOffsetMax.X, CurrentOffset.X),
+						FMath::Max(LocomotionOffsetMax.Y, CurrentOffset.Y),
+						FMath::Max(LocomotionOffsetMax.Z, CurrentOffset.Z));
+				}
+			}
 			if (PhaseTime >= 0.20f && LocomotionOffsetA.IsNearlyZero())
 			{
-				LocomotionOffsetA = Anim->GetLastAppliedLocationOffset();
+				LocomotionOffsetA = CurrentOffset;
 			}
 			if (PhaseTime >= 0.42f)
 			{
-				LocomotionOffsetB = Anim->GetLastAppliedLocationOffset();
+				LocomotionOffsetB = CurrentOffset;
 			}
 		}
 		if (bPhaseActed && !bLocomotionAimReleased
@@ -2322,7 +2344,8 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 			&& CurrentWeapon->GetRootComponent() && CurrentWeapon->GetRootComponent()->GetAttachParent()
 			&& (bHandHeld || FVector::Dist(CurrentWeapon->GetRootComponent()->GetRelativeLocation(),
 				CurrentWeapon->GetMountLocation() + Anim->GetLastAppliedLocationOffset()) < 1.0f);
-		const bool bBob = !LocomotionOffsetA.Equals(LocomotionOffsetB, 0.01f);
+		const float BobSpan = bLocomotionOffsetRangeValid ? (LocomotionOffsetMax - LocomotionOffsetMin).Size() : 0.0f;
+		const bool bBob = BobSpan > 0.02f;
 		const bool bFrame = bHeadless || IFileManager::Get().FileExists(*ShotPath(ShotFile));
 		const bool bRunBodyOk = IsBodyStateActive(TEXT("Run"));
 		const float RunPoseDelta = bBodyPoseSampled ? FVector::Dist(BodyPoseStart, BodyBoneSignature()) : 0.0f;
@@ -2333,7 +2356,7 @@ void ASRWeaponHoldCaptureTest::Tick(float DeltaSeconds)
 				&& bWalkBodySeen && bRunBodyOk && RunPoseDelta > 0.01f && bRunAimOk,
 			FString::Printf(TEXT("%s locomotion pose displays and the weapon bobs"), *FamilyName),
 			FString::Printf(TEXT("moved=%.0f cm bob=(%.2f vs %.2f) frame=%s aimDotMin=%.3f aimPitchMax=%.1f %s %s | %s"),
-				Moved, (LocomotionOffsetA - LocomotionOffsetB).Size(), LocomotionOffsetB.Z,
+				Moved, BobSpan, LocomotionOffsetB.Z,
 				bFrame ? TEXT("yes") : TEXT("no"), LocomotionMinAimDot, LocomotionMaxAbsPitch,
 				*BodyDetail, *FString::Join(Extra, TEXT(" ")), *ShotFile));
 		if (Case.Family == ESRWeaponFamily::Pistol)

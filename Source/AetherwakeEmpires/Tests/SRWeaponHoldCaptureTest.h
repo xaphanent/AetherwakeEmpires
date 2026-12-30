@@ -217,6 +217,9 @@ protected:
 	bool bHeadless = false;
 	FVector LocomotionOffsetA = FVector::ZeroVector;
 	FVector LocomotionOffsetB = FVector::ZeroVector;
+	FVector LocomotionOffsetMin = FVector::ZeroVector;
+	FVector LocomotionOffsetMax = FVector::ZeroVector;
+	bool bLocomotionOffsetRangeValid = false;
 	FVector LocomotionStart = FVector::ZeroVector;
 	int32 LocomotionPoseChanges = 0;
 	int32 StandingPoseChanges = 0;
