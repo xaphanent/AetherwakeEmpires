@@ -48,7 +48,7 @@ if (-not (Test-Path $Project)) {
 }
 
 Write-Host "Building AetherwakeEmpiresEditor Win64 Development before the projectile test"
-& $UBT AetherwakeEmpiresEditor Win64 Development -project="$Project" -waitmutex -NoHotReload -NoHotReloadFromIDE
+& $UBT AetherwakeEmpiresEditor Win64 Development -project="$Project" -waitmutex -NoHotReload
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Editor build failed (exit $LASTEXITCODE). The projectile test did not start."
     exit $LASTEXITCODE

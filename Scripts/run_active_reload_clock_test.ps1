@@ -38,7 +38,7 @@ if (-not (Test-Path $UBT) -or -not (Test-Path $Project)) {
 }
 
 Write-Host "Building AetherwakeEmpiresEditor Win64 Development before the active reload clock test"
-& $UBT AetherwakeEmpiresEditor Win64 Development -project="$Project" -waitmutex -NoHotReload -NoHotReloadFromIDE
+& $UBT AetherwakeEmpiresEditor Win64 Development -project="$Project" -waitmutex -NoHotReload
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Editor build failed (exit $LASTEXITCODE). The active reload clock test did not start."
     exit $LASTEXITCODE
