@@ -18,6 +18,13 @@ $WarningPatterns = @(
     '(?i)needed to set usage flag',
     '(?i)Log(?!AetherwakeEmpires\b|ConsoleManager\b|Config\b)\w*:\s*(?:Warning|Error):.*\b(?:material|nanite)\b'
 )
+$EngineLogNames = @(
+    "StationImpactCheck.log",
+    "StationCorridorCapture.log",
+    "WeaponHoldCapture_Light.log",
+    "WeaponHoldCapture_Medium.log",
+    "WeaponHoldCapture_Heavy.log"
+)
 
 function Add-Failure([string]$Message) {
     $script:Failures.Add($Message)
@@ -118,13 +125,8 @@ try {
         Test-PassReport "$Tier headless hold" (Join-Path $Worktree "Saved\WeaponHoldCapture_${Tier}Report.txt")
     }
 
-    foreach ($EngineLog in @(
-        (Join-Path $Worktree "Saved\Logs\StationImpactCheck.log"),
-        (Join-Path $Worktree "Saved\Logs\StationCorridorCapture.log"),
-        (Join-Path $Worktree "Saved\Logs\WeaponHoldCapture_Light.log"),
-        (Join-Path $Worktree "Saved\Logs\WeaponHoldCapture_Medium.log"),
-        (Join-Path $Worktree "Saved\Logs\WeaponHoldCapture_Heavy.log")
-    )) {
+    foreach ($LogName in $EngineLogNames) {
+        $EngineLog = Join-Path $Worktree "Saved\Logs\$LogName"
         if (Test-Path $EngineLog) {
             $ScannedLogs.Add($EngineLog)
         } else {
@@ -151,7 +153,7 @@ finally {
     $HadFailures = $Failures.Count -gt 0
     if ($WorktreeAdded) {
         if ($HadFailures) {
-            foreach ($LogName in @("StationImpactCheck.log", "StationCorridorCapture.log", "WeaponHoldCapture_Light.log", "WeaponHoldCapture_Medium.log", "WeaponHoldCapture_Heavy.log")) {
+            foreach ($LogName in $EngineLogNames) {
                 $SourceLog = Join-Path $Worktree "Saved\Logs\$LogName"
                 if (Test-Path $SourceLog) {
                     Copy-Item -Path $SourceLog -Destination (Join-Path $LogDir $LogName) -Force
