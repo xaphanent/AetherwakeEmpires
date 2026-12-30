@@ -16,7 +16,7 @@ $WarningPatterns = @(
     '(?i)LogNanite\w*:\s*(?:Warning|Error)\b',
     '(?i)missing usage flag',
     '(?i)needed to set usage flag',
-    '(?i)Log(?!AetherwakeEmpires\b|ConsoleManager\b|Config\b)\w*:\s*(?:Warning|Error):.*\b(?:material|nanite)\b'
+    '(?i)Log(?!AetherwakeEmpires\b|ConsoleManager\b|Config\b|EditorDataStorageUI\b)\w*:\s*(?:Warning|Error):.*\b(?:material|nanite)\b'
 )
 $EngineLogNames = @(
     "StationImpactCheck.log",
