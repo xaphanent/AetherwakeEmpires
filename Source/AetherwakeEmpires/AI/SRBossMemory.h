@@ -4,6 +4,7 @@
 #include "SRBossMemory.generated.h"
 
 enum class ESREnemyArchetype : uint8;
+class ASRMarineCharacter;
 
 /** Player tactic that defeated a boss most often. */
 UENUM(BlueprintType)
@@ -15,7 +16,7 @@ enum class ESRBossFightTactic : uint8
 	CoverFire
 };
 
-/** Learned history for one boss archetype across fights. */
+/** Learned history for one boss archetype and one player across fights. */
 struct FSRBossFightMemory
 {
 	int32 Defeats = 0;
@@ -42,9 +43,13 @@ class FSRBossMemoryStore
 public:
 	static FSRBossMemoryStore& Get();
 
-	FSRBossFightMemory GetMemory(ESREnemyArchetype Archetype);
-	FSRBossFightMemory RecordDefeat(ESREnemyArchetype Archetype, int32 PlayerCount, float FightSeconds,
-		float KillDistance, float TotalDamage, float CloseDamage, float FarDamage, float CoverDamage);
+	/** Stable per-player key from the player state id or name, with the pawn name as fallback. */
+	static FString GetPlayerId(const ASRMarineCharacter* Marine);
+
+	FSRBossFightMemory GetMemory(ESREnemyArchetype Archetype, const FString& PlayerId);
+	FSRBossFightMemory RecordDefeat(ESREnemyArchetype Archetype, const FString& PlayerId, int32 PlayerCount,
+		float FightSeconds, float KillDistance, float TotalDamage, float CloseDamage, float FarDamage, float CoverDamage);
+	TArray<FString> GetPlayerIds(ESREnemyArchetype Archetype);
 	FString GetSavePath() const;
 	void ResetForTest(bool bDeleteSaveFile = true);
 	void ReloadForTest();
@@ -54,6 +59,6 @@ private:
 	void LoadFromDisk();
 	void SaveToDisk() const;
 
-	TMap<uint8, FSRBossFightMemory> Memories;
+	TMap<uint8, TMap<FString, FSRBossFightMemory>> Memories;
 	bool bLoaded = false;
 };

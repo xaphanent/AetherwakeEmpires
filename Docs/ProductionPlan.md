@@ -2205,14 +2205,22 @@ Robot Alien encounter and wave spawner added on 12-30:
   `MiniBoss` unlocks `AcidPool` (a warned 320 cm area attack that hits players behind cover)
   and no longer unlocks `Shockwave` or `DeployDrones`. `Boss` keeps `Shockwave` and
   `DeployDrones` and cannot use `AcidPool`. `ASREnemyCharacter` records each boss or MiniBoss
-  defeat caused by Marine damage: player count, fight time, kill distance, total/close/far/cover
-  damage, and the dominant player tactic (`CloseAssault`, `RangedFire`, or `CoverFire`).
-  `FSRBossMemoryStore` saves this to `Saved/BossMemory.txt` and loads it for the next spawn. A
-  remembered boss gets a lower ability cooldown and better accuracy, plus higher damage, move
-  speed, and attack radius when players used close or cover tactics. The self-test adds checks
-  for the different attack sets, a saved and reloaded close-range defeat, and the next MiniBoss
-  adapting its stats; it now has **97 checks**. Last run: build **Succeeded**,
-  `Scripts/run_utility_selftest.ps1` **PASS (97 checks, 0 failed)**. A join during the boss wave
+  defeat separately for every Marine that damaged it: player count, fight time, kill distance,
+  total/close/far/cover damage, and the dominant player tactic (`CloseAssault`, `RangedFire`, or
+  `CoverFire`). `FSRBossMemoryStore` keeps one record per archetype and player id
+  (`ASRPlayerState` player name with the pawn name as fallback) in `Saved/BossMemory.txt`
+  (version 2 format) and loads it for the next spawn. A boss applies adaptation from the memory
+  of the player it is currently fighting: lower ability cooldown and better accuracy, plus
+  higher damage, move speed, and attack radius when that player used close or cover tactics.
+  The self-test adds checks for the different attack sets, a saved and reloaded close-range
+  defeat, the next MiniBoss adapting its stats, two players storing separate close/far defeat
+  records across a save reload, and adaptation switching to the memory of the player the boss
+  targets; it now has **99 checks**. Last run: build **Succeeded**,
+  `Scripts/run_utility_selftest.ps1` **PASS (99 checks, 0 failed)**. Take Cover self-test
+  reliability: `ASREnemyCharacter::EvaluateDecisionNow` now refreshes the utility context before
+  scoring, so a manual decision uses current health, damage and cover state instead of the last
+  enemy-tick cache. The Take Cover movement checks allow 8 s under load while still requiring
+  the enemy to move and enter cover. A join during the boss wave
   keeps the boss phase and fraction, the living enemy count, scaled health, and dead escorts.
   A join then leave during a Phase2 boss fight, driven through `ASRGameMode::RefreshEnemyCoopScaling`
   with the new `SetPlayerCountOverrideForTest` hook, scales health up and back down with the
@@ -2264,7 +2272,7 @@ Robot Alien encounter and wave spawner added on 12-30:
   late join, reconnect, and host leave during an active normal wave (remaining count, scaled
   health, kept health fraction, dead enemies staying dead), defeat when no controlled Marine
   remains, and defeat during the Phase2 boss wave without a clear reward. Last run: build
-  **Succeeded**, `Scripts/run_utility_selftest.ps1` **PASS (97 checks, 0 failed)**.
+  **Succeeded**, `Scripts/run_utility_selftest.ps1` **PASS (99 checks, 0 failed)**.
 
 ### Derelict grime, blood splats and interior props (done)
 
@@ -2585,9 +2593,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File Scripts/verify_clean_che
 ```
 
 The script creates a temporary tracked-only worktree at `HEAD`, builds it, and runs the
-Utility Intelligence self-test (97 checks, including enemy archetype stats, co-op health
+Utility Intelligence self-test (99 checks, including enemy archetype stats, co-op health
 and count scaling, boss phases and abilities, distinct MiniBoss Acid Pool and Boss Shockwave
-attack sets, saved boss memory and adaptation, low-cover Shockwave, the join during a boss
+attack sets, per-player saved boss memory and target-specific adaptation, low-cover Shockwave, the join during a boss
 wave check, and the 4-player wave
 spawn check), the station
 seed gate (100 seeds), the station impact check, station corridor capture, the M4 co-op

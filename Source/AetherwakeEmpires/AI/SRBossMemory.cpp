@@ -1,8 +1,12 @@
 #include "AI/SRBossMemory.h"
 
 #include "AI/SREnemyCharacter.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Player/SRMarineCharacter.h"
 
 float FSRBossFightMemory::GetAverageFightSeconds() const
 {
@@ -52,6 +56,27 @@ FSRBossMemoryStore& FSRBossMemoryStore::Get()
 	return Store;
 }
 
+FString FSRBossMemoryStore::GetPlayerId(const ASRMarineCharacter* Marine)
+{
+	if (!Marine)
+	{
+		return TEXT("Player");
+	}
+	if (const AController* Controller = Marine->GetController())
+	{
+		if (const APlayerState* PlayerState = Controller->PlayerState)
+		{
+			const FString Name = PlayerState->GetPlayerName();
+			if (!Name.IsEmpty())
+			{
+				return Name;
+			}
+		}
+	}
+	const FString Fallback = Marine->GetName();
+	return Fallback.IsEmpty() ? FString(TEXT("Player")) : Fallback;
+}
+
 FString FSRBossMemoryStore::GetSavePath() const
 {
 	return FPaths::ProjectSavedDir() / TEXT("BossMemory.txt");
@@ -75,32 +100,11 @@ void FSRBossMemoryStore::LoadFromDisk()
 		return;
 	}
 	uint8 CurrentArchetype = 0;
+	FString CurrentPlayer;
 	bool bInSection = false;
-	for (const FString& RawLine : Lines)
+	int32 FileVersion = 2;
+	auto ParseMemoryValue = [](FSRBossFightMemory& Memory, const FString& Key, const FString& Value)
 	{
-		const FString Line = RawLine.TrimStartAndEnd();
-		if (Line.StartsWith(TEXT("[")) && Line.EndsWith(TEXT("]")))
-		{
-			const int32 ArchetypeId = FCString::Atoi(*Line.Mid(1, Line.Len() - 2));
-			bInSection = ArchetypeId >= 0 && ArchetypeId < static_cast<int32>(ESREnemyArchetype::Count);
-			if (bInSection)
-			{
-				CurrentArchetype = static_cast<uint8>(ArchetypeId);
-				Memories.FindOrAdd(CurrentArchetype);
-			}
-			continue;
-		}
-		if (!bInSection)
-		{
-			continue;
-		}
-		FString Key;
-		FString Value;
-		if (!Line.Split(TEXT("="), &Key, &Value))
-		{
-			continue;
-		}
-		FSRBossFightMemory& Memory = Memories.FindOrAdd(CurrentArchetype);
 		if (Key == TEXT("Defeats")) { Memory.Defeats = FMath::Max(0, FCString::Atoi(*Value)); }
 		else if (Key == TEXT("LastPlayerCount")) { Memory.LastPlayerCount = FMath::Max(1, FCString::Atoi(*Value)); }
 		else if (Key == TEXT("TotalFightSeconds")) { Memory.TotalFightSeconds = FMath::Max(0.0f, FCString::Atof(*Value)); }
@@ -110,55 +114,135 @@ void FSRBossMemoryStore::LoadFromDisk()
 		else if (Key == TEXT("FarDamage")) { Memory.FarDamage = FMath::Max(0.0f, FCString::Atof(*Value)); }
 		else if (Key == TEXT("CoverDamage")) { Memory.CoverDamage = FMath::Max(0.0f, FCString::Atof(*Value)); }
 		else if (Key == TEXT("LastTactic")) { Memory.LastTactic = static_cast<ESRBossFightTactic>(FMath::Clamp(FCString::Atoi(*Value), 0, 3)); }
-	}
-	for (auto& Pair : Memories)
+	};
+	for (const FString& RawLine : Lines)
 	{
-		Pair.Value.LastTactic = Pair.Value.GetDominantTactic();
+		const FString Line = RawLine.TrimStartAndEnd();
+		if (Line.StartsWith(TEXT("[")) && Line.EndsWith(TEXT("]")))
+		{
+			const int32 ArchetypeId = FCString::Atoi(*Line.Mid(1, Line.Len() - 2));
+			bInSection = ArchetypeId >= 0 && ArchetypeId < static_cast<int32>(ESREnemyArchetype::Count);
+			CurrentPlayer.Reset();
+			if (bInSection)
+			{
+				CurrentArchetype = static_cast<uint8>(ArchetypeId);
+				Memories.FindOrAdd(CurrentArchetype);
+				if (FileVersion < 2)
+				{
+					// Version 1 stored one shared record per archetype; keep it under the default player.
+					CurrentPlayer = TEXT("Player");
+					Memories.FindOrAdd(CurrentArchetype).FindOrAdd(CurrentPlayer);
+				}
+			}
+			continue;
+		}
+		FString Key;
+		FString Value;
+		if (!Line.Split(TEXT("="), &Key, &Value))
+		{
+			continue;
+		}
+		if (Key == TEXT("Version"))
+		{
+			FileVersion = FCString::Atoi(*Value);
+			continue;
+		}
+		if (!bInSection)
+		{
+			continue;
+		}
+		if (Key == TEXT("Player"))
+		{
+			CurrentPlayer = Value.Replace(TEXT("\r"), TEXT("")).Replace(TEXT("\n"), TEXT(""));
+			if (CurrentPlayer.IsEmpty())
+			{
+				CurrentPlayer = TEXT("Player");
+			}
+			Memories.FindOrAdd(CurrentArchetype).FindOrAdd(CurrentPlayer);
+			continue;
+		}
+		if (CurrentPlayer.IsEmpty())
+		{
+			continue;
+		}
+		ParseMemoryValue(Memories.FindOrAdd(CurrentArchetype).FindOrAdd(CurrentPlayer), Key, Value);
+	}
+	for (auto& ArchetypePair : Memories)
+	{
+		for (auto& PlayerPair : ArchetypePair.Value)
+		{
+			PlayerPair.Value.LastTactic = PlayerPair.Value.GetDominantTactic();
+		}
 	}
 }
 
 void FSRBossMemoryStore::SaveToDisk() const
 {
+	TArray<uint8> ArchetypeKeys;
+	Memories.GetKeys(ArchetypeKeys);
+	ArchetypeKeys.Sort();
 	TArray<FString> Lines;
-	Lines.Add(TEXT("Version=1"));
-	for (const auto& Pair : Memories)
+	Lines.Add(TEXT("Version=2"));
+	for (const uint8 ArchetypeKey : ArchetypeKeys)
 	{
-		const int32 ArchetypeId = static_cast<int32>(Pair.Key);
+		const int32 ArchetypeId = static_cast<int32>(ArchetypeKey);
 		if (ArchetypeId <= 0 || ArchetypeId >= static_cast<int32>(ESREnemyArchetype::Count))
 		{
 			continue;
 		}
-		const FSRBossFightMemory& Memory = Pair.Value;
-		Lines.Add(FString::Printf(TEXT("[%d]"), ArchetypeId));
-		Lines.Add(FString::Printf(TEXT("Defeats=%d"), Memory.Defeats));
-		Lines.Add(FString::Printf(TEXT("LastPlayerCount=%d"), Memory.LastPlayerCount));
-		Lines.Add(FString::Printf(TEXT("TotalFightSeconds=%.3f"), Memory.TotalFightSeconds));
-		Lines.Add(FString::Printf(TEXT("TotalKillDistance=%.3f"), Memory.TotalKillDistance));
-		Lines.Add(FString::Printf(TEXT("TotalDamage=%.3f"), Memory.TotalDamage));
-		Lines.Add(FString::Printf(TEXT("CloseDamage=%.3f"), Memory.CloseDamage));
-		Lines.Add(FString::Printf(TEXT("FarDamage=%.3f"), Memory.FarDamage));
-		Lines.Add(FString::Printf(TEXT("CoverDamage=%.3f"), Memory.CoverDamage));
-		Lines.Add(FString::Printf(TEXT("LastTactic=%d"), static_cast<int32>(Memory.LastTactic)));
+		const TMap<FString, FSRBossFightMemory>* PlayerMemories = Memories.Find(ArchetypeKey);
+		if (!PlayerMemories)
+		{
+			continue;
+		}
+		TArray<FString> PlayerIds;
+		PlayerMemories->GetKeys(PlayerIds);
+		PlayerIds.Sort();
+		for (const FString& PlayerId : PlayerIds)
+		{
+			const FSRBossFightMemory* Memory = PlayerMemories->Find(PlayerId);
+			if (!Memory)
+			{
+				continue;
+			}
+			const FString SafePlayerId = PlayerId.Replace(TEXT("\r"), TEXT("")).Replace(TEXT("\n"), TEXT(""));
+			Lines.Add(FString::Printf(TEXT("[%d]"), ArchetypeId));
+			Lines.Add(FString::Printf(TEXT("Player=%s"), *SafePlayerId));
+			Lines.Add(FString::Printf(TEXT("Defeats=%d"), Memory->Defeats));
+			Lines.Add(FString::Printf(TEXT("LastPlayerCount=%d"), Memory->LastPlayerCount));
+			Lines.Add(FString::Printf(TEXT("TotalFightSeconds=%.3f"), Memory->TotalFightSeconds));
+			Lines.Add(FString::Printf(TEXT("TotalKillDistance=%.3f"), Memory->TotalKillDistance));
+			Lines.Add(FString::Printf(TEXT("TotalDamage=%.3f"), Memory->TotalDamage));
+			Lines.Add(FString::Printf(TEXT("CloseDamage=%.3f"), Memory->CloseDamage));
+			Lines.Add(FString::Printf(TEXT("FarDamage=%.3f"), Memory->FarDamage));
+			Lines.Add(FString::Printf(TEXT("CoverDamage=%.3f"), Memory->CoverDamage));
+			Lines.Add(FString::Printf(TEXT("LastTactic=%d"), static_cast<int32>(Memory->LastTactic)));
+		}
 	}
 	FFileHelper::SaveStringToFile(FString::Join(Lines, TEXT("\n")) + TEXT("\n"), *GetSavePath());
 }
 
-FSRBossFightMemory FSRBossMemoryStore::GetMemory(ESREnemyArchetype Archetype)
+FSRBossFightMemory FSRBossMemoryStore::GetMemory(ESREnemyArchetype Archetype, const FString& PlayerId)
 {
 	EnsureLoaded();
 	const uint8 Key = static_cast<uint8>(Archetype);
-	if (const FSRBossFightMemory* Memory = Memories.Find(Key))
+	if (const TMap<FString, FSRBossFightMemory>* PlayerMemories = Memories.Find(Key))
 	{
-		return *Memory;
+		if (const FSRBossFightMemory* Memory = PlayerMemories->Find(PlayerId))
+		{
+			return *Memory;
+		}
 	}
 	return FSRBossFightMemory();
 }
 
-FSRBossFightMemory FSRBossMemoryStore::RecordDefeat(ESREnemyArchetype Archetype, int32 PlayerCount, float FightSeconds,
-	float KillDistance, float TotalDamage, float CloseDamage, float FarDamage, float CoverDamage)
+FSRBossFightMemory FSRBossMemoryStore::RecordDefeat(ESREnemyArchetype Archetype, const FString& PlayerId, int32 PlayerCount,
+	float FightSeconds, float KillDistance, float TotalDamage, float CloseDamage, float FarDamage, float CoverDamage)
 {
 	EnsureLoaded();
-	FSRBossFightMemory& Memory = Memories.FindOrAdd(static_cast<uint8>(Archetype));
+	const uint8 Key = static_cast<uint8>(Archetype);
+	const FString SafePlayerId = PlayerId.IsEmpty() ? FString(TEXT("Player")) : PlayerId;
+	FSRBossFightMemory& Memory = Memories.FindOrAdd(Key).FindOrAdd(SafePlayerId);
 	++Memory.Defeats;
 	Memory.LastPlayerCount = FMath::Max(1, PlayerCount);
 	Memory.TotalFightSeconds += FMath::Max(0.0f, FightSeconds);
@@ -170,6 +254,18 @@ FSRBossFightMemory FSRBossMemoryStore::RecordDefeat(ESREnemyArchetype Archetype,
 	Memory.LastTactic = Memory.GetDominantTactic();
 	SaveToDisk();
 	return Memory;
+}
+
+TArray<FString> FSRBossMemoryStore::GetPlayerIds(ESREnemyArchetype Archetype)
+{
+	EnsureLoaded();
+	TArray<FString> PlayerIds;
+	if (const TMap<FString, FSRBossFightMemory>* PlayerMemories = Memories.Find(static_cast<uint8>(Archetype)))
+	{
+		PlayerMemories->GetKeys(PlayerIds);
+	}
+	PlayerIds.Sort();
+	return PlayerIds;
 }
 
 void FSRBossMemoryStore::ResetForTest(bool bDeleteSaveFile)

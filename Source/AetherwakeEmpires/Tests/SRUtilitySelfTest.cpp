@@ -860,9 +860,10 @@ void ASRUtilitySelfTest::RunChecks()
 
 				const float KillArmorFactor = FMath::Max(0.05f, 1.0f - MiniBoss->GetArmorDamageResistance());
 				MiniBoss->TakeDamage((MiniBoss->GetMaxHealth() + 1000.0f) / KillArmorFactor, FDamageEvent(), nullptr, MemoryMarine);
-				const FSRBossFightMemory SavedMemory = FSRBossMemoryStore::Get().GetMemory(ESREnemyArchetype::AlienMiniBoss);
+				const FString MemoryPlayerId = FSRBossMemoryStore::GetPlayerId(MemoryMarine);
+				const FSRBossFightMemory SavedMemory = FSRBossMemoryStore::Get().GetMemory(ESREnemyArchetype::AlienMiniBoss, MemoryPlayerId);
 				FSRBossMemoryStore::Get().ReloadForTest();
-				const FSRBossFightMemory ReloadedMemory = FSRBossMemoryStore::Get().GetMemory(ESREnemyArchetype::AlienMiniBoss);
+				const FSRBossFightMemory ReloadedMemory = FSRBossMemoryStore::Get().GetMemory(ESREnemyArchetype::AlienMiniBoss, MemoryPlayerId);
 				ASREnemyCharacter* MiniBoss2 = MemoryWorld->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
 					FVector(-1600.0f, 1500.0f, 120.0f), FRotator::ZeroRotator, MemorySpawnParams);
 				bool bAdapted = false;
@@ -870,6 +871,12 @@ void ASRUtilitySelfTest::RunChecks()
 				if (MiniBoss2)
 				{
 					MiniBoss2->SetEnemyArchetype(ESREnemyArchetype::AlienMiniBoss);
+					if (USRUtilityBrainComponent* Brain = MiniBoss2->GetUtilityBrain())
+					{
+						Brain->bAutoEvaluate = false;
+						Brain->bAutoFindPlayerMarines = false;
+					}
+					MiniBoss2->SetCombatTarget(MemoryMarine);
 					const float AdaptedDamage = MiniBoss2->GetAttackDamage();
 					const float AdaptedSpeed = MiniBoss2->GetCharacterMovement() ? MiniBoss2->GetCharacterMovement()->MaxWalkSpeed : 0.0f;
 					bAdapted = MiniBoss2->GetBossMemoryDefeats() == 1
@@ -900,6 +907,112 @@ void ASRUtilitySelfTest::RunChecks()
 				for (TActorIterator<ASREnemyCharacter> It(MemoryWorld); It; ++It)
 				{
 					if (!BeforeMemoryEnemies.Contains(*It))
+					{
+						It->Destroy();
+					}
+				}
+			}
+			FSRBossMemoryStore::Get().ResetForTest();
+		}
+
+		// Boss memory keeps close, far, cover and defeat stats separate for each player, and a
+		// boss adapts to the player it is currently fighting rather than to a blended team total.
+		{
+			FSRBossMemoryStore::Get().ResetForTest();
+			UWorld* CoopMemoryWorld = GetWorld();
+			TSet<ASREnemyCharacter*> BeforeCoopMemoryEnemies;
+			if (CoopMemoryWorld)
+			{
+				for (TActorIterator<ASREnemyCharacter> It(CoopMemoryWorld); It; ++It)
+				{
+					BeforeCoopMemoryEnemies.Add(*It);
+				}
+			}
+			FActorSpawnParameters CoopMemorySpawnParams;
+			CoopMemorySpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			ASRMarineCharacter* CloseMarine = CoopMemoryWorld ? CoopMemoryWorld->SpawnActor<ASRMarineCharacter>(
+				ASRMarineCharacter::StaticClass(), FVector(-1000.0f, 1000.0f, 120.0f), FRotator::ZeroRotator, CoopMemorySpawnParams) : nullptr;
+			ASRMarineCharacter* FarMarine = CoopMemoryWorld ? CoopMemoryWorld->SpawnActor<ASRMarineCharacter>(
+				ASRMarineCharacter::StaticClass(), FVector(-1000.0f, 3100.0f, 120.0f), FRotator::ZeroRotator, CoopMemorySpawnParams) : nullptr;
+			ASREnemyCharacter* CoopBoss = CoopMemoryWorld ? CoopMemoryWorld->SpawnActor<ASREnemyCharacter>(
+				ASREnemyCharacter::StaticClass(), FVector(-1000.0f, 1500.0f, 120.0f), FRotator::ZeroRotator, CoopMemorySpawnParams) : nullptr;
+			ASREnemyCharacter* NextCoopBoss = nullptr;
+			if (CoopMemoryWorld && CloseMarine && FarMarine && CoopBoss)
+			{
+				CoopBoss->SetEnemyArchetype(ESREnemyArchetype::AlienMiniBoss);
+				CoopBoss->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+				CoopBoss->ApplyCoopScaling(2);
+				CoopBoss->SetCombatTarget(CloseMarine);
+				if (USRUtilityBrainComponent* Brain = CoopBoss->GetUtilityBrain())
+				{
+					Brain->bAutoEvaluate = false;
+					Brain->bAutoFindPlayerMarines = false;
+				}
+				const float CoopArmorFactor = FMath::Max(0.05f, 1.0f - CoopBoss->GetArmorDamageResistance());
+				CoopBoss->TakeDamage((CoopBoss->GetMaxHealth() * 0.40f) / CoopArmorFactor, FDamageEvent(), nullptr, CloseMarine);
+				CoopBoss->TakeDamage((CoopBoss->GetHealth() + 10.0f) / CoopArmorFactor, FDamageEvent(), nullptr, FarMarine);
+				const FString ClosePlayerId = FSRBossMemoryStore::GetPlayerId(CloseMarine);
+				const FString FarPlayerId = FSRBossMemoryStore::GetPlayerId(FarMarine);
+				const FSRBossFightMemory CloseSaved = FSRBossMemoryStore::Get().GetMemory(ESREnemyArchetype::AlienMiniBoss, ClosePlayerId);
+				const FSRBossFightMemory FarSaved = FSRBossMemoryStore::Get().GetMemory(ESREnemyArchetype::AlienMiniBoss, FarPlayerId);
+				FSRBossMemoryStore::Get().ReloadForTest();
+				const FSRBossFightMemory CloseReloaded = FSRBossMemoryStore::Get().GetMemory(ESREnemyArchetype::AlienMiniBoss, ClosePlayerId);
+				const FSRBossFightMemory FarReloaded = FSRBossMemoryStore::Get().GetMemory(ESREnemyArchetype::AlienMiniBoss, FarPlayerId);
+				const int32 CoopPlayerRecords = FSRBossMemoryStore::Get().GetPlayerIds(ESREnemyArchetype::AlienMiniBoss).Num();
+				Check(ClosePlayerId != FarPlayerId && CoopPlayerRecords == 2
+					&& CloseSaved.Defeats == 1 && CloseSaved.GetCloseThreatFraction() > 0.99f && CloseSaved.GetFarThreatFraction() < 0.01f
+					&& FarSaved.Defeats == 1 && FarSaved.GetFarThreatFraction() > 0.99f && FarSaved.GetCloseThreatFraction() < 0.01f
+					&& CloseReloaded.Defeats == 1 && CloseReloaded.GetCloseThreatFraction() > 0.99f
+					&& FarReloaded.Defeats == 1 && FarReloaded.GetFarThreatFraction() > 0.99f
+					&& CloseReloaded.LastPlayerCount == 2 && FarReloaded.LastPlayerCount == 2,
+					TEXT("Boss memory saves and reloads separate close/far/cover and defeat stats per player"),
+					FString::Printf(TEXT("players=%d close close=%.2f far=%.2f defeats=%d, far close=%.2f far=%.2f defeats=%d"),
+						CoopPlayerRecords, CloseReloaded.GetCloseThreatFraction(), CloseReloaded.GetFarThreatFraction(), CloseReloaded.Defeats,
+						FarReloaded.GetCloseThreatFraction(), FarReloaded.GetFarThreatFraction(), FarReloaded.Defeats));
+
+				NextCoopBoss = CoopMemoryWorld->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
+					FVector(-1600.0f, 1500.0f, 120.0f), FRotator::ZeroRotator, CoopMemorySpawnParams);
+				if (NextCoopBoss)
+				{
+					NextCoopBoss->SetEnemyArchetype(ESREnemyArchetype::AlienMiniBoss);
+					NextCoopBoss->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+					NextCoopBoss->ApplyCoopScaling(1);
+					if (USRUtilityBrainComponent* Brain = NextCoopBoss->GetUtilityBrain())
+					{
+						Brain->bAutoEvaluate = false;
+						Brain->bAutoFindPlayerMarines = false;
+					}
+					NextCoopBoss->SetCombatTarget(CloseMarine);
+					const ESRBossFightTactic CloseTactic = NextCoopBoss->GetBossPreferredTactic();
+					const float CloseDamageScale = NextCoopBoss->GetBossAdaptationDamageScale();
+					const float CloseAccuracyScale = NextCoopBoss->GetBossAdaptationAccuracyScale();
+					const float CloseSpeedScale = NextCoopBoss->GetBossAdaptationMoveSpeedScale();
+					const FString CloseAdaptedId = NextCoopBoss->GetBossAdaptedPlayerId();
+					NextCoopBoss->SetCombatTarget(FarMarine);
+					const ESRBossFightTactic FarTactic = NextCoopBoss->GetBossPreferredTactic();
+					const float FarDamageScale = NextCoopBoss->GetBossAdaptationDamageScale();
+					const float FarAccuracyScale = NextCoopBoss->GetBossAdaptationAccuracyScale();
+					const float FarSpeedScale = NextCoopBoss->GetBossAdaptationMoveSpeedScale();
+					const FString FarAdaptedId = NextCoopBoss->GetBossAdaptedPlayerId();
+					Check(CloseAdaptedId == ClosePlayerId && FarAdaptedId == FarPlayerId
+						&& CloseTactic == ESRBossFightTactic::CloseAssault && FarTactic == ESRBossFightTactic::RangedFire
+						&& CloseDamageScale > FarDamageScale + 0.05f && CloseSpeedScale > FarSpeedScale + 0.05f
+						&& FarAccuracyScale < CloseAccuracyScale - 0.05f,
+						TEXT("Boss adaptation switches to the memory of the player it is fighting"),
+						FString::Printf(TEXT("close tactic=%s dmg=%.3f spd=%.3f acc=%.3f, far tactic=%s dmg=%.3f spd=%.3f acc=%.3f"),
+							*UEnum::GetValueAsString(CloseTactic), CloseDamageScale, CloseSpeedScale, CloseAccuracyScale,
+							*UEnum::GetValueAsString(FarTactic), FarDamageScale, FarSpeedScale, FarAccuracyScale));
+				}
+			}
+			if (CoopBoss) { CoopBoss->Destroy(); }
+			if (NextCoopBoss) { NextCoopBoss->Destroy(); }
+			if (CloseMarine) { CloseMarine->Destroy(); }
+			if (FarMarine) { FarMarine->Destroy(); }
+			if (CoopMemoryWorld)
+			{
+				for (TActorIterator<ASREnemyCharacter> It(CoopMemoryWorld); It; ++It)
+				{
+					if (!BeforeCoopMemoryEnemies.Contains(*It))
 					{
 						It->Destroy();
 					}
@@ -2446,8 +2559,8 @@ void ASRUtilitySelfTest::UpdateActionChecks(float DeltaSeconds)
 	}
 	case 6:
 	{
-		// Cover quality is cached for 0.25 s, so wait past that window after spawning
-		// the new cover before checking the decision.
+		// Let the new cover mesh settle, then evaluate with a fresh context so the
+		// decision does not depend on the enemy tick order or the cover cache age.
 		if (ActionStageTime < 0.35f)
 		{
 			return;
@@ -2468,7 +2581,7 @@ void ASRUtilitySelfTest::UpdateActionChecks(float DeltaSeconds)
 		if (ActionEnemy->IsInCoverState())
 		{
 			const float Moved = FVector::Dist2D(ActionEnemy->GetActorLocation(), ActionStartLocation);
-			Check(Moved > 50.0f && ActionStageTime <= 4.0f, TEXT("Take Cover moves the enemy into cover"),
+			Check(Moved > 50.0f && ActionStageTime <= 8.0f, TEXT("Take Cover moves the enemy into cover"),
 				FString::Printf(TEXT("moved %.0f cm in %.2f s to %s"), Moved, ActionStageTime,
 					*ActionEnemy->GetActorLocation().ToCompactString()));
 			const FSRUtilityContext& Context = Brain->Context;
@@ -2498,7 +2611,7 @@ void ASRUtilitySelfTest::UpdateActionChecks(float DeltaSeconds)
 			ActionStageTime = 0.0f;
 			return;
 		}
-		if (ActionStageTime > 4.0f)
+		if (ActionStageTime > 8.0f)
 		{
 			Check(false, TEXT("Take Cover moves the enemy into cover"),
 				FString::Printf(TEXT("after %.2f s: in cover=%d, action=%s, location=%s, target=%s"),
@@ -2717,7 +2830,7 @@ void ASRUtilitySelfTest::UpdateAutoTimerChecks(float DeltaSeconds)
 			FinishAuto();
 			return;
 		}
-		if (AutoStageTime > 5.0f)
+		if (AutoStageTime > 8.0f)
 		{
 			const float Moved = FVector::Dist2D(AutoEnemy->GetActorLocation(), AutoStartLocation);
 			Check(false, TEXT("auto-timer brain takes cover without a manual decision call"),

@@ -1377,12 +1377,8 @@ void ASREnemyCharacter::ApplyArchetypeProfile(ESREnemyArchetype Archetype)
 	NextBossAbilityTime = 0.0f;
 	NextBossVolleyShotTime = 0.0f;
 	BossFightStartTime = -1.0f;
-	BossFightTotalDamage = 0.0f;
-	BossFightCloseDamage = 0.0f;
-	BossFightFarDamage = 0.0f;
-	BossFightCoverDamage = 0.0f;
-	BossFightKillDistance = 0.0f;
-	BossFightAttackers.Reset();
+	BossFightPlayerStats.Reset();
+	BossAdaptedPlayerId.Reset();
 	ApplyBossMemoryProfile(Archetype);
 	RefreshCombatStats();
 }
@@ -1390,6 +1386,7 @@ void ASREnemyCharacter::ApplyArchetypeProfile(ESREnemyArchetype Archetype)
 void ASREnemyCharacter::SetCombatTarget(AActor* NewTarget)
 {
 	CurrentTargetActor = NewTarget;
+	UpdateBossMemoryForTarget();
 }
 
 void ASREnemyCharacter::OnRep_BossPhase()
@@ -1456,6 +1453,7 @@ bool ASREnemyCharacter::TryUseBossAbility(ESRBossAbility Ability, bool bIgnoreCo
 	{
 		return false;
 	}
+	UpdateBossMemoryForTarget();
 	const FSRBossPhaseProfile PhaseProfile = GetBossPhaseProfile(EnemyArchetype, BossPhase);
 	if (Ability == ESRBossAbility::Volley && !PhaseProfile.bUnlocksVolley)
 	{
@@ -1596,6 +1594,7 @@ void ASREnemyCharacter::UpdateBossAbilities(float Now)
 	{
 		return;
 	}
+	UpdateBossMemoryForTarget();
 	if (bBossAcidWarningActive)
 	{
 		BossAcidWarningRemaining = FMath::Max(0.0f, BossAcidImpactTime - Now);
@@ -1992,6 +1991,7 @@ void ASREnemyCharacter::ApplyBossMemoryProfile(ESREnemyArchetype Archetype)
 	BossFightMemory = FSRBossFightMemory();
 	BossPreferredTactic = ESRBossFightTactic::None;
 	BossMemoryDefeats = 0;
+	BossAdaptedPlayerId.Reset();
 	BossAdaptationCooldownScale = 1.0f;
 	BossAdaptationDamageScale = 1.0f;
 	BossAdaptationAccuracyScale = 1.0f;
@@ -2001,7 +2001,13 @@ void ASREnemyCharacter::ApplyBossMemoryProfile(ESREnemyArchetype Archetype)
 	{
 		return;
 	}
-	BossFightMemory = FSRBossMemoryStore::Get().GetMemory(Archetype);
+	const ASRMarineCharacter* TargetMarine = Cast<ASRMarineCharacter>(CurrentTargetActor.Get());
+	if (!TargetMarine)
+	{
+		return;
+	}
+	BossAdaptedPlayerId = FSRBossMemoryStore::GetPlayerId(TargetMarine);
+	BossFightMemory = FSRBossMemoryStore::Get().GetMemory(Archetype, BossAdaptedPlayerId);
 	BossMemoryDefeats = BossFightMemory.Defeats;
 	BossPreferredTactic = BossFightMemory.GetDominantTactic();
 	if (BossMemoryDefeats <= 0)
@@ -2022,10 +2028,26 @@ void ASREnemyCharacter::ApplyBossMemoryProfile(ESREnemyArchetype Archetype)
 		// MiniBoss answers cover tactics and close pressure with wider, stronger acid pools.
 		BossAdaptationRadiusScale = FMath::Clamp(BossAdaptationRadiusScale + 0.08f * Experience, 1.0f, 1.55f);
 	}
-	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Boss] %s remembers %d defeat(s): tactic %s, cooldown x%.2f, damage x%.2f, accuracy x%.2f, speed x%.2f, radius x%.2f."),
-		*GetName(), BossMemoryDefeats, *UEnum::GetValueAsString(BossPreferredTactic),
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Boss] %s remembers %d defeat(s) by player %s: tactic %s, cooldown x%.2f, damage x%.2f, accuracy x%.2f, speed x%.2f, radius x%.2f."),
+		*GetName(), BossMemoryDefeats, *BossAdaptedPlayerId, *UEnum::GetValueAsString(BossPreferredTactic),
 		BossAdaptationCooldownScale, BossAdaptationDamageScale, BossAdaptationAccuracyScale,
 		BossAdaptationMoveSpeedScale, BossAdaptationRadiusScale);
+}
+
+void ASREnemyCharacter::UpdateBossMemoryForTarget()
+{
+	if (!HasAuthority() || !IsBossEnemy())
+	{
+		return;
+	}
+	const ASRMarineCharacter* TargetMarine = Cast<ASRMarineCharacter>(CurrentTargetActor.Get());
+	const FString PlayerId = TargetMarine ? FSRBossMemoryStore::GetPlayerId(TargetMarine) : FString();
+	if (PlayerId == BossAdaptedPlayerId)
+	{
+		return;
+	}
+	ApplyBossMemoryProfile(EnemyArchetype);
+	RefreshCombatStats();
 }
 
 FString ASREnemyCharacter::GetBossAdaptationSummary() const
@@ -2038,7 +2060,7 @@ FString ASREnemyCharacter::GetBossAdaptationSummary() const
 
 void ASREnemyCharacter::RecordBossFightDefeat()
 {
-	if (!IsBossEnemy() || BossFightTotalDamage <= 0.0f || !GetWorld())
+	if (!IsBossEnemy() || BossFightPlayerStats.Num() == 0 || !GetWorld())
 	{
 		return;
 	}
@@ -2046,22 +2068,34 @@ void ASREnemyCharacter::RecordBossFightDefeat()
 	const float FightSeconds = BossFightStartTime >= 0.0f ? FMath::Max(0.0f, Now - BossFightStartTime) : 0.0f;
 	const ASRGameMode* PlayerCountGameMode = GetWorld() ? Cast<ASRGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
 	const int32 ConnectedPlayers = PlayerCountGameMode ? PlayerCountGameMode->CountConnectedPlayers() : 1;
-	const int32 PlayerCount = FMath::Max(1, FMath::Max(BossFightAttackers.Num(), ConnectedPlayers));
-	FSRBossFightMemory Updated = FSRBossMemoryStore::Get().RecordDefeat(EnemyArchetype, PlayerCount, FightSeconds,
-		BossFightKillDistance, BossFightTotalDamage, BossFightCloseDamage, BossFightFarDamage, BossFightCoverDamage);
-	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Boss] %s recorded defeat #%d by %d player(s) in %.1f s: tactic %s, damage total %.1f close %.1f far %.1f cover %.1f."),
-		*GetName(), Updated.Defeats, PlayerCount, FightSeconds, *UEnum::GetValueAsString(Updated.LastTactic),
-		Updated.TotalDamage, Updated.CloseDamage, Updated.FarDamage, Updated.CoverDamage);
-	BossFightMemory = Updated;
-	BossMemoryDefeats = Updated.Defeats;
-	BossPreferredTactic = Updated.LastTactic;
+	const int32 PlayerCount = FMath::Max(1, FMath::Max(BossFightPlayerStats.Num(), ConnectedPlayers));
+	const ASRMarineCharacter* TargetMarine = Cast<ASRMarineCharacter>(CurrentTargetActor.Get());
+	const FString TargetPlayerId = TargetMarine ? FSRBossMemoryStore::GetPlayerId(TargetMarine) : FString();
+	FString ChosenPlayerId;
+	FSRBossFightMemory ChosenMemory;
+	bool bHaveChosen = false;
+	for (const TPair<FString, FSRBossFightMemory>& Pair : BossFightPlayerStats)
+	{
+		const FSRBossFightMemory& Fight = Pair.Value;
+		const FSRBossFightMemory Updated = FSRBossMemoryStore::Get().RecordDefeat(EnemyArchetype, Pair.Key, PlayerCount, FightSeconds,
+			Fight.TotalKillDistance, Fight.TotalDamage, Fight.CloseDamage, Fight.FarDamage, Fight.CoverDamage);
+		UE_LOG(LogAetherwakeEmpires, Warning,
+			TEXT("[Boss] %s recorded defeat #%d by player %s (%d player(s), %.1f s): tactic %s, damage total %.1f close %.1f far %.1f cover %.1f."),
+			*GetName(), Updated.Defeats, *Pair.Key, PlayerCount, FightSeconds, *UEnum::GetValueAsString(Updated.LastTactic),
+			Fight.TotalDamage, Fight.CloseDamage, Fight.FarDamage, Fight.CoverDamage);
+		if (!bHaveChosen || Pair.Key == TargetPlayerId)
+		{
+			ChosenPlayerId = Pair.Key;
+			ChosenMemory = Updated;
+			bHaveChosen = true;
+		}
+	}
+	BossFightMemory = ChosenMemory;
+	BossMemoryDefeats = ChosenMemory.Defeats;
+	BossPreferredTactic = ChosenMemory.LastTactic;
+	BossAdaptedPlayerId = ChosenPlayerId;
 	BossFightStartTime = -1.0f;
-	BossFightTotalDamage = 0.0f;
-	BossFightCloseDamage = 0.0f;
-	BossFightFarDamage = 0.0f;
-	BossFightCoverDamage = 0.0f;
-	BossFightKillDistance = 0.0f;
-	BossFightAttackers.Reset();
+	BossFightPlayerStats.Reset();
 }
 
 void ASREnemyCharacter::RefreshCombatStats()
@@ -2267,21 +2301,22 @@ float ASREnemyCharacter::TakeDamage(float DamageAmount, const FDamageEvent& Dama
 				BossFightStartTime = Now;
 			}
 			const float Distance = FVector::Dist2D(GetActorLocation(), Attacker->GetActorLocation());
-			BossFightTotalDamage += Mitigated;
+			const FString PlayerId = FSRBossMemoryStore::GetPlayerId(Attacker);
+			FSRBossFightMemory& Fight = BossFightPlayerStats.FindOrAdd(PlayerId);
+			Fight.TotalDamage += Mitigated;
 			if (Distance <= 700.0f)
 			{
-				BossFightCloseDamage += Mitigated;
+				Fight.CloseDamage += Mitigated;
 			}
 			if (Distance >= 1400.0f)
 			{
-				BossFightFarDamage += Mitigated;
+				Fight.FarDamage += Mitigated;
 			}
 			if (Attacker->IsInCover())
 			{
-				BossFightCoverDamage += Mitigated;
+				Fight.CoverDamage += Mitigated;
 			}
-			BossFightKillDistance = Distance;
-			BossFightAttackers.Add(TWeakObjectPtr<ASRMarineCharacter>(Attacker));
+			Fight.TotalKillDistance = Distance;
 		}
 	}
 	if (!IsAlive())
@@ -2332,6 +2367,9 @@ FSRUtilitySelection ASREnemyCharacter::EvaluateDecisionNow()
 {
 	if (UtilityBrain)
 	{
+		// Manual evaluation must use the current health, damage and cover state instead
+		// of the context from the last enemy tick.
+		UpdateUtilityContext();
 		UtilityBrain->EvaluateNow();
 	}
 	return LastDecision;
@@ -2347,6 +2385,7 @@ void ASREnemyCharacter::ExecuteUtilityDecision_Implementation(const FSRUtilitySe
 	CurrentActionId = Selection.ActionId;
 	CurrentTargetId = Selection.TargetId;
 	CurrentTargetActor = ResolveTargetActor(Selection.TargetId);
+	UpdateBossMemoryForTarget();
 	++DecisionExecutionCount;
 
 	if (Selection.ActionId != TEXT("investigate") && bInvestigatingNoise)

@@ -409,6 +409,9 @@ public:
 	ESRBossFightTactic GetBossPreferredTactic() const { return BossPreferredTactic; }
 
 	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	FString GetBossAdaptedPlayerId() const { return BossAdaptedPlayerId; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
 	float GetBossAdaptationCooldownScale() const { return BossAdaptationCooldownScale; }
 
 	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
@@ -648,6 +651,7 @@ protected:
 	void ApplyBossAcidDamage();
 	ASRMarineCharacter* ResolvePlayerAttacker(const AController* EventInstigator, const AActor* DamageCauser) const;
 	void ApplyBossMemoryProfile(ESREnemyArchetype Archetype);
+	void UpdateBossMemoryForTarget();
 	void RecordBossFightDefeat();
 	void ResolveEnemyMesh();
 	void ResolveEnemyWeapon();
@@ -700,12 +704,8 @@ protected:
 	float BossShockwaveImpactTime = 0.0f;
 	float BossAcidImpactTime = 0.0f;
 	float BossFightStartTime = -1.0f;
-	float BossFightTotalDamage = 0.0f;
-	float BossFightCloseDamage = 0.0f;
-	float BossFightFarDamage = 0.0f;
-	float BossFightCoverDamage = 0.0f;
-	float BossFightKillDistance = 0.0f;
-	TSet<TWeakObjectPtr<ASRMarineCharacter>> BossFightAttackers;
+	TMap<FString, FSRBossFightMemory> BossFightPlayerStats;
+	FString BossAdaptedPlayerId;
 	FSRBossFightMemory BossFightMemory;
 	ESRBossFightTactic BossPreferredTactic = ESRBossFightTactic::None;
 	int32 BossMemoryDefeats = 0;
