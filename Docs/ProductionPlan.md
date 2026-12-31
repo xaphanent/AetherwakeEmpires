@@ -2613,6 +2613,16 @@ boss, and two-client boss engine logs, for material, Nanite, C4459, and C4996 wa
 temporary files. A failure exits 1 and keeps the logs in a temp folder named
 `ae-verify-*`; the path is printed at the end. The run takes about 9 minutes.
 
+The GitHub Actions workflow `.github/workflows/verify-clean-checkout.yml` runs this script on
+every push to `master` and by manual `workflow_dispatch`. It needs a self-hosted Windows runner
+with the `self-hosted` and `windows` labels, PowerShell, Git with worktree support and Git LFS,
+Unreal Engine 5.8 at `C:\Program Files\Epic Games\UE_5.8`, enough disk space for the checkout,
+editor build, and temporary worktree, write access to the Windows temp folder, and network
+access to GitHub for `actions/checkout@v4` and `actions/upload-artifact@v4`. The workflow uses
+the default single-commit checkout because the script only needs `HEAD`, and its job timeout is
+90 minutes. A failed run keeps the `ae-verify-*\logs` folder and uploads it as the
+`clean-checkout-logs` artifact so the failure logs can be inspected in GitHub Actions.
+
 Runtime content is tracked in Git: all 52 environment meshes with their textures and material instances (9 station biomes, 13 station kit modules, 6 cover pieces, 19 props, and 5 planets); the Marine static armor meshes and textures (`Content/Characters/MarineArmor/`) plus the rigged Marine meshes, skeleton, and physics assets (`Content/Characters/Marine/`); the static alien robot and pirate meshes with textures, and the rigged enemy meshes, skeleton, physics assets, textures, and materials (`Content/Characters/EnemyRigs/`); the 12 weapon meshes with textures and material instances; the Marine and enemy animation sequences and montages, plus `AS_Vault` and `AM_Vault`; the surface, Marine armor, and bullet impact materials, the character, environment, and weapon material instances, and the 49 customization palette material instances (`Content/Materials/Customization/`); the default utility profile and decision preview (`Content/AI/UT_DefaultProfile.uasset`, `Content/AI/UT_DecisionPreview.uasset`); and the maps `L_CoverTest`, `L_Station`, and `L_AssetImportTest`.
 
 The content build scripts are also tracked, including the Meshy asset generation and import scripts, station kit and prop geometry builders, map builders, enemy rig and animation generators, Marine armor rig and animation generators, the vault animation generator, customization asset builders, the bullet impact material builder, the utility asset builder, and the animation editing, skeleton normalization, texture transfer, and retarget scripts. The 15 mesh `.uasset` files larger than 100 MB are stored in Git LFS, so a clean checkout needs Git LFS to fetch their real contents. A tracked-only checkout with Git LFS builds, runs the game, and passes the station impact check and station corridor capture without missing environment asset warnings. `Scripts/build.ps1` runs UnrealBuildTool for `AetherwakeEmpiresEditor Win64 Development` with `-project="$Project" -waitmutex -NoHotReload`. The `C4459` `SampleCount` shadowing warning in the unity build is fixed in source by renaming `SampleCount` to `KuboldSampleCount` in `SRKuboldCaptureTest.cpp`.

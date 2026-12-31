@@ -25,6 +25,19 @@ These three checks need no untracked runtime config or Content file.
 
 The untracked assets listed above are not needed by these three checks.
 
+## GitHub Actions clean-checkout workflow
+
+`.github/workflows/verify-clean-checkout.yml` runs the clean-checkout script on every push to `master` and by manual `workflow_dispatch`. The job runs on a self-hosted Windows runner with the `self-hosted` and `windows` labels.
+
+The runner needs:
+
+- Windows with PowerShell and Git, including Git worktree support and Git LFS.
+- Unreal Engine 5.8 installed at `C:\Program Files\Epic Games\UE_5.8`, with the project's tracked `Content/` and `Config/` files available after checkout.
+- Enough free disk space for the checkout, editor build, and temporary worktree, plus write access to the Windows temp folder.
+- Network access to GitHub so `actions/checkout@v4` and `actions/upload-artifact@v4` can work.
+
+The workflow uses the default single-commit checkout because the script only needs `HEAD`. A passing run exits 0. A failed run keeps the `ae-verify-*\logs` folder and uploads it as the `clean-checkout-logs` artifact. The job timeout is 90 minutes; a normal run takes about 9 minutes.
+
 ## Station map
 
 The station map is `/Game/Maps/L_Station`. It is the default game map. The map holds one station generator and one PlayerStart.
