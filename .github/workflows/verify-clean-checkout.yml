@@ -13,11 +13,39 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Run clean checkout verification
         shell: powershell
         run: |
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:GITHUB_WORKSPACE\Scripts\verify_clean_checkout.ps1"
           exit $LASTEXITCODE
+
+      - name: Find verification logs
+        id: find-logs
+        if: failure()
+        shell: powershell
+        run: |
+          $TempRoots = @($env:RUNNER_TEMP, [System.IO.Path]::GetTempPath()) |
+            Where-Object { $_ -and (Test-Path $_) } |
+            Select-Object -Unique
+          $LogDir = foreach ($TempRoot in $TempRoots) {
+            Get-ChildItem -Path $TempRoot -Directory -Filter "ae-verify-*" |
+              ForEach-Object { Join-Path $_.FullName "logs" } |
+              Where-Object { Test-Path $_ } |
+              ForEach-Object { Get-Item $_ }
+          }
+          $LogDir = $LogDir | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $LogDir) {
+            Write-Error "No kept verification log folder found in $($TempRoots -join ', ')"
+            exit 1
+          }
+          Add-Content -Path $env:GITHUB_ENV -Value "VERIFY_LOG_DIR=$LogDir"
+          Write-Host "Uploading kept log folder: $LogDir"
+
+      - name: Upload verification logs
+        if: failure() && steps.find-logs.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: clean-checkout-logs
+          path: ${{ env.VERIFY_LOG_DIR }}
+          if-no-files-found: warn
