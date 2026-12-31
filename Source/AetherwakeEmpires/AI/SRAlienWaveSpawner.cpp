@@ -9,6 +9,19 @@
 #include "Net/UnrealNetwork.h"
 #include "Player/SRMarineCharacter.h"
 
+namespace
+{
+	ASRMarineCharacter* GetControlledLivingMarine(APlayerController* PC)
+	{
+		if (!IsValid(PC))
+		{
+			return nullptr;
+		}
+		ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(PC->GetPawn());
+		return IsValid(Marine) && Marine->IsAlive() ? Marine : nullptr;
+	}
+}
+
 ASRAlienWaveSpawner::ASRAlienWaveSpawner()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -141,18 +154,19 @@ TArray<ASRMarineCharacter*> ASRAlienWaveSpawner::GetLivingMarines(ASRMarineChara
 	{
 		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 		{
-			APlayerController* PC = It->Get();
-			ASRMarineCharacter* Marine = PC ? Cast<ASRMarineCharacter>(PC->GetPawn()) : nullptr;
-			if (IsValid(Marine) && Marine->IsAlive())
+			if (ASRMarineCharacter* Marine = GetControlledLivingMarine(It->Get()))
 			{
 				Marines.Add(Marine);
 			}
 		}
 	}
-	if (Marines.Num() == 0 && IsValid(Fallback) && Fallback->IsAlive()
-		&& IsValid(Cast<APlayerController>(Fallback->GetController())))
+	if (Marines.Num() == 0 && IsValid(Fallback))
 	{
-		Marines.Add(Fallback);
+		APlayerController* FallbackPC = Cast<APlayerController>(Fallback->GetController());
+		if (GetControlledLivingMarine(FallbackPC) == Fallback)
+		{
+			Marines.Add(Fallback);
+		}
 	}
 	return Marines;
 }
@@ -176,9 +190,7 @@ bool ASRAlienWaveSpawner::HasLivingMarines() const
 	{
 		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 		{
-			APlayerController* PC = It->Get();
-			ASRMarineCharacter* Marine = PC ? Cast<ASRMarineCharacter>(PC->GetPawn()) : nullptr;
-			if (IsValid(Marine) && Marine->IsAlive())
+			if (GetControlledLivingMarine(It->Get()))
 			{
 				return true;
 			}
