@@ -13,7 +13,9 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/SRMarineCharacter.h"
@@ -21,14 +23,51 @@
 
 namespace
 {
-	constexpr float NetBossHostTimeoutSeconds = 120.0f;
-	constexpr float NetBossClientTimeoutSeconds = 60.0f;
-	constexpr float NetBossClientReadyTimeoutSeconds = 40.0f;
-	constexpr float NetBossStageAckTimeoutSeconds = 6.0f;
+	constexpr float NetBossHostTimeoutSeconds = 180.0f;
+	constexpr float NetBossClientTimeoutSeconds = 150.0f;
+	constexpr float NetBossClientReadyTimeoutSeconds = 60.0f;
+	constexpr float NetBossStageAckTimeoutSeconds = 8.0f;
 	constexpr float NetBossCleanupDelaySeconds = 0.75f;
 	constexpr float NetBossShockwaveWarningSeconds = 8.0f;
-	constexpr int32 NetBossWaveOneCount = 8;
-	constexpr int32 NetBossPlayerCount = 2;
+	constexpr int32 NetBossWaveOneBaseCount = 5;
+	constexpr int32 NetBossMaxClients = 2;
+}
+
+ASRNetBossClientRelay::ASRNetBossClientRelay()
+{
+	PrimaryActorTick.bCanEverTick = false;
+	bReplicates = true;
+	bAlwaysRelevant = false;
+	bOnlyRelevantToOwner = true;
+	SetReplicates(true);
+}
+
+void ASRNetBossClientRelay::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(ASRNetBossClientRelay, ClientSlot);
+}
+
+void ASRNetBossClientRelay::Init(ASRNetBossTest* InHostTest, int32 InClientSlot)
+{
+	HostTest = InHostTest;
+	ClientSlot = InClientSlot;
+}
+
+void ASRNetBossClientRelay::ServerClientReady_Implementation()
+{
+	if (HostTest)
+	{
+		HostTest->ServerClientReady(ClientSlot);
+	}
+}
+
+void ASRNetBossClientRelay::ServerStageAcked_Implementation(int32 Stage)
+{
+	if (HostTest)
+	{
+		HostTest->ServerStageAcked(Stage, ClientSlot);
+	}
 }
 
 ASRNetBossTest::ASRNetBossTest()
@@ -38,14 +77,16 @@ ASRNetBossTest::ASRNetBossTest()
 	bReplicates = true;
 	bAlwaysRelevant = true;
 	SetReplicates(true);
+	RequiredClientCount = FParse::Param(FCommandLine::Get(), TEXT("SRNetBossTwoClientTest")) ? 2 : 1;
 }
 
 void ASRNetBossTest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-	DOREPLIFETIME(ASRNetBossTest, bClientReady);
+	DOREPLIFETIME(ASRNetBossTest, ClientReadyMask);
 	DOREPLIFETIME(ASRNetBossTest, PublishedStage);
 	DOREPLIFETIME(ASRNetBossTest, PublishedWaveEnemyCount);
+	DOREPLIFETIME(ASRNetBossTest, PublishedPlayerCount);
 	DOREPLIFETIME(ASRNetBossTest, PublishedTrooperMaxHealth);
 	DOREPLIFETIME(ASRNetBossTest, PublishedDroneMaxHealth);
 	DOREPLIFETIME(ASRNetBossTest, PublishedBossMaxHealth);
@@ -113,22 +154,82 @@ APlayerController* ASRNetBossTest::FindLocalController() const
 	return nullptr;
 }
 
-APlayerController* ASRNetBossTest::FindRemoteController() const
+int32 ASRNetBossTest::GetExpectedWaveOneCount() const
+{
+	return USRDifficultySettings::Get().GetCoopEnemyCount(NetBossWaveOneBaseCount, GetExpectedPlayerCount());
+}
+
+bool ASRNetBossTest::HasClientReady(int32 ClientIndex) const
+{
+	return ClientIndex >= 0 && ClientIndex < NetBossMaxClients && (ClientReadyMask & (1 << ClientIndex)) != 0;
+}
+
+void ASRNetBossTest::EnsureClientRelays()
 {
 	UWorld* World = GetWorld();
-	if (!World)
+	if (!World || !HasAuthority())
 	{
-		return nullptr;
+		return;
 	}
 	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 	{
 		APlayerController* PC = It->Get();
-		if (PC && !PC->IsLocalController())
+		if (!PC || PC->IsLocalController())
 		{
-			return PC;
+			continue;
+		}
+		bool bHasRelay = false;
+		for (const ASRNetBossClientRelay* Relay : ClientRelays)
+		{
+			if (IsValid(Relay) && Relay->GetOwner() == PC)
+			{
+				bHasRelay = true;
+				break;
+			}
+		}
+		if (bHasRelay || ClientRelays.Num() >= RequiredClientCount)
+		{
+			continue;
+		}
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.Owner = PC;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ASRNetBossClientRelay* Relay = World->SpawnActor<ASRNetBossClientRelay>(
+			ASRNetBossClientRelay::StaticClass(), FTransform::Identity, SpawnParams);
+		if (Relay)
+		{
+			Relay->Init(this, ClientRelays.Num());
+			Relay->ForceNetUpdate();
+			ClientRelays.Add(Relay);
 		}
 	}
-	return nullptr;
+}
+
+bool ASRNetBossTest::AreAllClientsReady() const
+{
+	return (ClientReadyMask & ((1 << RequiredClientCount) - 1)) == ((1 << RequiredClientCount) - 1);
+}
+
+bool ASRNetBossTest::AllClientsAcked(int32 Stage) const
+{
+	for (int32 ClientIndex = 0; ClientIndex < RequiredClientCount; ++ClientIndex)
+	{
+		if (ClientAckStages[ClientIndex] < Stage)
+		{
+			return false;
+		}
+	}
+	return RequiredClientCount > 0;
+}
+
+FString ASRNetBossTest::AckSummary() const
+{
+	TArray<FString> Parts;
+	for (int32 ClientIndex = 0; ClientIndex < RequiredClientCount; ++ClientIndex)
+	{
+		Parts.Add(FString::FromInt(ClientAckStages[ClientIndex]));
+	}
+	return FString::Join(Parts, TEXT("/"));
 }
 
 float ASRNetBossTest::ExpectedScaledHealth(const ASREnemyCharacter* Enemy) const
@@ -139,7 +240,7 @@ float ASRNetBossTest::ExpectedScaledHealth(const ASREnemyCharacter* Enemy) const
 	}
 	const USRDifficultySettings& Settings = USRDifficultySettings::Get();
 	const FSRDifficultyProfile Difficulty = Settings.GetProfile(Enemy->GetAppliedDifficulty());
-	const FSRCoopScalingProfile Coop = Settings.GetCoopScaling(NetBossPlayerCount);
+	const FSRCoopScalingProfile Coop = Settings.GetCoopScaling(GetExpectedPlayerCount());
 	const FSREnemyArchetypeProfile Archetype = ASREnemyCharacter::GetArchetypeProfile(Enemy->GetEnemyArchetype());
 	return FMath::Max(1.0f, FMath::RoundToFloat(Archetype.Health * FMath::Max(0.1f, Difficulty.EnemyHealthMultiplier) * Coop.HealthMultiplier));
 }
@@ -210,7 +311,7 @@ int32 ASRNetBossTest::CountSafeDrones(int32& OutTotal, int32& OutOverlap, int32&
 			continue;
 		}
 		++OutTotal;
-		if (Add->GetAppliedCoopPlayers() == NetBossPlayerCount
+		if (Add->GetAppliedCoopPlayers() == GetExpectedPlayerCount()
 			&& FMath::IsNearlyEqual(Add->GetMaxHealth(), ExpectedScaledHealth(Add), 0.01f))
 		{
 			++OutScaled;
@@ -246,25 +347,25 @@ int32 ASRNetBossTest::CountSafeDrones(int32& OutTotal, int32& OutOverlap, int32&
 	return Safe;
 }
 
-void ASRNetBossTest::ServerClientReady_Implementation()
+void ASRNetBossTest::ServerClientReady_Implementation(int32 ClientIndex)
 {
-	if (bClientReady)
+	if (ClientIndex < 0 || ClientIndex >= RequiredClientCount || HasClientReady(ClientIndex))
 	{
 		return;
 	}
-	bClientReady = true;
+	ClientReadyMask |= (1 << ClientIndex);
 	ForceNetUpdate();
-	LogStep(TEXT("client ready received"), TEXT("client observer is ready"));
+	LogStep(TEXT("client ready received"), FString::Printf(TEXT("client %d observer is ready"), ClientIndex + 1));
 }
 
-void ASRNetBossTest::ServerStageAcked_Implementation(int32 Stage)
+void ASRNetBossTest::ServerStageAcked_Implementation(int32 Stage, int32 ClientIndex)
 {
-	if (Stage <= ClientAckStage)
+	if (ClientIndex < 0 || ClientIndex >= RequiredClientCount || Stage <= ClientAckStages[ClientIndex])
 	{
 		return;
 	}
-	ClientAckStage = Stage;
-	LogStep(TEXT("client stage ack"), FString::Printf(TEXT("stage %d"), Stage));
+	ClientAckStages[ClientIndex] = Stage;
+	LogStep(TEXT("client stage ack"), FString::Printf(TEXT("client %d stage %d"), ClientIndex + 1, Stage));
 }
 
 void ASRNetBossTest::Tick(float DeltaSeconds)
@@ -287,25 +388,38 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 	ASRGameMode* GameMode = World ? Cast<ASRGameMode>(World->GetAuthGameMode()) : nullptr;
 	switch (State)
 	{
-	case 0: // Wait for both player pawns and the client's ready signal.
+	case 0: // Wait for all player pawns and the ready signal from every client.
 	{
 		APlayerController* LocalPC = FindLocalController();
-		APlayerController* RemotePC = FindRemoteController();
-		if (RemotePC && HasAuthority() && GetOwner() != RemotePC)
+		TArray<ASRMarineCharacter*> RemoteMarines;
+		if (World)
 		{
-			SetOwner(RemotePC);
-			ForceNetUpdate();
+			for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+			{
+				APlayerController* PC = It->Get();
+				if (!PC || PC->IsLocalController())
+				{
+					continue;
+				}
+				ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(PC->GetPawn());
+				if (IsValid(Marine) && Marine->IsAlive())
+				{
+					RemoteMarines.Add(Marine);
+				}
+			}
 		}
+		EnsureClientRelays();
 		HostMarine = LocalPC ? Cast<ASRMarineCharacter>(LocalPC->GetPawn()) : nullptr;
-		ClientMarine = RemotePC ? Cast<ASRMarineCharacter>(RemotePC->GetPawn()) : nullptr;
-		if (!HostMarine || !ClientMarine || !bClientReady)
+		ClientMarine = RemoteMarines.Num() > 0 ? RemoteMarines[0] : nullptr;
+		if (!HostMarine || RemoteMarines.Num() < RequiredClientCount || !AreAllClientsReady())
 		{
 			break;
 		}
 		if (!bLoggedPlayers)
 		{
 			bLoggedPlayers = true;
-			LogStep(TEXT("players ready"), FString::Printf(TEXT("hostMarine=%s clientMarine=%s"), *HostMarine->GetName(), *ClientMarine->GetName()));
+			LogStep(TEXT("players ready"), FString::Printf(TEXT("players=%d hostMarine=%s remoteMarines=%d"),
+				GetExpectedPlayerCount(), *HostMarine->GetName(), RemoteMarines.Num()));
 		}
 		State = 1;
 		StateTime = 0.0f;
@@ -326,7 +440,8 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 				WriteReport();
 				return;
 			}
-			const int32 GameModeScaled = GameMode->GetScaledEnemyCount(5);
+			const int32 ExpectedWaveCount = GetExpectedWaveOneCount();
+			const int32 GameModeScaled = GameMode->GetScaledEnemyCount(NetBossWaveOneBaseCount);
 			const int32 SpawnerScaled = Spawner->GetScaledWaveEnemyCount(0);
 			int32 WaveCount = 0;
 			int32 ScaledCount = 0;
@@ -341,7 +456,7 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 				}
 				++WaveCount;
 				const float Expected = ExpectedScaledHealth(Enemy);
-				if (Enemy->GetAppliedCoopPlayers() == NetBossPlayerCount && FMath::IsNearlyEqual(Enemy->GetMaxHealth(), Expected, 0.01f))
+				if (Enemy->GetAppliedCoopPlayers() == GetExpectedPlayerCount() && FMath::IsNearlyEqual(Enemy->GetMaxHealth(), Expected, 0.01f))
 				{
 					++ScaledCount;
 				}
@@ -354,15 +469,19 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 					DroneMax = Expected;
 				}
 			}
-			const bool bCountOk = GameModeScaled == NetBossWaveOneCount && SpawnerScaled == NetBossWaveOneCount
-				&& WaveCount == NetBossWaveOneCount && Spawner->GetRemainingEnemies() == NetBossWaveOneCount;
-			Check(bCountOk, TEXT("host 2-player co-op scaling gives wave 1 eight enemies"),
-				FString::Printf(TEXT("base 5, gameMode=%d, spawner=%d, spawned=%d, remaining=%d"),
-					GameModeScaled, SpawnerScaled, WaveCount, Spawner->GetRemainingEnemies()));
+			const bool bWaveStateOk = Spawner->GetEncounterState() == ESRAlienEncounterState::InWave
+				&& Spawner->GetCurrentWaveNumber() == 1 && Spawner->GetTotalWaves() == 3;
+			const bool bCountOk = bWaveStateOk && GameModeScaled == ExpectedWaveCount && SpawnerScaled == ExpectedWaveCount
+				&& WaveCount == ExpectedWaveCount && Spawner->GetRemainingEnemies() == ExpectedWaveCount;
+			Check(bCountOk, FString::Printf(TEXT("host %d-player co-op scaling gives wave 1 %d enemies"), GetExpectedPlayerCount(), ExpectedWaveCount),
+				FString::Printf(TEXT("state=%s wave=%d/3 base 5, expected=%d, gameMode=%d, spawner=%d, spawned=%d, remaining=%d"),
+					*UEnum::GetValueAsString(Spawner->GetEncounterState()), Spawner->GetCurrentWaveNumber(),
+					ExpectedWaveCount, GameModeScaled, SpawnerScaled, WaveCount, Spawner->GetRemainingEnemies()));
 			Check(WaveCount > 0 && ScaledCount == WaveCount && TrooperMax > 0.0f && DroneMax > 0.0f,
-				TEXT("host wave enemies use 2-player co-op health"),
+				FString::Printf(TEXT("host wave enemies use %d-player co-op health"), GetExpectedPlayerCount()),
 				FString::Printf(TEXT("scaled=%d/%d trooperMax=%.0f droneMax=%.0f"), ScaledCount, WaveCount, TrooperMax, DroneMax));
 			PublishedWaveEnemyCount = WaveCount;
+			PublishedPlayerCount = GetExpectedPlayerCount();
 			PublishedTrooperMaxHealth = TrooperMax;
 			PublishedDroneMaxHealth = DroneMax;
 			PublishedStage = 1;
@@ -372,12 +491,12 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 			LogStep(TEXT("wave 1 spawned"), FString::Printf(TEXT("count=%d scaled=%d"), WaveCount, ScaledCount));
 			break;
 		}
-		if (ClientAckStage < 1 && StateTime <= NetBossStageAckTimeoutSeconds)
+		if (!AllClientsAcked(1) && StateTime <= NetBossStageAckTimeoutSeconds)
 		{
 			break;
 		}
-		Check(ClientAckStage >= 1, TEXT("client observes the 2-player scaled encounter wave"),
-			FString::Printf(TEXT("ack=%d waited=%.2fs"), ClientAckStage, StateTime));
+		Check(AllClientsAcked(1), FString::Printf(TEXT("clients observe the %d-player scaled encounter wave"), GetExpectedPlayerCount()),
+			FString::Printf(TEXT("acks=%s waited=%.2fs"), *AckSummary(), StateTime));
 		// Remove the wave before the boss stage so the Drone count is only boss adds.
 		int32 Removed = 0;
 		for (TActorIterator<ASREnemyCharacter> It(World); It; ++It)
@@ -422,9 +541,9 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 			PublishedBossMaxHealth = ExpectedBossMax;
 			const bool bPhase1Ok = Boss->GetEnemyArchetype() == ESREnemyArchetype::AlienBoss
 				&& Boss->GetBossPhase() == ESRBossPhase::Phase1
-				&& Boss->GetAppliedCoopPlayers() == NetBossPlayerCount
+				&& Boss->GetAppliedCoopPlayers() == GetExpectedPlayerCount()
 				&& FMath::IsNearlyEqual(Boss->GetMaxHealth(), ExpectedBossMax, 0.01f);
-			Check(bPhase1Ok, TEXT("host boss spawns in Phase1 with 2-player co-op health"),
+			Check(bPhase1Ok, FString::Printf(TEXT("host boss spawns in Phase1 with %d-player co-op health"), GetExpectedPlayerCount()),
 				FString::Printf(TEXT("archetype=%d phase=%s players=%d maxHealth=%.0f expected=%.0f"),
 					static_cast<int32>(Boss->GetEnemyArchetype()), *UEnum::GetValueAsString(Boss->GetBossPhase()),
 					Boss->GetAppliedCoopPlayers(), Boss->GetMaxHealth(), ExpectedBossMax));
@@ -444,12 +563,12 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 				*Boss->GetName(), *Boss->GetActorLocation().ToCompactString(), Boss->GetMaxHealth()));
 			break;
 		}
-		if (ClientAckStage < 2 && StateTime <= NetBossStageAckTimeoutSeconds)
+		if (!AllClientsAcked(2) && StateTime <= NetBossStageAckTimeoutSeconds)
 		{
 			break;
 		}
-		Check(ClientAckStage >= 2, TEXT("client observes the 2-player scaled boss in Phase1"),
-			FString::Printf(TEXT("ack=%d waited=%.2fs"), ClientAckStage, StateTime));
+		Check(AllClientsAcked(2), FString::Printf(TEXT("clients observe the %d-player scaled boss in Phase1"), GetExpectedPlayerCount()),
+			FString::Printf(TEXT("acks=%s waited=%.2fs"), *AckSummary(), StateTime));
 		State = 3;
 		StateTime = 0.0f;
 		break;
@@ -475,7 +594,7 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 			const int32 Safe = CountSafeDrones(Total, Overlap, Path, Scaled);
 			Check(bPhase2 && Boss->GetBossPhaseTransitionCount() == 1 && AddsAfterP2 == 2
 				&& Total == AddsAfterP2 && Safe == AddsAfterP2 && Scaled == AddsAfterP2,
-				TEXT("host boss Phase2 spawns two safe Drone adds with 2-player health"),
+				FString::Printf(TEXT("host boss Phase2 spawns two safe Drone adds with %d-player health"), GetExpectedPlayerCount()),
 				FString::Printf(TEXT("phase=%s transitions=%d adds=%d safe=%d/%d scaled=%d/%d overlap=%d path=%d"),
 					*UEnum::GetValueAsString(Boss->GetBossPhase()), Boss->GetBossPhaseTransitionCount(),
 					AddsAfterP2, Safe, Total, Scaled, Total, Overlap, Path));
@@ -486,12 +605,12 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 				*UEnum::GetValueAsString(Boss->GetBossPhase()), AddsAfterP2, Safe, Scaled));
 			break;
 		}
-		if (ClientAckStage < 3 && StateTime <= NetBossStageAckTimeoutSeconds)
+		if (!AllClientsAcked(3) && StateTime <= NetBossStageAckTimeoutSeconds)
 		{
 			break;
 		}
-		Check(ClientAckStage >= 3, TEXT("client observes boss Phase2 and its two Drone adds"),
-			FString::Printf(TEXT("ack=%d waited=%.2fs"), ClientAckStage, StateTime));
+		Check(AllClientsAcked(3), TEXT("clients observe boss Phase2 and its two Drone adds"),
+			FString::Printf(TEXT("acks=%s waited=%.2fs"), *AckSummary(), StateTime));
 		State = 4;
 		StateTime = 0.0f;
 		break;
@@ -518,14 +637,14 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 			LogStep(TEXT("shockwave warning"), FString::Printf(TEXT("remaining=%.2fs"), Boss->GetBossShockwaveWarningRemaining()));
 			break;
 		}
-		if (ClientAckStage < 4 && StateTime <= NetBossStageAckTimeoutSeconds)
+		if (!AllClientsAcked(4) && StateTime <= NetBossStageAckTimeoutSeconds)
 		{
 			break;
 		}
-		Check(ClientAckStage >= 4 && Boss->IsBossShockwaveWarningActive(),
-			TEXT("client observes the Shockwave warning cue before impact"),
-			FString::Printf(TEXT("ack=%d active=%d remaining=%.2fs waited=%.2fs"),
-				ClientAckStage, Boss->IsBossShockwaveWarningActive() ? 1 : 0, Boss->GetBossShockwaveWarningRemaining(), StateTime));
+		Check(AllClientsAcked(4) && Boss->IsBossShockwaveWarningActive(),
+			TEXT("clients observe the Shockwave warning cue before impact"),
+			FString::Printf(TEXT("acks=%s active=%d remaining=%.2fs waited=%.2fs"),
+				*AckSummary(), Boss->IsBossShockwaveWarningActive() ? 1 : 0, Boss->GetBossShockwaveWarningRemaining(), StateTime));
 		const bool bResolved = Boss->CompleteBossShockwaveWarning();
 		Check(bResolved && !Boss->IsBossShockwaveWarningActive() && Boss->GetActiveBossAbility() == ESRBossAbility::None,
 			TEXT("host Shockwave warning resolves when it is completed"),
@@ -563,12 +682,12 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 			LogStep(TEXT("deploy drones"), FString::Printf(TEXT("adds=%d safe=%d scaled=%d"), AddsAfter, Safe, Scaled));
 			break;
 		}
-		if (ClientAckStage < 5 && StateTime <= NetBossStageAckTimeoutSeconds)
+		if (!AllClientsAcked(5) && StateTime <= NetBossStageAckTimeoutSeconds)
 		{
 			break;
 		}
-		Check(ClientAckStage >= 5, TEXT("client observes the Shockwave end and four Drone adds"),
-			FString::Printf(TEXT("ack=%d waited=%.2fs"), ClientAckStage, StateTime));
+		Check(AllClientsAcked(5), TEXT("clients observe the Shockwave end and four Drone adds"),
+			FString::Printf(TEXT("acks=%s waited=%.2fs"), *AckSummary(), StateTime));
 		State = 6;
 		StateTime = 0.0f;
 		break;
@@ -610,12 +729,12 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 				*UEnum::GetValueAsString(Boss->GetBossPhase()), AddsAfterP3, Safe, VolleyRemaining));
 			break;
 		}
-		if (ClientAckStage < 6 && StateTime <= NetBossStageAckTimeoutSeconds)
+		if (!AllClientsAcked(6) && StateTime <= NetBossStageAckTimeoutSeconds)
 		{
 			break;
 		}
-		Check(ClientAckStage >= 6, TEXT("client observes boss Phase3 and its seven Drone adds"),
-			FString::Printf(TEXT("ack=%d waited=%.2fs"), ClientAckStage, StateTime));
+		Check(AllClientsAcked(6), TEXT("clients observe boss Phase3 and its seven Drone adds"),
+			FString::Printf(TEXT("acks=%s waited=%.2fs"), *AckSummary(), StateTime));
 		State = 7;
 		StateTime = 0.0f;
 		break;
@@ -643,12 +762,12 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 			LogStep(TEXT("boss killed"), FString::Printf(TEXT("addsAlive=%d"), AddsAfterDeath));
 			break;
 		}
-		if (ClientAckStage < 7 && StateTime <= NetBossStageAckTimeoutSeconds)
+		if (!AllClientsAcked(7) && StateTime <= NetBossStageAckTimeoutSeconds)
 		{
 			break;
 		}
-		Check(ClientAckStage >= 7, TEXT("client observes boss death and cleared Drone adds"),
-			FString::Printf(TEXT("ack=%d waited=%.2fs"), ClientAckStage, StateTime));
+		Check(AllClientsAcked(7), TEXT("clients observe boss death and cleared Drone adds"),
+			FString::Printf(TEXT("acks=%s waited=%.2fs"), *AckSummary(), StateTime));
 		State = 8;
 		StateTime = 0.0f;
 		break;
@@ -670,6 +789,9 @@ ASRNetBossObserver::ASRNetBossObserver()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.TickInterval = 0.0f;
+	FParse::Value(FCommandLine::Get(), TEXT("SRNetBossClientId="), ClientId);
+	ClientId = FMath::Max(0, ClientId);
+	ClientSlot = 0;
 }
 
 void ASRNetBossObserver::LogStep(const FString& Step, const FString& Detail)
@@ -712,7 +834,10 @@ void ASRNetBossObserver::Finish()
 		Failures == 0 ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
 	Lines.Add(Summary);
 	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[NetBossObserve] %s"), *Summary);
-	const FString Path = FPaths::ProjectSavedDir() / TEXT("NetBossClientReport.txt");
+	const FString ReportName = ClientId > 0
+		? FString::Printf(TEXT("NetBossClient%dReport.txt"), ClientId)
+		: FString(TEXT("NetBossClientReport.txt"));
+	const FString Path = FPaths::ProjectSavedDir() / ReportName;
 	FFileHelper::SaveStringToFile(FString::Join(Lines, TEXT("\n")) + TEXT("\n"), *Path);
 	if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
 	{
@@ -725,11 +850,11 @@ void ASRNetBossObserver::AckStage(int32 Stage)
 	AckedStage = Stage;
 	PendingStage = 0;
 	PendingTime = 0.0f;
-	if (HostTest)
+	if (Relay)
 	{
-		HostTest->ServerStageAcked(Stage);
+		Relay->ServerStageAcked(Stage);
 	}
-	LogStep(TEXT("stage acked"), FString::Printf(TEXT("stage %d"), Stage));
+	LogStep(TEXT("stage acked"), FString::Printf(TEXT("client %d stage %d"), ClientId > 0 ? ClientId : ClientSlot + 1, Stage));
 }
 
 ASREnemyCharacter* ASRNetBossObserver::FindBoss()
@@ -805,31 +930,53 @@ void ASRNetBossObserver::Tick(float DeltaSeconds)
 		return;
 	}
 
-	if (!bSentReady)
+	APlayerController* LocalPC = UGameplayStatics::GetPlayerController(this, 0);
+	if (!LocalPC || !LocalPC->GetNetConnection())
 	{
-		APlayerController* LocalPC = UGameplayStatics::GetPlayerController(this, 0);
-		if (!LocalPC || !HostTest->GetNetConnection())
+		if (TotalTime > NetBossClientReadyTimeoutSeconds)
 		{
-			ReadyWaitTime += DeltaSeconds;
-			if (ReadyWaitTime > NetBossClientReadyTimeoutSeconds)
+			Check(false, TEXT("client is connected before the boss test starts"), TEXT("no local controller or net connection"));
+			Finish();
+		}
+		return;
+	}
+	if (!Relay)
+	{
+		for (TActorIterator<ASRNetBossClientRelay> It(GetWorld()); It; ++It)
+		{
+			if (It->GetOwner() == LocalPC)
 			{
-				Check(false, TEXT("client is connected before the boss test starts"), TEXT("no local controller or net connection"));
+				Relay = *It;
+				ClientSlot = Relay->GetClientSlot();
+				break;
+			}
+		}
+		if (!Relay)
+		{
+			if (TotalTime > NetBossClientReadyTimeoutSeconds)
+			{
+				Check(false, TEXT("client receives its relay actor"), TEXT("no owned relay actor"));
 				Finish();
 			}
 			return;
 		}
+	}
+
+	if (!bSentReady)
+	{
 		bSentReady = true;
-		LogStep(TEXT("client ready"), FString::Printf(TEXT("controller=%s hostTest=%s"), *LocalPC->GetName(), *HostTest->GetName()));
+		LogStep(TEXT("client ready"), FString::Printf(TEXT("controller=%s hostTest=%s clientId=%d slot=%d"),
+			*LocalPC->GetName(), *HostTest->GetName(), ClientId, ClientSlot));
 		return;
 	}
 
-	if (!HostTest->HasClientReady())
+	if (!HostTest->HasClientReady(ClientSlot))
 	{
 		ReadySendRetryTime -= DeltaSeconds;
-		if (ReadySendRetryTime <= 0.0f && HostTest->GetNetConnection())
+		if (ReadySendRetryTime <= 0.0f)
 		{
 			ReadySendRetryTime = 0.5f;
-			HostTest->ServerClientReady();
+			Relay->ServerClientReady();
 			LogStep(TEXT("client ready sent"), TEXT("waiting for host confirmation"));
 		}
 		return;
@@ -860,6 +1007,7 @@ void ASRNetBossObserver::Tick(float DeltaSeconds)
 		{
 		case 1: // Scaled first encounter wave.
 		{
+			const int32 PlayerCount = HostTest->GetPublishedPlayerCount();
 			const int32 ExpectedCount = HostTest->GetPublishedWaveEnemyCount();
 			const float TrooperMax = HostTest->GetPublishedTrooperMaxHealth();
 			const float DroneMax = HostTest->GetPublishedDroneMaxHealth();
@@ -884,16 +1032,35 @@ void ASRNetBossObserver::Tick(float DeltaSeconds)
 					}
 				}
 			}
-			const bool bCountOk = ExpectedCount == NetBossWaveOneCount && Count == ExpectedCount;
+			const ASRAlienWaveSpawner* Spawner = nullptr;
+			if (UWorld* World = GetWorld())
+			{
+				for (TActorIterator<ASRAlienWaveSpawner> It(World); It; ++It)
+				{
+					Spawner = *It;
+					break;
+				}
+			}
+			const bool bCountOk = PlayerCount > 0
+				&& ExpectedCount == USRDifficultySettings::Get().GetCoopEnemyCount(NetBossWaveOneBaseCount, PlayerCount)
+				&& Count == ExpectedCount;
 			const bool bScaledOk = Count > 0 && Scaled == Count;
-			if (!(bCountOk && bScaledOk) && PendingTime < NetBossStageAckTimeoutSeconds)
+			const bool bStateOk = Spawner && Spawner->GetEncounterState() == ESRAlienEncounterState::InWave
+				&& Spawner->GetCurrentWaveNumber() == 1 && Spawner->GetTotalWaves() == 3
+				&& Spawner->GetRemainingEnemies() == ExpectedCount;
+			if (!(bCountOk && bScaledOk && bStateOk) && PendingTime < NetBossStageAckTimeoutSeconds)
 			{
 				break;
 			}
-			Check(bCountOk, TEXT("client sees the 2-player scaled wave enemy count"),
+			Check(bCountOk, FString::Printf(TEXT("client sees the %d-player scaled wave enemy count"), PlayerCount),
 				FString::Printf(TEXT("count=%d expected=%d"), Count, ExpectedCount));
-			Check(bScaledOk, TEXT("client sees 2-player scaled health on wave enemies"),
+			Check(bScaledOk, FString::Printf(TEXT("client sees %d-player scaled health on wave enemies"), PlayerCount),
 				FString::Printf(TEXT("scaled=%d/%d trooperMax=%.0f droneMax=%.0f"), Scaled, Count, TrooperMax, DroneMax));
+			Check(bStateOk, TEXT("client sees the replicated encounter wave state"),
+				FString::Printf(TEXT("seen=%d state=%s wave=%d/%d remaining=%d expected=%d"),
+					Spawner ? 1 : 0, Spawner ? *UEnum::GetValueAsString(Spawner->GetEncounterState()) : TEXT("none"),
+					Spawner ? Spawner->GetCurrentWaveNumber() : 0, Spawner ? Spawner->GetTotalWaves() : 0,
+					Spawner ? Spawner->GetRemainingEnemies() : 0, ExpectedCount));
 			AckStage(1);
 			break;
 		}
@@ -908,7 +1075,7 @@ void ASRNetBossObserver::Tick(float DeltaSeconds)
 			{
 				break;
 			}
-			Check(bReady, TEXT("client sees the 2-player scaled AlienBoss in Phase1"),
+			Check(bReady, FString::Printf(TEXT("client sees the %d-player scaled AlienBoss in Phase1"), HostTest->GetPublishedPlayerCount()),
 				FString::Printf(TEXT("seen=%d alive=%d phase=%s maxHealth=%.0f expected=%.0f"),
 					Boss ? 1 : 0, Boss && Boss->IsAlive() ? 1 : 0,
 					Boss ? *UEnum::GetValueAsString(Boss->GetBossPhase()) : TEXT("none"),
@@ -930,7 +1097,7 @@ void ASRNetBossObserver::Tick(float DeltaSeconds)
 			}
 			Check(bPhaseOk, TEXT("client sees the boss change to Phase2"),
 				FString::Printf(TEXT("phase=%s"), Boss ? *UEnum::GetValueAsString(Boss->GetBossPhase()) : TEXT("none")));
-			Check(bDrones, TEXT("client sees the two Phase2 Drone adds with 2-player health"),
+			Check(bDrones, FString::Printf(TEXT("client sees the two Phase2 Drone adds with %d-player health"), HostTest->GetPublishedPlayerCount()),
 				FString::Printf(TEXT("alive=%d scaled=%d/%d total=%d droneMax=%.0f"),
 					Alive, Scaled, Alive, Total, HostTest->GetPublishedDroneMaxHealth()));
 			AckStage(3);

@@ -2175,6 +2175,17 @@ Robot Alien encounter and wave spawner added on 12-30:
   The self-test adds a 90 cm cover case and checks the Marine behind it takes no damage.
   The self-test now has 76 checks; last run build **Succeeded**,
   `Scripts/run_utility_selftest.ps1` **PASS (76 checks, 0 failed)**.
+- Two-client boss and encounter test added on 12-31: `Scripts/run_net_boss_two_client_test.ps1`
+  starts one host with `-SRNetBossTest -SRNetBossTwoClientTest` and two clients with
+  `-SRNetBossObserver -SRNetBossClientId=1/2`. Each client gets a small relay actor owned by its
+  player controller, so both clients can send ready and stage acks. The host checks that wave 1
+  scales to 10 enemies with 3-player health (Trooper 200, Drone 110), and that the replicated
+  encounter state (wave 1 of 3, InWave, remaining count), boss Phase1 to Phase3 transitions,
+  3-player boss and Drone health, Shockwave warning, DeployDrones adds, Phase3 Volley, safe add
+  spots, and boss-death cleanup match on all copies. `ASRAlienWaveSpawner` is now always relevant
+  so its replicated wave state reaches clients. Last run: host **PASS (17 checks, 0 failed)**,
+  client 1 **PASS (13 checks, 0 failed)**, client 2 **PASS (13 checks, 0 failed)**. The
+  one-client `Scripts/run_net_boss_test.ps1` still passes host **17/17** and client **13/13**.
 
 ### Derelict grime, blood splats and interior props (done)
 

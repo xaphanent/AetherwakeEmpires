@@ -13,6 +13,7 @@ ASRAlienWaveSpawner::ASRAlienWaveSpawner()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	bReplicates = true;
+	bAlwaysRelevant = true;
 	Waves = MakeDefaultWaves();
 }
 
