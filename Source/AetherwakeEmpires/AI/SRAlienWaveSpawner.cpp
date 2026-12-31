@@ -149,7 +149,8 @@ TArray<ASRMarineCharacter*> ASRAlienWaveSpawner::GetLivingMarines(ASRMarineChara
 			}
 		}
 	}
-	if (Marines.Num() == 0 && IsValid(Fallback) && Fallback->IsAlive())
+	if (Marines.Num() == 0 && IsValid(Fallback) && Fallback->IsAlive()
+		&& IsValid(Cast<APlayerController>(Fallback->GetController())))
 	{
 		Marines.Add(Fallback);
 	}
@@ -173,9 +174,11 @@ bool ASRAlienWaveSpawner::HasLivingMarines() const
 	}
 	if (const UWorld* World = GetWorld())
 	{
-		for (TActorIterator<ASRMarineCharacter> It(World); It; ++It)
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 		{
-			if (IsValid(*It) && It->IsAlive())
+			APlayerController* PC = It->Get();
+			ASRMarineCharacter* Marine = PC ? Cast<ASRMarineCharacter>(PC->GetPawn()) : nullptr;
+			if (IsValid(Marine) && Marine->IsAlive())
 			{
 				return true;
 			}

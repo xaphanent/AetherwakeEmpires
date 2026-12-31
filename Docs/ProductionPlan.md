@@ -2211,8 +2211,8 @@ Robot Alien encounter and wave spawner added on 12-30:
   remembered boss gets a lower ability cooldown and better accuracy, plus higher damage, move
   speed, and attack radius when players used close or cover tactics. The self-test adds checks
   for the different attack sets, a saved and reloaded close-range defeat, and the next MiniBoss
-  adapting its stats; it now has **92 checks**. Last run: build **Succeeded**,
-  `Scripts/run_utility_selftest.ps1` **PASS (92 checks, 0 failed)**. A join during the boss wave
+  adapting its stats; it now has **97 checks**. Last run: build **Succeeded**,
+  `Scripts/run_utility_selftest.ps1` **PASS (97 checks, 0 failed)**. A join during the boss wave
   keeps the boss phase and fraction, the living enemy count, scaled health, and dead escorts.
   A join then leave during a Phase2 boss fight, driven through `ASRGameMode::RefreshEnemyCoopScaling`
   with the new `SetPlayerCountOverrideForTest` hook, scales health up and back down with the
@@ -2257,8 +2257,14 @@ Robot Alien encounter and wave spawner added on 12-30:
   enters `Defeated`, stops being active, keeps the remaining enemy count and boss fraction as
   a snapshot, logs the defeat, and grants no clear reward. All `[AlienEncounter]` progress messages and the
   `[Mission]` clear message now use normal `Log` level. The self-test adds a defeat check with
-  a test hook that treats Marines as dead. Last run: build **Succeeded**,
-  `Scripts/run_utility_selftest.ps1` **PASS (92 checks, 0 failed)**.
+  a test hook that treats Marines as dead.
+- Encounter join, leave and failure checks added on 12-31: `ASRAlienWaveSpawner` now counts only
+  living Marine pawns controlled by a connected PlayerController, so an unpossessed pawn left
+  after a host leaves cannot keep an encounter active. The self-test adds focused checks for a
+  late join, reconnect, and host leave during an active normal wave (remaining count, scaled
+  health, kept health fraction, dead enemies staying dead), defeat when no controlled Marine
+  remains, and defeat during the Phase2 boss wave without a clear reward. Last run: build
+  **Succeeded**, `Scripts/run_utility_selftest.ps1` **PASS (97 checks, 0 failed)**.
 
 ### Derelict grime, blood splats and interior props (done)
 
@@ -2579,7 +2585,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File Scripts/verify_clean_che
 ```
 
 The script creates a temporary tracked-only worktree at `HEAD`, builds it, and runs the
-Utility Intelligence self-test (92 checks, including enemy archetype stats, co-op health
+Utility Intelligence self-test (97 checks, including enemy archetype stats, co-op health
 and count scaling, boss phases and abilities, distinct MiniBoss Acid Pool and Boss Shockwave
 attack sets, saved boss memory and adaptation, low-cover Shockwave, the join during a boss
 wave check, and the 4-player wave

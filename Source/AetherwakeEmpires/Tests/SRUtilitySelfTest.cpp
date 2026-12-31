@@ -1256,6 +1256,145 @@ void ASRUtilitySelfTest::RunChecks()
 					Check(false, TEXT("alien wave spawner scales spawned enemies for 4 players"), TEXT("spawner spawn failed"));
 				}
 
+				// Focused late join, reconnect and host leave checks on an active normal wave.
+				ASRAlienWaveSpawner* FlowEncounter = EncounterWorld->SpawnActor<ASRAlienWaveSpawner>(
+					ASRAlienWaveSpawner::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, EncounterSpawnParams);
+				if (FlowEncounter)
+				{
+					FlowEncounter->InterWaveDelay = 0.0f;
+					FlowEncounter->FirstAttackDelay = 10.0f;
+					FlowEncounter->SetPlayerCountOverrideForTest(1);
+					const bool bFlowStarted = FlowEncounter->StartEncounter(EncounterMarine);
+					TArray<ASREnemyCharacter*> FlowEnemies;
+					for (TActorIterator<ASREnemyCharacter> It(EncounterWorld); It; ++It)
+					{
+						if (IsValid(*It) && It->GetEncounterSpawner() == FlowEncounter)
+						{
+							FlowEnemies.Add(*It);
+						}
+					}
+					auto CountFlowLiving = [FlowEncounter, EncounterWorld]()
+					{
+						int32 Living = 0;
+						for (TActorIterator<ASREnemyCharacter> It(EncounterWorld); It; ++It)
+						{
+							if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == FlowEncounter)
+							{
+								++Living;
+							}
+						}
+						return Living;
+					};
+					ASREnemyCharacter* FlowWounded = FlowEnemies.Num() > 0 ? FlowEnemies[0] : nullptr;
+					ASREnemyCharacter* FlowDead = FlowEnemies.Num() > 1 ? FlowEnemies[1] : nullptr;
+					if (FlowWounded)
+					{
+						const float Armor = FMath::Max(0.05f, 1.0f - FlowWounded->GetArmorDamageResistance());
+						FlowWounded->TakeDamage((FlowWounded->GetMaxHealth() * 0.40f) / Armor, FDamageEvent(), nullptr, nullptr);
+					}
+					if (FlowDead)
+					{
+						FlowDead->TakeDamage(FlowDead->GetMaxHealth() * 20.0f + 1000.0f, FDamageEvent(), nullptr, nullptr);
+					}
+					FlowEncounter->Tick(0.0f);
+					const int32 FlowLivingBefore = CountFlowLiving();
+					const float WoundedMaxBefore = FlowWounded ? FlowWounded->GetMaxHealth() : 0.0f;
+					const float WoundedFraction = FlowWounded && WoundedMaxBefore > 0.0f
+						? FlowWounded->GetHealth() / WoundedMaxBefore : 0.0f;
+					const float DeadMaxBefore = FlowDead ? FlowDead->GetMaxHealth() : 0.0f;
+					const float FlowHealthRatio = USRDifficultySettings::Get().GetCoopScaling(2).HealthMultiplier
+						/ FMath::Max(0.01f, USRDifficultySettings::Get().GetCoopScaling(1).HealthMultiplier);
+					auto FlowWaveOk = [&](int32 ExpectedLiving, float HealthScale, int32 ExpectedPlayers)
+					{
+						return FlowEncounter->IsEncounterActive() && !FlowEncounter->IsEncounterDefeated()
+							&& FlowEncounter->GetEncounterState() == ESRAlienEncounterState::InWave
+							&& ExpectedLiving > 0 && CountFlowLiving() == ExpectedLiving
+							&& FlowEncounter->GetRemainingEnemies() == ExpectedLiving
+							&& FlowWounded && FlowWounded->IsAlive()
+							&& FlowWounded->GetAppliedCoopPlayers() == ExpectedPlayers
+							&& FMath::IsNearlyEqual(FlowWounded->GetMaxHealth(), WoundedMaxBefore * HealthScale, 2.0f)
+							&& FlowWounded->GetMaxHealth() > 0.0f
+							&& FMath::IsNearlyEqual(FlowWounded->GetHealth() / FlowWounded->GetMaxHealth(), WoundedFraction, 0.01f)
+							&& FlowDead && !FlowDead->IsAlive() && FlowDead->GetHealth() <= 0.0f
+							&& FlowDead->GetAppliedCoopPlayers() == ExpectedPlayers
+							&& FMath::IsNearlyEqual(FlowDead->GetMaxHealth(), DeadMaxBefore * HealthScale, 2.0f);
+					};
+
+					FlowEncounter->SetPlayerCountOverrideForTest(2);
+					EncounterGameMode->SetPlayerCountOverrideForTest(2);
+					EncounterGameMode->RefreshEnemyCoopScaling();
+					FlowEncounter->Tick(0.0f);
+					const bool bLateJoinWaveOk = FlowWaveOk(FlowLivingBefore, FlowHealthRatio, 2);
+					Check(bFlowStarted && bLateJoinWaveOk,
+						TEXT("a late join during an active wave keeps count, health and dead enemies"),
+						FString::Printf(TEXT("started=%d living=%d remaining=%d wounded max=%.0f expected=%.0f fraction=%.3f dead alive=%d max=%.0f coop=%d"),
+							bFlowStarted ? 1 : 0, CountFlowLiving(), FlowEncounter->GetRemainingEnemies(),
+							FlowWounded ? FlowWounded->GetMaxHealth() : 0.0f, WoundedMaxBefore * FlowHealthRatio, WoundedFraction,
+							FlowDead && FlowDead->IsAlive() ? 1 : 0, FlowDead ? FlowDead->GetMaxHealth() : 0.0f,
+							FlowDead ? FlowDead->GetAppliedCoopPlayers() : -1));
+
+					FlowEncounter->SetPlayerCountOverrideForTest(1);
+					EncounterGameMode->SetPlayerCountOverrideForTest(1);
+					EncounterGameMode->RefreshEnemyCoopScaling();
+					FlowEncounter->Tick(0.0f);
+					const bool bHostLeaveWaveOk = FlowWaveOk(FlowLivingBefore, 1.0f, 1);
+					Check(bHostLeaveWaveOk,
+						TEXT("host leaving an active wave keeps it active for the remaining Marine"),
+						FString::Printf(TEXT("state=%s living=%d remaining=%d wounded max=%.0f expected=%.0f dead alive=%d max=%.0f coop=%d"),
+							*UEnum::GetValueAsString(FlowEncounter->GetEncounterState()), CountFlowLiving(),
+							FlowEncounter->GetRemainingEnemies(), FlowWounded ? FlowWounded->GetMaxHealth() : 0.0f,
+							WoundedMaxBefore, FlowDead && FlowDead->IsAlive() ? 1 : 0, FlowDead ? FlowDead->GetMaxHealth() : 0.0f,
+							FlowDead ? FlowDead->GetAppliedCoopPlayers() : -1));
+
+					FlowEncounter->SetPlayerCountOverrideForTest(2);
+					EncounterGameMode->SetPlayerCountOverrideForTest(2);
+					EncounterGameMode->RefreshEnemyCoopScaling();
+					FlowEncounter->Tick(0.0f);
+					const bool bReconnectWaveOk = FlowWaveOk(FlowLivingBefore, FlowHealthRatio, 2);
+					Check(bReconnectWaveOk,
+						TEXT("a reconnect during an active wave keeps enemy count, health and dead enemies"),
+						FString::Printf(TEXT("state=%s living=%d remaining=%d wounded max=%.0f expected=%.0f fraction=%.3f dead alive=%d max=%.0f coop=%d"),
+							*UEnum::GetValueAsString(FlowEncounter->GetEncounterState()), CountFlowLiving(),
+							FlowEncounter->GetRemainingEnemies(), FlowWounded ? FlowWounded->GetMaxHealth() : 0.0f,
+							WoundedMaxBefore * FlowHealthRatio, WoundedFraction,
+							FlowDead && FlowDead->IsAlive() ? 1 : 0, FlowDead ? FlowDead->GetMaxHealth() : 0.0f,
+							FlowDead ? FlowDead->GetAppliedCoopPlayers() : -1));
+
+					const int32 FlowRemainingBeforeDefeat = FlowEncounter->GetRemainingEnemies();
+					bool bUnpossessed = false;
+					if (EncounterPC && EncounterMarine)
+					{
+						EncounterPC->UnPossess();
+						bUnpossessed = EncounterPC->GetPawn() == nullptr;
+					}
+					FlowEncounter->Tick(0.0f);
+					const bool bNoMarineDefeatOk = bUnpossessed && FlowEncounter->IsEncounterDefeated()
+						&& FlowEncounter->GetEncounterState() == ESRAlienEncounterState::Defeated
+						&& !FlowEncounter->IsEncounterActive()
+						&& FlowEncounter->GetRemainingEnemies() == FlowRemainingBeforeDefeat;
+					if (EncounterPC && EncounterMarine)
+					{
+						EncounterPC->Possess(EncounterMarine);
+					}
+					Check(bNoMarineDefeatOk,
+						TEXT("an active wave is defeated when no controlled Marine remains"),
+						FString::Printf(TEXT("unpossessed=%d state=%s defeated=%d active=%d remaining=%d before=%d"),
+							bUnpossessed ? 1 : 0, *UEnum::GetValueAsString(FlowEncounter->GetEncounterState()),
+							FlowEncounter->IsEncounterDefeated() ? 1 : 0, FlowEncounter->IsEncounterActive() ? 1 : 0,
+							FlowEncounter->GetRemainingEnemies(), FlowRemainingBeforeDefeat));
+
+					for (ASREnemyCharacter* Spawned : FlowEnemies)
+					{
+						if (IsValid(Spawned)) { Spawned->Destroy(); }
+					}
+					EncounterGameMode->SetPlayerCountOverrideForTest(0);
+					FlowEncounter->Destroy();
+				}
+				else
+				{
+					Check(false, TEXT("a late join during an active wave keeps count, health and dead enemies"), TEXT("spawner spawn failed"));
+				}
+
 				// Defeat: when all Marines die during an active wave, the encounter enters a clear
 				// defeat state, stops being active, and grants no clear reward.
 				ASRAlienWaveSpawner* DefeatEncounter = EncounterWorld->SpawnActor<ASRAlienWaveSpawner>(
@@ -1559,6 +1698,31 @@ void ASRUtilitySelfTest::RunChecks()
 							EncounterLivingBeforeJoin, JoinEncounter->GetRemainingEnemies(),
 							DeadJoinEscort->IsAlive() ? 1 : 0, DeadJoinEscort->GetHealth(), DeadJoinEscort->GetMaxHealth(),
 							DeadMaxBeforeJoin * DistanceHealthRatio));
+
+					// All Marines die during the boss phase: failure state, no clear reward.
+					const int32 JoinClearedBeforeDefeat = JoinGameMode->GetClearedEncounterCount();
+					const int32 JoinRemainingBeforeDefeat = JoinEncounter->GetRemainingEnemies();
+					const float JoinBossFractionBeforeDefeat = JoinEncounter->GetBossHealthFraction();
+					const bool bJoinBossAliveBeforeDefeat = JoinBoss->IsAlive();
+					JoinEncounter->SetNoLivingMarinesForTest(true);
+					JoinEncounter->Tick(0.0f);
+					JoinEncounter->Tick(0.0f);
+					const bool bBossDefeatOk = JoinEncounter->IsEncounterDefeated()
+						&& JoinEncounter->GetEncounterState() == ESRAlienEncounterState::Defeated
+						&& !JoinEncounter->IsEncounterActive() && !JoinEncounter->IsBossActive()
+						&& JoinEncounter->GetRemainingEnemies() == JoinRemainingBeforeDefeat
+						&& FMath::IsNearlyEqual(JoinEncounter->GetBossHealthFraction(), JoinBossFractionBeforeDefeat, 0.001f)
+						&& JoinBoss->IsAlive() == bJoinBossAliveBeforeDefeat
+						&& JoinGameMode->GetClearedEncounterCount() == JoinClearedBeforeDefeat;
+					JoinEncounter->SetNoLivingMarinesForTest(false);
+					Check(bBossDefeatOk,
+						TEXT("all Marines dying during a boss phase sets the encounter defeat state"),
+						FString::Printf(TEXT("state=%s defeated=%d active=%d bossActive=%d remaining=%d before=%d bossFraction=%.3f before=%.3f clearedUnchanged=%d"),
+							*UEnum::GetValueAsString(JoinEncounter->GetEncounterState()),
+							JoinEncounter->IsEncounterDefeated() ? 1 : 0, JoinEncounter->IsEncounterActive() ? 1 : 0,
+							JoinEncounter->IsBossActive() ? 1 : 0, JoinEncounter->GetRemainingEnemies(), JoinRemainingBeforeDefeat,
+							JoinEncounter->GetBossHealthFraction(), JoinBossFractionBeforeDefeat,
+							JoinGameMode->GetClearedEncounterCount() == JoinClearedBeforeDefeat ? 1 : 0));
 				}
 				else
 				{

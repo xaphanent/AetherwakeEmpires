@@ -79,7 +79,6 @@ protected:
 	void LogStep(const FString& Step, const FString& Detail);
 	void WriteReport();
 	APlayerController* FindLocalController() const;
-	int32 GetRequiredClientCount() const { return RequiredClientCount; }
 	int32 GetExpectedPlayerCount() const { return RequiredClientCount + 1; }
 	int32 GetExpectedWaveOneCount() const;
 	void EnsureClientRelays();
@@ -94,9 +93,6 @@ protected:
 
 	UPROPERTY()
 	TObjectPtr<ASRMarineCharacter> HostMarine;
-
-	UPROPERTY()
-	TObjectPtr<ASRMarineCharacter> ClientMarine;
 
 	UPROPERTY()
 	TObjectPtr<ASRAlienWaveSpawner> Spawner;

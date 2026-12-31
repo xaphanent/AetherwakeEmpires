@@ -410,7 +410,6 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 		}
 		EnsureClientRelays();
 		HostMarine = LocalPC ? Cast<ASRMarineCharacter>(LocalPC->GetPawn()) : nullptr;
-		ClientMarine = RemoteMarines.Num() > 0 ? RemoteMarines[0] : nullptr;
 		if (!HostMarine || RemoteMarines.Num() < RequiredClientCount || !AreAllClientsReady())
 		{
 			break;
