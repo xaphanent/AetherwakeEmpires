@@ -52,32 +52,44 @@ FString FSRBossMemoryStore::GetPlayerId(const ASRMarineCharacter* Marine)
 	{
 		return TEXT("Player");
 	}
+	const APlayerState* PlayerState = nullptr;
 	if (const AController* Controller = Marine->GetController())
 	{
-		if (const APlayerState* PlayerState = Controller->PlayerState)
+		PlayerState = Controller->PlayerState;
+	}
+	return GetPlayerId(PlayerState, Marine->GetName());
+}
+
+FString FSRBossMemoryStore::GetPlayerId(const APlayerState* PlayerState, const FString& FallbackName)
+{
+	if (PlayerState)
+	{
+		const FUniqueNetIdRepl& UniqueId = PlayerState->GetUniqueId();
+		if (UniqueId.IsValid() && UniqueId.IsV1())
 		{
-			const FUniqueNetIdRepl& UniqueId = PlayerState->GetUniqueId();
-			if (UniqueId.IsValid() && UniqueId.IsV1())
+			const FUniqueNetIdPtr NetId = UniqueId.GetUniqueNetId();
+			if (NetId.IsValid() && NetId->IsValid())
 			{
-				const FUniqueNetIdPtr NetId = UniqueId.GetUniqueNetId();
-				if (NetId.IsValid() && NetId->IsValid())
+				const FString Id = NetId->ToString();
+				if (!Id.IsEmpty())
 				{
-					const FString Id = NetId->ToString();
-					if (!Id.IsEmpty())
-					{
-						return FString::Printf(TEXT("Id:%s"), *Id);
-					}
+					return FString::Printf(TEXT("Id:%s"), *Id);
 				}
 			}
-			const FString Name = PlayerState->GetPlayerName();
-			if (!Name.IsEmpty())
-			{
-				return Name;
-			}
 		}
+		FString Name = PlayerState->GetPlayerName();
+		if (Name.IsEmpty())
+		{
+			Name = TEXT("Player");
+		}
+		const int32 PlayerNumber = PlayerState->GetPlayerId();
+		if (PlayerNumber >= 0)
+		{
+			return FString::Printf(TEXT("PlayerId:%d:%s"), PlayerNumber, *Name);
+		}
+		return Name;
 	}
-	const FString Fallback = Marine->GetName();
-	return Fallback.IsEmpty() ? FString(TEXT("Player")) : Fallback;
+	return FallbackName.IsEmpty() ? FString(TEXT("Player")) : FallbackName;
 }
 
 FString FSRBossMemoryStore::GetSavePath() const

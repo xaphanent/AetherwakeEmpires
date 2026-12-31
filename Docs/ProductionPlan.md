@@ -2213,16 +2213,18 @@ Robot Alien encounter and wave spawner added on 12-30:
   defeat separately for every Marine that damaged it: player count, fight time, kill distance,
   total/close/far/cover damage, and the dominant player tactic (`CloseAssault`, `RangedFire`, or
   `CoverFire`). `FSRBossMemoryStore` keeps one record per archetype and player id
-  (`ASRPlayerState` player name with the pawn name as fallback) in `Saved/BossMemory.txt`
-  (version 2 format) and loads it for the next spawn. A boss applies adaptation from the memory
-  of the player it is currently fighting: lower ability cooldown and better accuracy, plus
-  higher damage, move speed, and attack radius when that player used close or cover tactics.
-  The self-test adds checks for the different attack sets, a saved and reloaded close-range
-  defeat, the next MiniBoss adapting its stats, two players storing separate close/far defeat
-  records across a save reload, adaptation switching to the memory of the player the boss
-  targets, a far-range defeat adapting accuracy and cooldown, and a cover defeat giving a larger
-  attack radius; it now has **105 checks**. Last run: build **Succeeded**,
-  `Scripts/run_utility_selftest.ps1` **PASS (105 checks, 0 failed)**. Take Cover self-test
+  (the player unique id, else player state id and name, with the pawn name as fallback) in
+  `Saved/BossMemory.txt` (version 2 format) and loads it for the next spawn. A boss applies
+  adaptation from the memory of the player it is currently fighting: lower ability cooldown
+  and better accuracy, plus higher damage, move speed, and attack radius when that player used
+  close or cover tactics. The self-test adds checks for the different attack sets, a saved and
+  reloaded close-range defeat, the next MiniBoss adapting its stats, two players storing
+  separate close/far defeat records across a save reload, adaptation switching to the memory
+  of the player the boss targets, a far-range defeat lowering the real aim error and next
+  ability time, a cover defeat making an Acid Pool hit beyond the base radius, and separate
+  records for two co-op players with the same display name; it now has **106 checks**.
+  Last run: build **Succeeded**, `Scripts/run_utility_selftest.ps1`
+  **PASS (106 checks, 0 failed)**. Take Cover self-test
   reliability: `ASREnemyCharacter::EvaluateDecisionNow` now refreshes the utility context before
   scoring, so a manual decision uses current health, damage and cover state instead of the last
   enemy-tick cache. The Take Cover movement checks allow 8 s under load while still requiring
@@ -2600,7 +2602,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File Scripts/verify_clean_che
 ```
 
 The script creates a temporary tracked-only worktree at `HEAD`, builds it, and runs the
-Utility Intelligence self-test (105 checks, including enemy archetype stats, co-op health
+Utility Intelligence self-test (106 checks, including enemy archetype stats, co-op health
 and count scaling, boss phases and abilities, distinct MiniBoss Acid Pool and Boss Shockwave
 attack sets, per-player saved boss memory and target-specific adaptation, low-cover Shockwave, the join during a boss
 wave check, and the 4-player wave

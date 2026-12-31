@@ -1024,6 +1024,54 @@ void ASRUtilitySelfTest::RunChecks()
 			FSRBossMemoryStore::Get().ResetForTest();
 		}
 
+		// Two co-op players can share the same default display name. Their player state ids
+		// keep their boss memory records separate.
+		{
+			FSRBossMemoryStore::Get().ResetForTest();
+			UWorld* DupWorld = GetWorld();
+			FActorSpawnParameters DupSpawnParams;
+			DupSpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			ASRPlayerState* FirstState = DupWorld ? DupWorld->SpawnActor<ASRPlayerState>(ASRPlayerState::StaticClass(),
+				FVector::ZeroVector, FRotator::ZeroRotator, DupSpawnParams) : nullptr;
+			ASRPlayerState* SecondState = DupWorld ? DupWorld->SpawnActor<ASRPlayerState>(ASRPlayerState::StaticClass(),
+				FVector::ZeroVector, FRotator::ZeroRotator, DupSpawnParams) : nullptr;
+			if (FirstState && SecondState)
+			{
+				FirstState->SetPlayerName(TEXT("Player"));
+				SecondState->SetPlayerName(TEXT("Player"));
+				FirstState->SetPlayerId(101);
+				SecondState->SetPlayerId(102);
+				const FString FirstPlayerId = FSRBossMemoryStore::GetPlayerId(FirstState, TEXT("First"));
+				const FString SecondPlayerId = FSRBossMemoryStore::GetPlayerId(SecondState, TEXT("Second"));
+				FSRBossMemoryStore::Get().RecordDefeat(ESREnemyArchetype::AlienMiniBoss, FirstPlayerId, 2,
+					10.0f, 500.0f, 100.0f, 100.0f, 0.0f, 0.0f);
+				FSRBossMemoryStore::Get().RecordDefeat(ESREnemyArchetype::AlienMiniBoss, SecondPlayerId, 2,
+					10.0f, 2500.0f, 100.0f, 0.0f, 100.0f, 0.0f);
+				const FSRBossFightMemory FirstMemory = FSRBossMemoryStore::Get().GetMemory(
+					ESREnemyArchetype::AlienMiniBoss, FirstPlayerId);
+				const FSRBossFightMemory SecondMemory = FSRBossMemoryStore::Get().GetMemory(
+					ESREnemyArchetype::AlienMiniBoss, SecondPlayerId);
+				const int32 DuplicateNameRecords = FSRBossMemoryStore::Get().GetPlayerIds(ESREnemyArchetype::AlienMiniBoss).Num();
+				Check(FirstState->GetPlayerName() == SecondState->GetPlayerName()
+					&& !FirstPlayerId.IsEmpty() && !SecondPlayerId.IsEmpty() && FirstPlayerId != SecondPlayerId
+					&& DuplicateNameRecords == 2
+					&& FirstMemory.Defeats == 1 && FirstMemory.GetCloseThreatFraction() > 0.99f
+					&& SecondMemory.Defeats == 1 && SecondMemory.GetFarThreatFraction() > 0.99f,
+					TEXT("Boss memory keeps separate records for co-op players with the same display name"),
+					FString::Printf(TEXT("name=%s ids=%s/%s records=%d close=%.2f far=%.2f"),
+						*FirstState->GetPlayerName(), *FirstPlayerId, *SecondPlayerId, DuplicateNameRecords,
+						FirstMemory.GetCloseThreatFraction(), SecondMemory.GetFarThreatFraction()));
+			}
+			else
+			{
+				Check(false, TEXT("Boss memory keeps separate records for co-op players with the same display name"),
+					FString::Printf(TEXT("first=%s second=%s"), FirstState ? TEXT("yes") : TEXT("no"), SecondState ? TEXT("yes") : TEXT("no")));
+			}
+			if (FirstState) { FirstState->Destroy(); }
+			if (SecondState) { SecondState->Destroy(); }
+			FSRBossMemoryStore::Get().ResetForTest();
+		}
+
 		// A far-range boss defeat adapts accuracy and cooldown, and a defeat from cover gives a
 		// larger attack radius. These are separate from the close-range memory check above.
 		{
@@ -1069,6 +1117,7 @@ void ASRUtilitySelfTest::RunChecks()
 			if (RangeCoverWorld && FarRangeMarine && FarRangeBoss && CoverMarine && MemoryCover && CoverBoss)
 			{
 				ConfigureMemoryBoss(FarRangeBoss, FarRangeMarine);
+				const float BaseAimError = FarRangeBoss->GetAimErrorDegrees();
 				const float FarArmorFactor = FMath::Max(0.05f, 1.0f - FarRangeBoss->GetArmorDamageResistance());
 				FarRangeBoss->TakeDamage((FarRangeBoss->GetMaxHealth() + 1000.0f) / FarArmorFactor, FDamageEvent(), nullptr, FarRangeMarine);
 
@@ -1089,32 +1138,62 @@ void ASRUtilitySelfTest::RunChecks()
 				FarAdaptedBoss = RangeCoverWorld->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
 					FVector(-1600.0f, 1500.0f, 120.0f), FRotator::ZeroRotator, RangeCoverSpawnParams);
 				ConfigureMemoryBoss(FarAdaptedBoss, FarRangeMarine);
+				float FarAdaptedAimError = -1.0f;
+				float FarAdaptedCooldown = -1.0f;
+				if (FarAdaptedBoss)
+				{
+					FarAdaptedAimError = FarAdaptedBoss->GetAimErrorDegrees();
+					const float Now = RangeCoverWorld->GetTimeSeconds();
+					if (FarAdaptedBoss->TryUseBossAbility(ESRBossAbility::Volley, true))
+					{
+						FarAdaptedCooldown = FarAdaptedBoss->GetBossNextAbilityTime() - Now;
+					}
+				}
+				const float BaseMiniCooldown = ASREnemyCharacter::GetBossPhaseProfile(
+					ESREnemyArchetype::AlienMiniBoss, ESRBossPhase::Phase1).AbilityCooldown;
 				Check(FarRangeMemory.Defeats == 1 && FarRangeMemory.LastTactic == ESRBossFightTactic::RangedFire
 					&& FarRangeMemory.GetFarThreatFraction() > 0.99f
 					&& FarAdaptedBoss && FarAdaptedBoss->GetBossMemoryDefeats() == 1
 					&& FarAdaptedBoss->GetBossPreferredTactic() == ESRBossFightTactic::RangedFire
-					&& FarAdaptedBoss->GetBossAdaptationAccuracyScale() < 0.95f
-					&& FarAdaptedBoss->GetBossAdaptationCooldownScale() < 0.99f,
-					TEXT("Boss defeated from range adapts its accuracy and cooldown"),
-					FString::Printf(TEXT("far=%.2f tactic=%s defeats=%d accuracy x%.3f cooldown x%.3f"),
+					&& FarAdaptedAimError < BaseAimError - 0.1f
+					&& FarAdaptedCooldown > 0.0f && FarAdaptedCooldown < BaseMiniCooldown - 0.1f,
+					TEXT("Boss defeated from range lowers aim error and ability cooldown"),
+					FString::Printf(TEXT("far=%.2f tactic=%s defeats=%d aim %.2f->%.2f deg cooldown %.2f->%.2f s"),
 						FarRangeMemory.GetFarThreatFraction(), *UEnum::GetValueAsString(FarRangeMemory.LastTactic), FarRangeMemory.Defeats,
-						FarAdaptedBoss ? FarAdaptedBoss->GetBossAdaptationAccuracyScale() : -1.0f,
-						FarAdaptedBoss ? FarAdaptedBoss->GetBossAdaptationCooldownScale() : -1.0f));
+						BaseAimError, FarAdaptedAimError, BaseMiniCooldown, FarAdaptedCooldown));
 
 				CoverAdaptedBoss = RangeCoverWorld->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
 					FVector(-1600.0f, 1100.0f, 120.0f), FRotator::ZeroRotator, RangeCoverSpawnParams);
 				ConfigureMemoryBoss(CoverAdaptedBoss, CoverMarine);
-				const float FarRadius = FarAdaptedBoss ? FarAdaptedBoss->GetBossAdaptationRadiusScale() : 0.0f;
+				float BaseAcidRadius = 0.0f;
+				float CoverProbeDistance = 0.0f;
+				float CoverHealthBefore = 0.0f;
+				float CoverHealthAfter = 0.0f;
+				bool bCoverAcidStarted = false;
+				if (CoverAdaptedBoss && CoverMarine)
+				{
+					BaseAcidRadius = CoverAdaptedBoss->GetBossAcidRadius();
+					CoverProbeDistance = BaseAcidRadius * 1.07f;
+					bCoverAcidStarted = CoverAdaptedBoss->TryUseBossAbility(ESRBossAbility::AcidPool, true);
+					CoverHealthBefore = CoverMarine->GetHealth();
+					const FVector AcidCenter = CoverAdaptedBoss->GetBossAcidTargetLocation();
+					CoverMarine->SetActorLocation(AcidCenter + FVector(CoverProbeDistance, 0.0f, 0.0f),
+						false, nullptr, ETeleportType::TeleportPhysics);
+					CoverAdaptedBoss->CompleteBossAcidWarning();
+					CoverHealthAfter = CoverMarine->GetHealth();
+				}
 				Check(bEnteredCover && CoverMemory.Defeats == 1 && CoverMemory.LastTactic == ESRBossFightTactic::CoverFire
 					&& CoverMemory.GetCoverThreatFraction() > 0.99f
 					&& CoverAdaptedBoss && CoverAdaptedBoss->GetBossMemoryDefeats() == 1
 					&& CoverAdaptedBoss->GetBossPreferredTactic() == ESRBossFightTactic::CoverFire
-					&& CoverAdaptedBoss->GetBossAdaptationRadiusScale() > 1.15f
-					&& FarAdaptedBoss && CoverAdaptedBoss->GetBossAdaptationRadiusScale() > FarRadius + 0.08f,
-					TEXT("Boss defeated from cover gets a larger attack radius"),
-					FString::Printf(TEXT("inCover=%d cover=%.2f tactic=%s defeats=%d radius x%.3f (far x%.3f)"),
+					&& CoverAdaptedBoss->GetBossAdaptationRadiusScale() > 1.07f
+					&& bCoverAcidStarted && CoverProbeDistance > BaseAcidRadius
+					&& CoverHealthAfter < CoverHealthBefore - 0.5f,
+					TEXT("Boss defeated from cover enlarges Acid Pool radius beyond base"),
+					FString::Printf(TEXT("inCover=%d cover=%.2f tactic=%s defeats=%d radius x%.3f base %.0f probe %.0f cm health %.1f->%.1f"),
 						bEnteredCover ? 1 : 0, CoverMemory.GetCoverThreatFraction(), *UEnum::GetValueAsString(CoverMemory.LastTactic),
-						CoverMemory.Defeats, CoverAdaptedBoss ? CoverAdaptedBoss->GetBossAdaptationRadiusScale() : -1.0f, FarRadius));
+						CoverMemory.Defeats, CoverAdaptedBoss ? CoverAdaptedBoss->GetBossAdaptationRadiusScale() : -1.0f,
+						BaseAcidRadius, CoverProbeDistance, CoverHealthBefore, CoverHealthAfter));
 			}
 			if (FarRangeBoss) { FarRangeBoss->Destroy(); }
 			if (CoverBoss) { CoverBoss->Destroy(); }

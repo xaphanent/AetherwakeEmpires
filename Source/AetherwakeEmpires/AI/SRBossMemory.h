@@ -4,6 +4,7 @@
 #include "SRBossMemory.generated.h"
 
 enum class ESREnemyArchetype : uint8;
+class APlayerState;
 class ASRMarineCharacter;
 
 /** Player tactic that defeated a boss most often. */
@@ -41,8 +42,10 @@ class FSRBossMemoryStore
 public:
 	static FSRBossMemoryStore& Get();
 
-	/** Stable per-player key from the player state id or name, with the pawn name as fallback. */
+	/** Stable per-player key from the online unique id, else player state id and name, with the pawn name as fallback. */
 	static FString GetPlayerId(const ASRMarineCharacter* Marine);
+	/** Player state key used for boss memory. Duplicate display names stay separate by player id. */
+	static FString GetPlayerId(const APlayerState* PlayerState, const FString& FallbackName);
 
 	FSRBossFightMemory GetMemory(ESREnemyArchetype Archetype, const FString& PlayerId);
 	FSRBossFightMemory RecordDefeat(ESREnemyArchetype Archetype, const FString& PlayerId, int32 PlayerCount,

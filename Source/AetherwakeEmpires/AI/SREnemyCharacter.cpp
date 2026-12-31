@@ -2121,8 +2121,8 @@ void ASREnemyCharacter::RefreshCombatStats()
 	Armor = FMath::Max(0.0f, BaseArmor * Profile.EnemyArmorMultiplier);
 	AttackDamage = FMath::Max(0.0f, BaseDamage * Profile.EnemyDamageMultiplier * Coop.DamageMultiplier
 		* FMath::Max(0.0f, BossProfile.DamageMultiplier) * BossAdaptationDamageScale);
-	AimErrorDegrees = FMath::Max(0.0f, BaseAimErrorDegrees / FMath::Max(0.1f,
-		Profile.EnemyAccuracyMultiplier * BossAdaptationAccuracyScale));
+	AimErrorDegrees = FMath::Max(0.0f, BaseAimErrorDegrees * FMath::Max(0.1f, BossAdaptationAccuracyScale)
+		/ FMath::Max(0.1f, Profile.EnemyAccuracyMultiplier));
 
 	if (UCharacterMovementComponent* Move = GetCharacterMovement())
 	{

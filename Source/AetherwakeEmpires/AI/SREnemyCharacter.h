@@ -426,6 +426,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
 	float GetBossAdaptationRadiusScale() const { return BossAdaptationRadiusScale; }
 
+	/** World time when the boss can use its next special ability. */
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	float GetBossNextAbilityTime() const { return NextBossAbilityTime; }
+
 	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
 	FString GetBossAdaptationSummary() const;
 
