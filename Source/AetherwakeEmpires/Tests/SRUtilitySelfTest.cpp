@@ -1266,13 +1266,17 @@ void ASRUtilitySelfTest::RunChecks()
 					DefeatEncounter->FirstAttackDelay = 10.0f;
 					DefeatEncounter->SetPlayerCountOverrideForTest(1);
 					const bool bDefeatStarted = DefeatEncounter->StartEncounter(EncounterMarine);
+					const int32 DefeatRemainingBefore = DefeatEncounter->GetRemainingEnemies();
+					const float DefeatBossFractionBefore = DefeatEncounter->GetBossHealthFraction();
 					const int32 ClearedBeforeDefeat = EncounterGameMode ? EncounterGameMode->GetClearedEncounterCount() : 0;
 					DefeatEncounter->SetNoLivingMarinesForTest(true);
 					DefeatEncounter->Tick(0.0f);
 					const bool bDefeated = DefeatEncounter->IsEncounterDefeated()
 						&& DefeatEncounter->GetEncounterState() == ESRAlienEncounterState::Defeated
 						&& !DefeatEncounter->IsEncounterActive()
-						&& DefeatEncounter->GetRemainingEnemies() == 0
+						&& DefeatRemainingBefore > 0
+						&& DefeatEncounter->GetRemainingEnemies() == DefeatRemainingBefore
+						&& FMath::IsNearlyEqual(DefeatEncounter->GetBossHealthFraction(), DefeatBossFractionBefore, 0.001f)
 						&& DefeatEncounter->GetCurrentWaveNumber() == 0
 						&& EncounterGameMode
 						&& EncounterGameMode->GetClearedEncounterCount() == ClearedBeforeDefeat;
@@ -1282,10 +1286,10 @@ void ASRUtilitySelfTest::RunChecks()
 						&& EncounterGameMode->GetClearedEncounterCount() == ClearedBeforeDefeat;
 					Check(bDefeatStarted && bDefeated && bDefeatStays,
 						TEXT("all Marines dying during an active wave sets the encounter defeat state"),
-						FString::Printf(TEXT("started=%d state=%s defeated=%d active=%d remaining=%d wave=%d clearedUnchanged=%d"),
+						FString::Printf(TEXT("started=%d state=%s defeated=%d active=%d remaining=%d before=%d wave=%d clearedUnchanged=%d"),
 							bDefeatStarted ? 1 : 0, *UEnum::GetValueAsString(DefeatEncounter->GetEncounterState()),
 							DefeatEncounter->IsEncounterDefeated() ? 1 : 0, DefeatEncounter->IsEncounterActive() ? 1 : 0,
-							DefeatEncounter->GetRemainingEnemies(), DefeatEncounter->GetCurrentWaveNumber(),
+							DefeatEncounter->GetRemainingEnemies(), DefeatRemainingBefore, DefeatEncounter->GetCurrentWaveNumber(),
 							EncounterGameMode && EncounterGameMode->GetClearedEncounterCount() == ClearedBeforeDefeat ? 1 : 0));
 					DefeatEncounter->SetNoLivingMarinesForTest(false);
 					TArray<ASREnemyCharacter*> DefeatEnemies;

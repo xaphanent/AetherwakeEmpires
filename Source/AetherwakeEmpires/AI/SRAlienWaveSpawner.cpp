@@ -242,8 +242,6 @@ void ASRAlienWaveSpawner::Tick(float DeltaSeconds)
 	if (!HasLivingMarines())
 	{
 		EncounterState = ESRAlienEncounterState::Defeated;
-		RemainingEnemies = 0;
-		BossHealthFraction = 0.0f;
 		ForceNetUpdate();
 		UE_LOG(LogAetherwakeEmpires, Log,
 			TEXT("[AlienEncounter] encounter defeated in wave %d: all Marines are down."), CurrentWaveIndex + 1);

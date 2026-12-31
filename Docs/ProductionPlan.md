@@ -2254,8 +2254,8 @@ Robot Alien encounter and wave spawner added on 12-30:
   no-double-reward guard.
 - M4 encounter defeat state and log levels added on 12-31: `ESRAlienEncounterState` adds
   `Defeated`. During an active wave, when no living Marine remains, `ASRAlienWaveSpawner::Tick`
-  enters `Defeated`, clears the remaining count and boss fraction, stops being active, logs the
-  defeat, and grants no clear reward. All `[AlienEncounter]` progress messages and the
+  enters `Defeated`, stops being active, keeps the remaining enemy count and boss fraction as
+  a snapshot, logs the defeat, and grants no clear reward. All `[AlienEncounter]` progress messages and the
   `[Mission]` clear message now use normal `Log` level. The self-test adds a defeat check with
   a test hook that treats Marines as dead. Last run: build **Succeeded**,
   `Scripts/run_utility_selftest.ps1` **PASS (92 checks, 0 failed)**.
