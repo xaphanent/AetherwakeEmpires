@@ -2161,8 +2161,10 @@ Robot Alien encounter and wave spawner added on 12-30:
   rises to 18, and the health fraction stays 0.600 with 90 health. The client checks its
   replicated copy shows 150 max health and 90 health (0.600), acknowledges the stage, then
   leaves when the host asks. After the client disconnects, the host checks max health returns
-  to 100, damage returns to 15, and the fraction stays 0.600 with 60 health. Last run: build
-  **Succeeded**, host **PASS (7 checks, 0 failed)**, client **PASS (3 checks, 0 failed)**.
+  to 100, damage returns to 15, and the fraction stays 0.600 with 60 health. A second Trooper
+  is killed before the client joins: PostLogin raises its max health from 100 to 150 and
+  Logout returns it to 100, while its health stays 0 and it stays dead on host and client.
+  Last run: build **Succeeded**, host **PASS (10 checks, 0 failed)**, client **PASS (4 checks, 0 failed)**.
 
 ### Derelict grime, blood splats and interior props (done)
 

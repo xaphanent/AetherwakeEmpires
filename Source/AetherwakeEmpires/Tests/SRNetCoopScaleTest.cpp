@@ -40,6 +40,7 @@ void ASRNetCoopScaleTest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ASRNetCoopScaleTest, TargetEnemy);
+	DOREPLIFETIME(ASRNetCoopScaleTest, DeadEnemy);
 	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedStage);
 	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedSoloMaxHealth);
 	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedDuoMaxHealth);
@@ -233,8 +234,19 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 		const float ArmorFactor = FMath::Max(0.05f, 1.0f - TargetEnemy->GetArmorDamageResistance());
 		TargetEnemy->TakeDamage((TargetEnemy->GetMaxHealth() * CoopScaleDamageFraction) / ArmorFactor,
 			FDamageEvent(), nullptr, nullptr);
-		LogStep(TEXT("solo enemy spawned"), FString::Printf(TEXT("enemy=%s maxHealth=%.0f health=%.0f damage=%.1f"),
-			*TargetEnemy->GetName(), TargetEnemy->GetMaxHealth(), TargetEnemy->GetHealth(), TargetEnemy->GetAttackDamage()));
+		DeadEnemy = GameMode->SpawnEnemyOfArchetypeNear(HostMarine, ESREnemyArchetype::AlienTrooper, 90.0f, 30.0f);
+		if (DeadEnemy)
+		{
+			// Dead enemies hide and stop replicating to new clients; keep this test copy visible to replication.
+			DeadEnemy->bAlwaysRelevant = true;
+			HoldEnemyStill(DeadEnemy);
+			const float DeadArmorFactor = FMath::Max(0.05f, 1.0f - DeadEnemy->GetArmorDamageResistance());
+			DeadEnemy->TakeDamage((DeadEnemy->GetMaxHealth() + 1000.0f) / DeadArmorFactor,
+				FDamageEvent(), nullptr, nullptr);
+		}
+		LogStep(TEXT("solo enemies spawned"), FString::Printf(TEXT("enemy=%s maxHealth=%.0f health=%.0f damage=%.1f dead=%s"),
+			*TargetEnemy->GetName(), TargetEnemy->GetMaxHealth(), TargetEnemy->GetHealth(), TargetEnemy->GetAttackDamage(),
+			DeadEnemy ? *DeadEnemy->GetName() : TEXT("none")));
 		State = 1;
 		StateTime = 0.0f;
 		break;
@@ -254,11 +266,19 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 			&& FMath::IsNearlyEqual(TargetEnemy->GetMaxHealth(), ExpectedSoloMax, 0.01f)
 			&& FMath::IsNearlyEqual(BaselineFraction, 1.0f - CoopScaleDamageFraction, 0.02f);
 		const bool bDamageOk = FMath::IsNearlyEqual(TargetEnemy->GetAttackDamage(), ExpectedSoloDamage, 0.01f);
+		const float ExpectedDeadMax = DeadEnemy ? ExpectedHealth(DeadEnemy, 1) : 0.0f;
+		const bool bDeadOk = DeadEnemy && !DeadEnemy->IsAlive() && DeadEnemy->GetHealth() <= 0.0f
+			&& FMath::IsNearlyEqual(DeadEnemy->GetMaxHealth(), ExpectedDeadMax, 0.01f)
+			&& DeadEnemy->GetAppliedCoopPlayers() == 1;
 		Check(bHealthOk, TEXT("host solo enemy has 1-player health and a 60 percent health fraction"),
 			FString::Printf(TEXT("players=%d coop=%d maxHealth=%.0f expected=%.0f fraction=%.3f"),
 				Players, TargetEnemy->GetAppliedCoopPlayers(), TargetEnemy->GetMaxHealth(), ExpectedSoloMax, BaselineFraction));
 		Check(bDamageOk, TEXT("host solo enemy has 1-player damage"),
 			FString::Printf(TEXT("damage=%.2f expected=%.2f"), TargetEnemy->GetAttackDamage(), ExpectedSoloDamage));
+		Check(bDeadOk, TEXT("host dead enemy starts dead with 1-player max health"),
+			FString::Printf(TEXT("alive=%d health=%.1f maxHealth=%.0f expected=%.0f coop=%d"),
+				DeadEnemy && DeadEnemy->IsAlive() ? 1 : 0, DeadEnemy ? DeadEnemy->GetHealth() : -1.0f,
+				DeadEnemy ? DeadEnemy->GetMaxHealth() : 0.0f, ExpectedDeadMax, DeadEnemy ? DeadEnemy->GetAppliedCoopPlayers() : 0));
 		PublishedSoloMaxHealth = ExpectedSoloMax;
 		PublishedBaselineFraction = BaselineFraction;
 		State = 2;
@@ -296,13 +316,21 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 			&& FMath::IsNearlyEqual(Fraction, BaselineFraction, 0.01f);
 		const bool bDamageOk = ExpectedDuoDamage > ExpectedDamage(TargetEnemy, 1)
 			&& FMath::IsNearlyEqual(TargetEnemy->GetAttackDamage(), ExpectedDuoDamage, 0.01f);
-		Check(bHealthOk, TEXT("enemy health rises and keeps its fraction when the client joins"),
+		const float ExpectedDeadDuoMax = DeadEnemy ? ExpectedHealth(DeadEnemy, 2) : 0.0f;
+		const bool bDeadOk = DeadEnemy && !DeadEnemy->IsAlive() && DeadEnemy->GetHealth() <= 0.0f
+			&& DeadEnemy->GetAppliedCoopPlayers() == 2
+			&& FMath::IsNearlyEqual(DeadEnemy->GetMaxHealth(), ExpectedDeadDuoMax, 0.01f);
+		Check(bHealthOk, TEXT("PostLogin raises enemy health and keeps its fraction"),
 			FString::Printf(TEXT("players=%d coop=%d maxHealth %.0f -> %.0f (expected %.0f) fraction %.3f -> %.3f health=%.1f"),
 				Players, TargetEnemy->GetAppliedCoopPlayers(), PublishedSoloMaxHealth, TargetEnemy->GetMaxHealth(),
 				ExpectedDuoMax, BaselineFraction, Fraction, TargetEnemy->GetHealth()));
-		Check(bDamageOk, TEXT("enemy damage rises when the client joins"),
+		Check(bDamageOk, TEXT("PostLogin raises enemy damage"),
 			FString::Printf(TEXT("damage %.2f -> %.2f (expected %.2f)"),
 				ExpectedDamage(TargetEnemy, 1), TargetEnemy->GetAttackDamage(), ExpectedDuoDamage));
+		Check(bDeadOk, TEXT("dead enemy stays dead when PostLogin refreshes enemy stats"),
+			FString::Printf(TEXT("alive=%d health=%.1f maxHealth=%.0f expected=%.0f coop=%d"),
+				DeadEnemy && DeadEnemy->IsAlive() ? 1 : 0, DeadEnemy ? DeadEnemy->GetHealth() : -1.0f,
+				DeadEnemy ? DeadEnemy->GetMaxHealth() : 0.0f, ExpectedDeadDuoMax, DeadEnemy ? DeadEnemy->GetAppliedCoopPlayers() : 0));
 		PublishedDuoMaxHealth = ExpectedDuoMax;
 		PublishedStage = 1;
 		State = 3;
@@ -354,13 +382,21 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 			&& TargetEnemy->GetMaxHealth() < PublishedDuoMaxHealth - 0.5f
 			&& FMath::IsNearlyEqual(Fraction, BaselineFraction, 0.01f);
 		const bool bDamageOk = FMath::IsNearlyEqual(TargetEnemy->GetAttackDamage(), ExpectedSoloDamage, 0.01f);
-		Check(bHealthOk, TEXT("enemy health returns and keeps its fraction when the client leaves"),
+		const float ExpectedDeadSoloMax = DeadEnemy ? ExpectedHealth(DeadEnemy, 1) : 0.0f;
+		const bool bDeadOk = DeadEnemy && !DeadEnemy->IsAlive() && DeadEnemy->GetHealth() <= 0.0f
+			&& DeadEnemy->GetAppliedCoopPlayers() == 1
+			&& FMath::IsNearlyEqual(DeadEnemy->GetMaxHealth(), ExpectedDeadSoloMax, 0.01f);
+		Check(bHealthOk, TEXT("Logout returns enemy health and keeps its fraction"),
 			FString::Printf(TEXT("players=%d coop=%d maxHealth %.0f -> %.0f (expected %.0f) fraction %.3f -> %.3f health=%.1f"),
 				Players, TargetEnemy->GetAppliedCoopPlayers(), PublishedDuoMaxHealth, TargetEnemy->GetMaxHealth(),
 				ExpectedSoloMax, BaselineFraction, Fraction, TargetEnemy->GetHealth()));
-		Check(bDamageOk, TEXT("enemy damage returns when the client leaves"),
+		Check(bDamageOk, TEXT("Logout returns enemy damage"),
 			FString::Printf(TEXT("damage %.2f -> %.2f (expected %.2f)"),
 				ExpectedDamage(TargetEnemy, 2), TargetEnemy->GetAttackDamage(), ExpectedSoloDamage));
+		Check(bDeadOk, TEXT("dead enemy stays dead when Logout refreshes enemy stats"),
+			FString::Printf(TEXT("alive=%d health=%.1f maxHealth=%.0f expected=%.0f coop=%d"),
+				DeadEnemy && DeadEnemy->IsAlive() ? 1 : 0, DeadEnemy ? DeadEnemy->GetHealth() : -1.0f,
+				DeadEnemy ? DeadEnemy->GetMaxHealth() : 0.0f, ExpectedDeadSoloMax, DeadEnemy ? DeadEnemy->GetAppliedCoopPlayers() : 0));
 		State = 6;
 		StateTime = 0.0f;
 		WriteReport();
@@ -482,25 +518,34 @@ void ASRNetCoopScaleObserver::Tick(float DeltaSeconds)
 	{
 		WaitTime += DeltaSeconds;
 		ASREnemyCharacter* Enemy = HostTest->GetTargetEnemy();
+		ASREnemyCharacter* DeadEnemy = HostTest->GetDeadEnemy();
 		const float DuoMax = HostTest->GetPublishedDuoMaxHealth();
 		const float BaselineFraction = HostTest->GetPublishedBaselineFraction();
 		const float DuoHealth = DuoMax * BaselineFraction;
 		const float EnemyMax = Enemy ? Enemy->GetMaxHealth() : 0.0f;
 		const float EnemyHealth = Enemy ? Enemy->GetHealth() : 0.0f;
 		const float EnemyFraction = EnemyMax > 0.0f ? EnemyHealth / EnemyMax : 0.0f;
+		const bool bDeadReady = DeadEnemy && !DeadEnemy->IsAlive() && DeadEnemy->GetHealth() <= 0.0f
+			&& FMath::IsNearlyEqual(DeadEnemy->GetMaxHealth(), DuoMax, 0.01f);
 		const bool bReady = Enemy && FMath::IsNearlyEqual(EnemyMax, DuoMax, 0.01f)
-			&& FMath::IsNearlyEqual(EnemyHealth, DuoHealth, 0.5f);
+			&& FMath::IsNearlyEqual(EnemyHealth, DuoHealth, 0.5f) && bDeadReady;
 		if (!bReady && WaitTime < CoopScaleClientWaitSeconds)
 		{
 			return;
 		}
-		Check(bReady, TEXT("client sees the enemy with 2-player health after it joins"),
+		Check(Enemy && FMath::IsNearlyEqual(EnemyMax, DuoMax, 0.01f)
+			&& FMath::IsNearlyEqual(EnemyHealth, DuoHealth, 0.5f),
+			TEXT("client sees the enemy with 2-player health after it joins"),
 			FString::Printf(TEXT("enemy=%s maxHealth=%.0f expected=%.0f health=%.1f expected=%.1f soloMax=%.0f"),
 				Enemy ? *Enemy->GetName() : TEXT("none"), EnemyMax, DuoMax, EnemyHealth, DuoHealth,
 				HostTest->GetPublishedSoloMaxHealth()));
 		Check(Enemy && FMath::IsNearlyEqual(EnemyFraction, BaselineFraction, 0.01f),
 			TEXT("client sees the same health fraction after the join"),
 			FString::Printf(TEXT("fraction=%.3f expected=%.3f"), EnemyFraction, BaselineFraction));
+		Check(bDeadReady, TEXT("client sees the dead enemy stay dead after the join"),
+			FString::Printf(TEXT("dead=%s alive=%d health=%.1f maxHealth=%.0f expected=%.0f"),
+				DeadEnemy ? *DeadEnemy->GetName() : TEXT("none"), DeadEnemy && DeadEnemy->IsAlive() ? 1 : 0,
+				DeadEnemy ? DeadEnemy->GetHealth() : -1.0f, DeadEnemy ? DeadEnemy->GetMaxHealth() : 0.0f, DuoMax));
 		AckStage(1);
 	}
 }

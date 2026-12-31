@@ -36,6 +36,7 @@ public:
 	float GetPublishedDuoMaxHealth() const { return PublishedDuoMaxHealth; }
 	float GetPublishedBaselineFraction() const { return PublishedBaselineFraction; }
 	ASREnemyCharacter* GetTargetEnemy() const { return TargetEnemy; }
+	ASREnemyCharacter* GetDeadEnemy() const { return DeadEnemy; }
 
 protected:
 	void Check(bool bCondition, const FString& Step, const FString& Detail);
@@ -52,6 +53,9 @@ protected:
 
 	UPROPERTY(Replicated)
 	TObjectPtr<ASREnemyCharacter> TargetEnemy;
+
+	UPROPERTY(Replicated)
+	TObjectPtr<ASREnemyCharacter> DeadEnemy;
 
 	UPROPERTY(Replicated)
 	int32 PublishedStage = 0;
