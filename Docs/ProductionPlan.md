@@ -2165,6 +2165,11 @@ Robot Alien encounter and wave spawner added on 12-30:
   is killed before the client joins: PostLogin raises its max health from 100 to 150 and
   Logout returns it to 100, while its health stays 0 and it stays dead on host and client.
   Last run: build **Succeeded**, host **PASS (10 checks, 0 failed)**, client **PASS (4 checks, 0 failed)**.
+- Four-player wave spawn check added on 12-31: `SRUtilitySelfTest` starts a fresh
+  `ASRAlienWaveSpawner` wave 1 with 4 players and checks that 13 enemies spawn (base 5
+  scaled by 2.5), compared with the existing 2-player wave check of 8 spawns. The self-test
+  now has 75 checks; last run build **Succeeded**, `Scripts/run_utility_selftest.ps1`
+  **PASS (75 checks, 0 failed)**.
 
 ### Derelict grime, blood splats and interior props (done)
 

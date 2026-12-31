@@ -931,6 +931,39 @@ void ASRUtilitySelfTest::RunChecks()
 					Leftover->Destroy();
 				}
 				Encounter->Destroy();
+
+				// Four players on a fresh encounter: base 5 rounds to 13 spawned enemies.
+				ASRAlienWaveSpawner* SquadEncounter = EncounterWorld->SpawnActor<ASRAlienWaveSpawner>(
+					ASRAlienWaveSpawner::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, EncounterSpawnParams);
+				if (SquadEncounter)
+				{
+					SquadEncounter->InterWaveDelay = 0.0f;
+					SquadEncounter->FirstAttackDelay = 10.0f;
+					SquadEncounter->SetPlayerCountOverrideForTest(4);
+					const bool bSquadStarted = SquadEncounter->StartEncounter(EncounterMarine);
+					TArray<ASREnemyCharacter*> SquadSpawned;
+					for (TActorIterator<ASREnemyCharacter> It(EncounterWorld); It; ++It)
+					{
+						if (IsValid(*It) && It->GetEncounterSpawner() == SquadEncounter)
+						{
+							SquadSpawned.Add(*It);
+						}
+					}
+					Check(bSquadStarted && SquadSpawned.Num() == 13 && SquadSpawned.Num() > Wave1Count
+						&& SquadEncounter->GetRemainingEnemies() == SquadSpawned.Num(),
+						TEXT("alien wave spawner scales spawned enemies for 4 players"),
+						FString::Printf(TEXT("started=%d spawned=%d (base 5 for 4 players -> 13, 2 players -> %d), remaining=%d"),
+							bSquadStarted ? 1 : 0, SquadSpawned.Num(), Wave1Count, SquadEncounter->GetRemainingEnemies()));
+					for (ASREnemyCharacter* Spawned : SquadSpawned)
+					{
+						Spawned->Destroy();
+					}
+					SquadEncounter->Destroy();
+				}
+				else
+				{
+					Check(false, TEXT("alien wave spawner scales spawned enemies for 4 players"), TEXT("spawner spawn failed"));
+				}
 			}
 			else
 			{
