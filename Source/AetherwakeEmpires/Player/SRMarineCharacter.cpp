@@ -42,6 +42,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Player/SRHeavyStepCameraShake.h"
 #include "Player/SRMarineProfile.h"
+#include "Player/SRMetaProgression.h"
 #include "Player/SRMarineMovementComponent.h"
 #include "SRTunables.h"
 #include "AetherwakeEmpires.h"
@@ -168,11 +169,13 @@ void ASRMarineCharacter::BeginPlay()
 
 	if (HasAuthority())
 	{
-		int32 PresetIndex = Settings.DefaultLoadoutPreset;
+		const FSRMarineProfile& SavedProfile = FSRMarineProfileStore::Get().GetProfile();
+		const int32 PresetCount = USRTunables::GetPresetCount();
+		int32 PresetIndex = FMath::Clamp(SavedProfile.LoadoutPreset, 0, FMath::Max(0, PresetCount - 1));
+		bool bPresetOverridden = false;
 		FString PresetOverride;
 		if (FParse::Value(FCommandLine::Get(), TEXT("SRLoadoutPreset="), PresetOverride) && !PresetOverride.IsEmpty())
 		{
-			const int32 PresetCount = USRTunables::GetPresetCount();
 			int32 MatchedIndex = INDEX_NONE;
 			if (PresetOverride.IsNumeric())
 			{
@@ -199,6 +202,7 @@ void ASRMarineCharacter::BeginPlay()
 			if (MatchedIndex >= 0 && MatchedIndex < PresetCount)
 			{
 				PresetIndex = MatchedIndex;
+				bPresetOverridden = true;
 				UE_LOG(LogAetherwakeEmpires, Log, TEXT("Loadout preset override from command line: %s -> index %d"), *PresetOverride, PresetIndex);
 			}
 			else
@@ -207,11 +211,27 @@ void ASRMarineCharacter::BeginPlay()
 			}
 		}
 		ApplyLoadout(USRTunables::GetPreset(PresetIndex));
-		Health = Settings.MaxHealth;
+		if (!bPresetOverridden)
+		{
+			if (!SavedProfile.OutfitId.IsNone() && USRCustomizationLibrary::FindOutfit(SavedProfile.OutfitId))
+			{
+				ApplyLoadoutOutfit(SavedProfile.OutfitId);
+			}
+			if (!SavedProfile.PaletteId.IsNone() && USRCustomizationLibrary::FindPalette(SavedProfile.PaletteId))
+			{
+				ApplyLoadoutPalette(SavedProfile.PaletteId);
+			}
+		}
+		Health = GetMaxHealth();
 		FlashlightChargeSeconds = Settings.FlashlightBatteryLifeSeconds;
 		SpareBatteries = 0;
 		bFlashlightOn = false;
 		SpawnDefaultWeapon();
+		if (!bPresetOverridden && !SavedProfile.WeaponId.IsNone() && SRWeaponCatalog::FindWeapon(SavedProfile.WeaponId))
+		{
+			EquipWeaponById(SavedProfile.WeaponId);
+		}
+		RefreshSkillEffects();
 	}
 	else
 	{
@@ -910,7 +930,8 @@ void ASRMarineCharacter::ApplyLoadout(const FSRLoadoutPreset& Preset)
 	const ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>();
 	const bool bPaletteAllowed = MarinePlayerState
 		? MarinePlayerState->IsPaletteUnlocked(DesiredPalette)
-		: USRCustomizationLibrary::IsPaletteUnlocked(FSRCustomizationProfile(), DesiredPalette);
+		: (USRCustomizationLibrary::IsPaletteUnlocked(FSRCustomizationProfile(), DesiredPalette)
+			|| FSRMarineProfileStore::Get().HasUnlock(SRMetaProgression::MakePaletteUnlockId(DesiredPalette)));
 	if (!bPaletteAllowed)
 	{
 		DesiredPalette = USRCustomizationLibrary::GetStarterPaletteId();
@@ -942,7 +963,8 @@ bool ASRMarineCharacter::ApplyLoadoutPalette(FName PaletteId)
 	const ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>();
 	const bool bUnlocked = MarinePlayerState
 		? MarinePlayerState->IsPaletteUnlocked(PaletteId)
-		: USRCustomizationLibrary::IsPaletteUnlocked(FSRCustomizationProfile(), PaletteId);
+		: (USRCustomizationLibrary::IsPaletteUnlocked(FSRCustomizationProfile(), PaletteId)
+			|| FSRMarineProfileStore::Get().HasUnlock(SRMetaProgression::MakePaletteUnlockId(PaletteId)));
 	if (!bUnlocked)
 	{
 		UE_LOG(LogAetherwakeEmpires, Log, TEXT("Palette rejected: %s is locked for %s."),
@@ -1017,7 +1039,8 @@ bool ASRMarineCharacter::ValidateDeployLoadout(int32 PresetIndex, FName OutfitId
 	const ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>();
 	const bool bPaletteUnlocked = MarinePlayerState
 		? MarinePlayerState->IsPaletteUnlocked(EffectivePalette)
-		: USRCustomizationLibrary::IsPaletteUnlocked(FSRCustomizationProfile(), EffectivePalette);
+		: (USRCustomizationLibrary::IsPaletteUnlocked(FSRCustomizationProfile(), EffectivePalette)
+			|| FSRMarineProfileStore::Get().HasUnlock(SRMetaProgression::MakePaletteUnlockId(EffectivePalette)));
 	if (!bPaletteUnlocked)
 	{
 		OutError = FString::Printf(TEXT("Palette %s is locked for this player."), *EffectivePalette.ToString());
@@ -1096,6 +1119,173 @@ void ASRMarineCharacter::Server_RequestDeployLoadout_Implementation(int32 Preset
 	ApplyDeployLoadout(PresetIndex, OutfitId, PaletteId, WeaponId);
 }
 
+int32 ASRMarineCharacter::GetSkillRank(FName SkillId) const
+{
+	if (const ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>())
+	{
+		return MarinePlayerState->GetSkillRank(SkillId);
+	}
+	return SRMetaProgression::GetSkillRank(FSRMarineProfileStore::Get().GetProfile(), SkillId);
+}
+
+float ASRMarineCharacter::GetSkillMoveSpeedMultiplier() const
+{
+	return SRMetaProgression::GetMoveSpeedMultiplier(GetSkillRank(TEXT("conditioning")));
+}
+
+float ASRMarineCharacter::GetSkillDamageMultiplier() const
+{
+	return SRMetaProgression::GetDamageMultiplier(GetSkillRank(TEXT("firepower")));
+}
+
+void ASRMarineCharacter::RefreshSkillEffects()
+{
+	ApplyMovementSpeeds();
+	if (EquippedWeapon)
+	{
+		EquippedWeapon->SetSkillDamageMultiplier(GetSkillDamageMultiplier());
+	}
+}
+
+bool ASRMarineCharacter::ValidateQuartermasterPurchase(FName ItemId, FString& OutError) const
+{
+	if (!IsAlive())
+	{
+		OutError = TEXT("Marine is not alive.");
+		return false;
+	}
+	const FSRQuartermasterItem* Item = SRMetaProgression::FindQuartermasterItem(ItemId);
+	if (!Item)
+	{
+		OutError = FString::Printf(TEXT("Item %s is not sold by the Quartermaster."), *ItemId.ToString());
+		return false;
+	}
+	FSRMarineProfileStore& ProfileStore = FSRMarineProfileStore::Get();
+	const FSRMarineProfile& Profile = ProfileStore.GetProfile();
+	const ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>();
+	const bool bOwned = Profile.Unlocks.Contains(Item->UnlockId)
+		|| (MarinePlayerState && MarinePlayerState->HasPersistentUnlock(Item->UnlockId));
+	if (bOwned)
+	{
+		OutError = FString::Printf(TEXT("%s is already owned."), *Item->DisplayName);
+		return false;
+	}
+	if (Item->Kind == TEXT("WEAPON"))
+	{
+		if (SRMetaProgression::IsStarterWeapon(Item->TargetId))
+		{
+			OutError = TEXT("Starter weapons are always owned.");
+			return false;
+		}
+	}
+	if (Item->Kind == TEXT("PALETTE"))
+	{
+		const FSRCustomizationPalette* Palette = USRCustomizationLibrary::FindPalette(Item->TargetId);
+		if (!Palette || Palette->Source != ESRPaletteSource::InGame)
+		{
+			OutError = TEXT("Only in-game palettes are sold by the Quartermaster.");
+			return false;
+		}
+	}
+	if (Profile.Currency < Item->Cost)
+	{
+		OutError = FString::Printf(TEXT("Need %d credits, have %d."), Item->Cost, Profile.Currency);
+		return false;
+	}
+	return true;
+}
+
+bool ASRMarineCharacter::ApplyQuartermasterPurchase(FName ItemId)
+{
+	if (!HasAuthority())
+	{
+		return false;
+	}
+	FString Error;
+	if (!ValidateQuartermasterPurchase(ItemId, Error))
+	{
+		SetStationNotice(FString::Printf(TEXT("QUARTERMASTER: %s"), *Error), 4.0f);
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Quartermaster purchase rejected for %s: %s"), *GetName(), *Error);
+		return false;
+	}
+	const FSRQuartermasterItem& Item = *SRMetaProgression::FindQuartermasterItem(ItemId);
+	FSRMarineProfileStore& ProfileStore = FSRMarineProfileStore::Get();
+	if (!ProfileStore.PurchaseUnlock(Item.UnlockId, Item.Cost))
+	{
+		return false;
+	}
+	ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>();
+	if (MarinePlayerState)
+	{
+		MarinePlayerState->SetCurrency(ProfileStore.GetProfile().Currency);
+		MarinePlayerState->GrantPersistentUnlock(Item.UnlockId);
+	}
+	if (Item.Kind == TEXT("WEAPON"))
+	{
+		if (WeaponInventory)
+		{
+			WeaponInventory->AddOwnedWeapon(Item.TargetId);
+		}
+	}
+	else if (Item.Kind == TEXT("PALETTE"))
+	{
+		if (MarinePlayerState)
+		{
+			MarinePlayerState->GrantInGamePaletteUnlock(Item.TargetId);
+		}
+	}
+	SetStationNotice(FString::Printf(TEXT("QUARTERMASTER: UNLOCKED %s (-%d CREDITS)"), *Item.DisplayName, Item.Cost), 4.0f);
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("Quartermaster purchase by %s: %s (%s) for %d credits."),
+		*GetName(), *Item.Id.ToString(), *Item.Kind, Item.Cost);
+	return true;
+}
+
+void ASRMarineCharacter::Server_RequestBuyQuartermasterItem_Implementation(FName ItemId)
+{
+	ApplyQuartermasterPurchase(ItemId);
+}
+
+bool ASRMarineCharacter::ApplyPurchaseSkill(FName SkillId)
+{
+	if (!HasAuthority())
+	{
+		return false;
+	}
+	FString Error;
+	FSRMarineProfileStore& ProfileStore = FSRMarineProfileStore::Get();
+	if (!SRMetaProgression::CanPurchaseSkill(ProfileStore.GetProfile(), SkillId, &Error))
+	{
+		SetStationNotice(FString::Printf(TEXT("SKILL: %s"), *Error), 4.0f);
+		return false;
+	}
+	const float PreviousMaxHealth = GetMaxHealth();
+	if (!ProfileStore.PurchaseSkill(SkillId))
+	{
+		return false;
+	}
+	ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>();
+	if (MarinePlayerState)
+	{
+		MarinePlayerState->ApplySkillPurchase(SkillId);
+	}
+	RefreshSkillEffects();
+	const float NewMaxHealth = GetMaxHealth();
+	if (IsAlive() && NewMaxHealth > PreviousMaxHealth)
+	{
+		Health = FMath::Min(NewMaxHealth, Health + (NewMaxHealth - PreviousMaxHealth));
+	}
+	const FSRMarineSkillDefinition* Skill = SRMetaProgression::FindSkill(SkillId);
+	SetStationNotice(FString::Printf(TEXT("SKILL: %s RANK %d"), Skill ? *Skill->DisplayName : *SkillId.ToString(), GetSkillRank(SkillId)), 4.0f);
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("Skill purchased by %s: %s rank %d."),
+		*GetName(), *SkillId.ToString(), GetSkillRank(SkillId));
+	return true;
+}
+
+void ASRMarineCharacter::Server_RequestBuySkill_Implementation(FName SkillId)
+{
+	ApplyPurchaseSkill(SkillId);
+}
+
 bool ASRMarineCharacter::ApplyCustomizationToMesh()
 {
 	if (LoadoutOutfitId.IsNone() || !USRCustomizationLibrary::FindOutfit(LoadoutOutfitId))
@@ -1143,7 +1333,7 @@ void ASRMarineCharacter::ApplyMovementSpeeds()
 	}
 
 	const USRTunables& Settings = USRTunables::Get();
-	const float Scale = FMath::Max(0.1f, LoadoutSpeedScale);
+	const float Scale = FMath::Max(0.1f, LoadoutSpeedScale) * GetSkillMoveSpeedMultiplier();
 	const float WeaponAimScale = EquippedWeapon ? EquippedWeapon->GetAimMoveSpeedScale() : 1.0f;
 	const float AimScale = bIsAiming ? Settings.AimSpeedScale * WeaponAimScale : 1.0f;
 	// A sprint release can arrive on the server copy after the slide starts. Keep the
@@ -1267,6 +1457,10 @@ void ASRMarineCharacter::EnsureInputAssets()
 	IA_LoadoutOutfit = MakeButton(TEXT("IA_LoadoutOutfit"));
 	IA_LoadoutWeapon = MakeButton(TEXT("IA_LoadoutWeapon"));
 	IA_LoadoutConfirm = MakeButton(TEXT("IA_LoadoutConfirm"));
+	IA_LoadoutNextSkill = MakeButton(TEXT("IA_LoadoutNextSkill"));
+	IA_LoadoutBuySkill = MakeButton(TEXT("IA_LoadoutBuySkill"));
+	IA_LoadoutNextQuartermaster = MakeButton(TEXT("IA_LoadoutNextQuartermaster"));
+	IA_LoadoutBuyQuartermaster = MakeButton(TEXT("IA_LoadoutBuyQuartermaster"));
 
 	BuildMappingContext();
 }
@@ -1338,6 +1532,10 @@ void ASRMarineCharacter::BuildMappingContext()
 	AddKey(IA_LoadoutOutfit, EKeys::N, false, false);
 	AddKey(IA_LoadoutWeapon, EKeys::M, false, false);
 	AddKey(IA_LoadoutConfirm, EKeys::P, false, false);
+	AddKey(IA_LoadoutNextSkill, EKeys::F1, false, false);
+	AddKey(IA_LoadoutBuySkill, EKeys::F2, false, false);
+	AddKey(IA_LoadoutNextQuartermaster, EKeys::F3, false, false);
+	AddKey(IA_LoadoutBuyQuartermaster, EKeys::F4, false, false);
 }
 
 void ASRMarineCharacter::AddInputMappingContext()
@@ -1456,6 +1654,10 @@ void ASRMarineCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	Input->BindAction(IA_LoadoutOutfit, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutNextOutfit);
 	Input->BindAction(IA_LoadoutWeapon, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutNextWeapon);
 	Input->BindAction(IA_LoadoutConfirm, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutConfirm);
+	Input->BindAction(IA_LoadoutNextSkill, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutNextSkill);
+	Input->BindAction(IA_LoadoutBuySkill, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutBuySkill);
+	Input->BindAction(IA_LoadoutNextQuartermaster, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutNextQuartermaster);
+	Input->BindAction(IA_LoadoutBuyQuartermaster, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutBuyQuartermaster);
 	UE_LOG(LogAetherwakeEmpires, Warning,
 		TEXT("[SRInput] bindings ready pawn=%s PC=%s fireAction=%d contextReady=%d"),
 		*GetName(), *GetController()->GetName(), IA_Fire ? 1 : 0, IsInputContextReady() ? 1 : 0);
@@ -2495,6 +2697,50 @@ void ASRMarineCharacter::Input_LoadoutConfirm(const FInputActionValue& Value)
 	}
 }
 
+void ASRMarineCharacter::Input_LoadoutNextSkill(const FInputActionValue& Value)
+{
+	if (ASRPlayerController* SRPC = Cast<ASRPlayerController>(GetController()))
+	{
+		if (SRPC->IsLocalController() && SRPC->IsLoadoutScreenOpen())
+		{
+			SRPC->CycleSkill(1);
+		}
+	}
+}
+
+void ASRMarineCharacter::Input_LoadoutBuySkill(const FInputActionValue& Value)
+{
+	if (ASRPlayerController* SRPC = Cast<ASRPlayerController>(GetController()))
+	{
+		if (SRPC->IsLocalController() && SRPC->IsLoadoutScreenOpen())
+		{
+			SRPC->BuySelectedSkill();
+		}
+	}
+}
+
+void ASRMarineCharacter::Input_LoadoutNextQuartermaster(const FInputActionValue& Value)
+{
+	if (ASRPlayerController* SRPC = Cast<ASRPlayerController>(GetController()))
+	{
+		if (SRPC->IsLocalController() && SRPC->IsLoadoutScreenOpen())
+		{
+			SRPC->CycleQuartermasterItem(1);
+		}
+	}
+}
+
+void ASRMarineCharacter::Input_LoadoutBuyQuartermaster(const FInputActionValue& Value)
+{
+	if (ASRPlayerController* SRPC = Cast<ASRPlayerController>(GetController()))
+	{
+		if (SRPC->IsLocalController() && SRPC->IsLoadoutScreenOpen())
+		{
+			SRPC->BuySelectedQuartermasterItem();
+		}
+	}
+}
+
 // -------------------------------------------------------------------- helpers
 
 void ASRMarineCharacter::SetAiming(bool bNewAiming)
@@ -2872,7 +3118,7 @@ bool ASRMarineCharacter::IsTallCoverFiringBlocked() const
 
 float ASRMarineCharacter::GetMaxHealth() const
 {
-	return USRTunables::Get().MaxHealth;
+	return USRTunables::Get().MaxHealth + SRMetaProgression::GetMaxHealthBonus(GetSkillRank(TEXT("vitality")));
 }
 
 float ASRMarineCharacter::GetVaultHeightLimit() const

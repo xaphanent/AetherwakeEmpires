@@ -120,6 +120,10 @@ public:
 	float GetActiveReloadDuration() const { return ActiveReloadDuration; }
 	float GetActiveReloadRemaining() const { return ActiveReloadRemaining; }
 	float GetDamageMultiplier() const { return DamageMultiplier; }
+	/** Persistent Marine Firepower skill multiplier. Kept apart from the active reload bonus. */
+	UFUNCTION(BlueprintPure, Category = "Weapon")
+	float GetSkillDamageMultiplier() const { return SkillDamageMultiplier; }
+	void SetSkillDamageMultiplier(float Multiplier);
 	int32 GetReloadSeq() const { return ReloadSeq; }
 	/** Local count of reliable server reload-end messages applied to this weapon copy. */
 	int32 GetReloadEndReceiptCount() const { return ReloadEndReceiptCount; }
@@ -335,6 +339,9 @@ protected:
 
 	UPROPERTY(Replicated)
 	float DamageMultiplier = 1.0f;
+
+	UPROPERTY(Replicated)
+	float SkillDamageMultiplier = 1.0f;
 
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Weapon")
 	int32 ProjectileImpactCount = 0;

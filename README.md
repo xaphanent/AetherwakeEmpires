@@ -38,6 +38,16 @@ The runner needs:
 
 The workflow uses the default single-commit checkout because the script only needs `HEAD`. A passing run exits 0. A failed run keeps the `ae-verify-*\logs` folder and uploads it as the `clean-checkout-logs` artifact. The job timeout is 90 minutes; a normal run takes about 9 minutes.
 
+The boss and co-op network runners accept `-LagMs`, `-HostLagMs`, `-LossPct`, and `-HostLossPct` for simulated latency and packet loss tests.
+
+## M5 Marine progression and loadout
+
+The saved Marine profile is `Saved/MarineProfile.txt`. It stores the loadout choice, unlocks, XP, rank, skill points, purchased skill ranks, and credits. The pre-deploy screen opens on spawn. Keys: `J` armor, `L` palette, `N` outfit, `M` weapon, `P` confirm, `F1`/`F2` skill select/buy, `F3`/`F4` Quartermaster select/buy, `H` open or close.
+
+Missions grant XP and credits on a Robot Alien encounter clear. New ranks grant one skill point. The skill tree has Vitality (`+25` maximum hull per rank), Conditioning (`+5%` move speed, needs Vitality 1), Firepower (`+8%` weapon damage), and Scavenger (`+15%` mission credits, needs Firepower 1). The Quartermaster sells non-starter catalog weapons and non-starter in-game palettes for credits. IAP palettes are not sold for credits. Purchases and loadout changes save at once and return on the next Marine spawn.
+
+`Scripts/run_utility_selftest.ps1` checks the profile, loadout, skill tree, Quartermaster, and save/load behavior. Latest run: **PASS (105 checks, 0 failed)**.
+
 ## Station map
 
 The station map is `/Game/Maps/L_Station`. It is the default game map. The map holds one station generator and one PlayerStart.
@@ -165,7 +175,7 @@ Run the self-test:
 
 In normal play, press `T` to spawn an enemy in front of the Marine and `Y` to cycle the enemy difficulty mode through Easy, Medium, Hard, and Nightmare. The HUD shows the active difficulty at the top right. New enemies spawn with the active mode, and changing the mode applies it to every existing enemy.
 
-The report is `Saved/UtilityIntelligenceTestReport.txt`. The self-test also checks hearing: an out-of-range noise is ignored, in-range noise is heard and recorded, the brain selects Investigate, the enemy walks to the noise, clears the investigation on arrival, and returns to normal decisions. It also checks that a live enemy auto-selects Advance against a full-health Marine at long range, that fixed 3000 cm selects Advance in Easy, Medium, and Hard but Suppress in Nightmare, and that Advance, Take Cover, and Investigate route around live level cover. Latest run: **PASS (59 checks, 0 failed)**, Advance moved the enemy from 3100 cm to 2952 cm in 0.50 s. Rebuild the preview assets after changing their defaults:
+The report is `Saved/UtilityIntelligenceTestReport.txt`. The self-test also checks hearing: an out-of-range noise is ignored, in-range noise is heard and recorded, the brain selects Investigate, the enemy walks to the noise, clears the investigation on arrival, and returns to normal decisions. It also checks that a live enemy auto-selects Advance against a full-health Marine at long range, that fixed 3000 cm selects Advance in Easy, Medium, and Hard but Suppress in Nightmare, and that Advance, Take Cover, and Investigate route around live level cover. Latest run: **PASS (105 checks, 0 failed)**, Advance moved the enemy from 3100 cm to 2952 cm in 0.50 s. Rebuild the preview assets after changing their defaults:
 
 ```powershell
 & "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" .\AetherwakeEmpires.uproject -run=pythonscript -script="Scripts/Python/build_utility_assets.py"

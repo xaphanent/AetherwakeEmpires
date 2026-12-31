@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -37,6 +38,29 @@ inline bool SRIsNetTestSession()
 }
 
 class AActor;
+
+/** Apply optional -SRLag/-SRLoss style link simulation to a player controller's net driver. */
+inline void SRApplySimulatedLink(APlayerController* PC, const TCHAR* LossArg, const TCHAR* LagArg, const TCHAR* Label,
+	const TFunction<void(const FString&, const FString&)>& LogStep)
+{
+	if (!PC)
+	{
+		return;
+	}
+	int32 LossPercent = 0;
+	if (FParse::Value(FCommandLine::Get(), LossArg, LossPercent) && LossPercent > 0)
+	{
+		PC->ConsoleCommand(FString::Printf(TEXT("Net PktLoss=%d"), LossPercent));
+		LogStep(Label, FString::Printf(TEXT("packet loss %d percent"), LossPercent));
+	}
+	int32 LagMs = 0;
+	if (FParse::Value(FCommandLine::Get(), LagArg, LagMs) && LagMs > 0)
+	{
+		PC->ConsoleCommand(FString::Printf(TEXT("Net PktLag=%d"), LagMs));
+		PC->ConsoleCommand(FString::Printf(TEXT("Net PktLagVariance=%d"), FMath::Max(1, LagMs / 4)));
+		LogStep(Label, FString::Printf(TEXT("latency %d ms"), LagMs));
+	}
+}
 
 /** Test-only target hit hook: records the hit on the replicated test-state actor. */
 void SRTestRecordTargetHit(AActor* Target, float NewHealth);

@@ -23,6 +23,8 @@
 #include "GameFramework/PlayerController.h"
 #include "Player/SRMarineCharacter.h"
 #include "Player/SRMarineProfile.h"
+#include "Player/SRMetaProgression.h"
+#include "Weapons/SRWeaponInventoryComponent.h"
 #include "SRTunables.h"
 #include "Weapons/SRWeaponBase.h"
 #include "Weapons/SRGrenade.h"
@@ -2345,6 +2347,60 @@ void ASRUtilitySelfTest::RunChecks()
 		Check(bCorruptOk, TEXT("corrupt Marine profile file loads the default profile"),
 			FString::Printf(TEXT("version=%d xp=%d rank=%d skill=%d currency=%d unlocks=%d"),
 				Corrupt.Version, Corrupt.Experience, Corrupt.Rank, Corrupt.SkillPoints, Corrupt.Currency, Corrupt.Unlocks.Num()));
+
+		// Skill tree: prereq, point spend, rank cap and saved ranks.
+		ProfileStore.ResetForTest(true);
+		const bool bPrereqRejected = !ProfileStore.PurchaseSkill(TEXT("conditioning"));
+		const bool bSkillXp = ProfileStore.AddExperience(700);
+		const bool bVitality = ProfileStore.PurchaseSkill(TEXT("vitality"));
+		const bool bConditioning = ProfileStore.PurchaseSkill(TEXT("conditioning"));
+		const bool bFirepower = ProfileStore.PurchaseSkill(TEXT("firepower"));
+		const bool bScavenger = ProfileStore.PurchaseSkill(TEXT("scavenger"));
+		const bool bNoPointsRejected = !ProfileStore.PurchaseSkill(TEXT("firepower"));
+		const bool bUnknownSkillRejected = !ProfileStore.PurchaseSkill(TEXT("not_a_skill"));
+		ProfileStore.ReloadForTest();
+		const FSRMarineProfile& SkillProfile = ProfileStore.GetProfile();
+		const bool bSkillTreeOk = bPrereqRejected && bSkillXp && bVitality && bConditioning && bFirepower
+			&& bScavenger && bNoPointsRejected && bUnknownSkillRejected
+			&& SkillProfile.IsValid() && SkillProfile.Experience == 700 && SkillProfile.Rank == 5
+			&& SkillProfile.SkillPoints == 0
+			&& SRMetaProgression::GetSkillRank(SkillProfile, TEXT("vitality")) == 1
+			&& SRMetaProgression::GetSkillRank(SkillProfile, TEXT("conditioning")) == 1
+			&& SRMetaProgression::GetSkillRank(SkillProfile, TEXT("firepower")) == 1
+			&& SRMetaProgression::GetSkillRank(SkillProfile, TEXT("scavenger")) == 1;
+		Check(bSkillTreeOk, TEXT("skill tree checks prerequisites, spends points and saves ranks"),
+			FString::Printf(TEXT("xp=%d rank=%d skillPoints=%d ranks=%d/%d/%d/%d prereqRejected=%d noPointsRejected=%d"),
+				SkillProfile.Experience, SkillProfile.Rank, SkillProfile.SkillPoints,
+				SRMetaProgression::GetSkillRank(SkillProfile, TEXT("vitality")),
+				SRMetaProgression::GetSkillRank(SkillProfile, TEXT("conditioning")),
+				SRMetaProgression::GetSkillRank(SkillProfile, TEXT("firepower")),
+				SRMetaProgression::GetSkillRank(SkillProfile, TEXT("scavenger")),
+				bPrereqRejected ? 1 : 0, bNoPointsRejected ? 1 : 0));
+
+		// Quartermaster: spend credits, unlock weapon and palette, keep IAP out of credit sales.
+		ProfileStore.ResetForTest(true);
+		ProfileStore.AddCurrency(150);
+		const FSRQuartermasterItem* ScoutItem = SRMetaProgression::FindQuartermasterItem(TEXT("scout_carbine"));
+		const FSRQuartermasterItem* PaletteItem = SRMetaProgression::FindQuartermasterItem(TEXT("AzureVanguard"));
+		const bool bScoutUnlock = ScoutItem && ProfileStore.PurchaseUnlock(ScoutItem->UnlockId, ScoutItem->Cost);
+		const bool bDuplicateRejected = ScoutItem && !ProfileStore.PurchaseUnlock(ScoutItem->UnlockId, ScoutItem->Cost);
+		const bool bPaletteUnlock = PaletteItem && ProfileStore.PurchaseUnlock(PaletteItem->UnlockId, PaletteItem->Cost);
+		const FSRQuartermasterItem* ExpensiveItem = SRMetaProgression::FindQuartermasterItem(TEXT("heavy_assault_cannon"));
+		const bool bTooExpensiveRejected = ExpensiveItem && !ProfileStore.PurchaseUnlock(ExpensiveItem->UnlockId, ExpensiveItem->Cost);
+		const bool bIapNotSold = !SRMetaProgression::FindQuartermasterItem(TEXT("ObsidianPrime"));
+		ProfileStore.ReloadForTest();
+		const FSRMarineProfile& StoreProfile = ProfileStore.GetProfile();
+		const bool bQuartermasterOk = bScoutUnlock && bDuplicateRejected && bPaletteUnlock
+			&& bTooExpensiveRejected && bIapNotSold && StoreProfile.IsValid()
+			&& StoreProfile.Currency == 20
+			&& StoreProfile.Unlocks.Contains(SRMetaProgression::MakeWeaponUnlockId(TEXT("scout_carbine")))
+			&& StoreProfile.Unlocks.Contains(SRMetaProgression::MakePaletteUnlockId(TEXT("AzureVanguard")));
+		Check(bQuartermasterOk, TEXT("Quartermaster spends credits, blocks duplicates and saves unlocks"),
+			FString::Printf(TEXT("currency=%d unlocks=%d scout=%s palette=%s duplicateRejected=%d iapSold=%d"),
+				StoreProfile.Currency, StoreProfile.Unlocks.Num(),
+				StoreProfile.Unlocks.Contains(SRMetaProgression::MakeWeaponUnlockId(TEXT("scout_carbine"))) ? TEXT("yes") : TEXT("no"),
+				StoreProfile.Unlocks.Contains(SRMetaProgression::MakePaletteUnlockId(TEXT("AzureVanguard"))) ? TEXT("yes") : TEXT("no"),
+				bDuplicateRejected ? 1 : 0, bIapNotSold ? 0 : 1));
 		ProfileStore.ResetForTest(true);
 	}
 
@@ -2406,9 +2462,81 @@ void ASRUtilitySelfTest::RunChecks()
 				AfterRejectWeapon ? *AfterRejectWeapon->GetCatalogWeaponId().ToString() : TEXT("none"),
 				AfterReject.LoadoutPreset));
 
+		// Persistent Marine on a new spawn: saved loadout, purchased weapon, and skill effects.
+		ProfileStore.AddExperience(700);
+		const bool bRestoreVitality = ProfileStore.PurchaseSkill(TEXT("vitality"));
+		const bool bRestoreConditioning = ProfileStore.PurchaseSkill(TEXT("conditioning"));
+		const bool bRestoreFirepower = ProfileStore.PurchaseSkill(TEXT("firepower"));
+		const bool bRestoreScavenger = ProfileStore.PurchaseSkill(TEXT("scavenger"));
+		ProfileStore.AddCurrency(100);
+		const FSRQuartermasterItem* RestoreScout = SRMetaProgression::FindQuartermasterItem(TEXT("scout_carbine"));
+		const bool bRestoreWeaponUnlock = RestoreScout && ProfileStore.PurchaseUnlock(RestoreScout->UnlockId, RestoreScout->Cost);
+		const bool bRestoreLoadoutSaved = ProfileStore.SetLoadout(2, TEXT("marine_armor_heavy"), StarterPalette, TEXT("scout_carbine"));
+		ASRMarineCharacter* RestoredMarine = GetWorld() ? GetWorld()->SpawnActor<ASRMarineCharacter>(
+			ASRMarineCharacter::StaticClass(), FVector(5200.0f, 5000.0f, 300.0f), FRotator::ZeroRotator, LoadoutSpawnParams) : nullptr;
+		const ASRWeaponBase* RestoredWeapon = RestoredMarine ? RestoredMarine->GetEquippedWeapon() : nullptr;
+		const USRWeaponInventoryComponent* RestoredInventory = RestoredMarine ? RestoredMarine->GetWeaponInventory() : nullptr;
+		const bool bPersistentSpawnOk = bRestoreVitality && bRestoreConditioning && bRestoreFirepower
+			&& bRestoreScavenger && bRestoreWeaponUnlock && bRestoreLoadoutSaved && RestoredMarine
+			&& RestoredMarine->GetArmorTier() == ESRArmorTier::Heavy
+			&& RestoredMarine->GetLoadoutOutfitId() == FName(TEXT("marine_armor_heavy"))
+			&& RestoredMarine->GetLoadoutPaletteId() == StarterPalette
+			&& RestoredWeapon && RestoredWeapon->GetCatalogWeaponId() == FName(TEXT("scout_carbine"))
+			&& RestoredInventory && RestoredInventory->OwnsWeapon(TEXT("scout_carbine"))
+			&& FMath::IsNearlyEqual(RestoredMarine->GetMaxHealth(), USRTunables::Get().MaxHealth + 25.0f, 0.1f)
+			&& FMath::IsNearlyEqual(RestoredMarine->GetSkillMoveSpeedMultiplier(), 1.05f, 0.001f)
+			&& FMath::IsNearlyEqual(RestoredMarine->GetSkillDamageMultiplier(), 1.08f, 0.001f)
+			&& RestoredWeapon && FMath::IsNearlyEqual(RestoredWeapon->GetSkillDamageMultiplier(), 1.08f, 0.001f);
+		Check(bPersistentSpawnOk, TEXT("new Marine restores saved loadout, Quartermaster weapon and skill effects"),
+			FString::Printf(TEXT("armor=%d outfit=%s palette=%s weapon=%s scoutOwned=%d maxHealth=%.0f speedSkill=%.2f damageSkill=%.2f weaponSkill=%.2f"),
+				RestoredMarine ? static_cast<int32>(RestoredMarine->GetArmorTier()) : -1,
+				RestoredMarine ? *RestoredMarine->GetLoadoutOutfitId().ToString() : TEXT("none"),
+				RestoredMarine ? *RestoredMarine->GetLoadoutPaletteId().ToString() : TEXT("none"),
+				RestoredWeapon ? *RestoredWeapon->GetCatalogWeaponId().ToString() : TEXT("none"),
+				RestoredInventory && RestoredInventory->OwnsWeapon(TEXT("scout_carbine")) ? 1 : 0,
+				RestoredMarine ? RestoredMarine->GetMaxHealth() : 0.0f,
+				RestoredMarine ? RestoredMarine->GetSkillMoveSpeedMultiplier() : 0.0f,
+				RestoredMarine ? RestoredMarine->GetSkillDamageMultiplier() : 0.0f,
+				RestoredWeapon ? RestoredWeapon->GetSkillDamageMultiplier() : 0.0f));
+
+		// Live Quartermaster purchase and redeploy uses the bought palette and weapon.
+		if (RestoredMarine)
+		{
+			ProfileStore.AddCurrency(200);
+			const bool bRedeployScout = !RestoredMarine->ApplyQuartermasterPurchase(TEXT("scout_carbine"));
+			const bool bLivePalette = RestoredMarine->ApplyQuartermasterPurchase(TEXT("AzureVanguard"));
+			const bool bLiveTactical = RestoredMarine->ApplyQuartermasterPurchase(TEXT("tactical_auto_shotgun"));
+			const bool bRejectIap = !RestoredMarine->ApplyQuartermasterPurchase(TEXT("ObsidianPrime"));
+			const bool bRejectUnknown = !RestoredMarine->ApplyQuartermasterPurchase(TEXT("not_an_item"));
+			const bool bRedeploy = RestoredMarine->ApplyDeployLoadout(2, TEXT("marine_armor_heavy"), TEXT("AzureVanguard"), TEXT("tactical_auto_shotgun"));
+			const ASRWeaponBase* RedeployWeapon = RestoredMarine->GetEquippedWeapon();
+			ProfileStore.ReloadForTest();
+			const FSRMarineProfile& LiveProfile = ProfileStore.GetProfile();
+			const bool bLiveQuartermasterOk = bRedeployScout && bLivePalette && bLiveTactical
+				&& bRejectIap && bRejectUnknown && bRedeploy && RedeployWeapon
+				&& RedeployWeapon->GetCatalogWeaponId() == FName(TEXT("tactical_auto_shotgun"))
+				&& RestoredMarine->GetLoadoutPaletteId() == FName(TEXT("AzureVanguard"))
+				&& LiveProfile.Currency == 90
+				&& LiveProfile.Unlocks.Contains(SRMetaProgression::MakePaletteUnlockId(TEXT("AzureVanguard")))
+				&& LiveProfile.Unlocks.Contains(SRMetaProgression::MakeWeaponUnlockId(TEXT("tactical_auto_shotgun")))
+				&& LiveProfile.PaletteId == FName(TEXT("AzureVanguard"))
+				&& LiveProfile.WeaponId == FName(TEXT("tactical_auto_shotgun"));
+			Check(bLiveQuartermasterOk, TEXT("Quartermaster purchase updates Marine inventory, palette and saved loadout"),
+				FString::Printf(TEXT("currency=%d palette=%s weapon=%s owned=%d/%d redeploy=%d"),
+					LiveProfile.Currency, *RestoredMarine->GetLoadoutPaletteId().ToString(),
+					RedeployWeapon ? *RedeployWeapon->GetCatalogWeaponId().ToString() : TEXT("none"),
+					LiveProfile.Unlocks.Contains(SRMetaProgression::MakeWeaponUnlockId(TEXT("tactical_auto_shotgun"))) ? 1 : 0,
+					LiveProfile.Unlocks.Contains(SRMetaProgression::MakePaletteUnlockId(TEXT("AzureVanguard"))) ? 1 : 0,
+					bRedeploy ? 1 : 0));
+		}
+
 		if (LoadoutMarine)
 		{
 			LoadoutMarine->Destroy();
+		}
+		if (RestoredMarine)
+		{
+			RestoredMarine->Destroy();
 		}
 		ProfileStore.ResetForTest(true);
 	}

@@ -383,6 +383,15 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 		WriteReport();
 		return;
 	}
+	if (!bSimulatedLinkApplied)
+	{
+		if (APlayerController* LocalPC = FindLocalController())
+		{
+			bSimulatedLinkApplied = true;
+			SRApplySimulatedLink(LocalPC, TEXT("SRHostLoss="), TEXT("SRHostLag="), TEXT("host link"),
+				[this](const FString& Step, const FString& Detail) { LogStep(Step, Detail); });
+		}
+	}
 
 	UWorld* World = GetWorld();
 	ASRGameMode* GameMode = World ? Cast<ASRGameMode>(World->GetAuthGameMode()) : nullptr;
@@ -767,11 +776,13 @@ void ASRNetBossTest::Tick(float DeltaSeconds)
 		}
 		Check(AllClientsAcked(7), TEXT("clients observe boss death and cleared Drone adds"),
 			FString::Printf(TEXT("acks=%s waited=%.2fs"), *AckSummary(), StateTime));
+		PublishedStage = 8;
 		State = 8;
 		StateTime = 0.0f;
+		ForceNetUpdate();
 		break;
 	}
-	case 8: // Give the client time to finish its report, then write the host report.
+	case 8: // Give clients time to see the final acknowledgement and finish their reports.
 	{
 		if (StateTime >= 1.0f)
 		{
@@ -939,6 +950,12 @@ void ASRNetBossObserver::Tick(float DeltaSeconds)
 		}
 		return;
 	}
+	if (!bSimulatedLinkApplied)
+	{
+		bSimulatedLinkApplied = true;
+		SRApplySimulatedLink(LocalPC, TEXT("SRLoss="), TEXT("SRLag="), TEXT("client link"),
+			[this](const FString& Step, const FString& Detail) { LogStep(Step, Detail); });
+	}
 	if (!Relay)
 	{
 		for (TActorIterator<ASRNetBossClientRelay> It(GetWorld()); It; ++It)
@@ -989,7 +1006,7 @@ void ASRNetBossObserver::Tick(float DeltaSeconds)
 	}
 
 	const int32 HostStage = HostTest->GetPublishedStage();
-	if (HostStage > AckedStage)
+	if (HostStage > AckedStage && HostStage <= 7)
 	{
 		if (PendingStage != HostStage)
 		{
@@ -1191,7 +1208,7 @@ void ASRNetBossObserver::Tick(float DeltaSeconds)
 	if (bFinalWait)
 	{
 		FinalWaitTime += DeltaSeconds;
-		if (FinalWaitTime >= 0.5f)
+		if (HostTest->GetPublishedStage() >= 8 || FinalWaitTime >= 10.0f)
 		{
 			Finish();
 		}

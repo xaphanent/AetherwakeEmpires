@@ -215,6 +215,15 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 	{
 		return;
 	}
+	if (!bSimulatedLinkApplied)
+	{
+		if (APlayerController* LocalPC = FindLocalController())
+		{
+			bSimulatedLinkApplied = true;
+			SRApplySimulatedLink(LocalPC, TEXT("SRHostLoss="), TEXT("SRHostLag="), TEXT("host link"),
+				[this](const FString& Step, const FString& Detail) { LogStep(Step, Detail); });
+		}
+	}
 	switch (State)
 	{
 	case 0: // Spawn one Trooper and damage it while only the host is connected.
@@ -677,6 +686,18 @@ void ASRNetCoopScaleObserver::Tick(float DeltaSeconds)
 			Finish();
 		}
 		return;
+	}
+	if (!bSimulatedLinkApplied)
+	{
+		if (APlayerController* LocalPC = UGameplayStatics::GetPlayerController(this, 0))
+		{
+			if (LocalPC->GetNetConnection())
+			{
+				bSimulatedLinkApplied = true;
+				SRApplySimulatedLink(LocalPC, TEXT("SRLoss="), TEXT("SRLag="), TEXT("client link"),
+					[this](const FString& Step, const FString& Detail) { LogStep(Step, Detail); });
+			}
+		}
 	}
 
 	if (TotalTime > CoopScaleClientTimeoutSeconds)

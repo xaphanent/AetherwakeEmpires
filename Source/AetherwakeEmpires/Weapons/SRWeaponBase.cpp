@@ -113,6 +113,7 @@ void ASRWeaponBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 	DOREPLIFETIME(ASRWeaponBase, ActiveReloadRemaining);
 	DOREPLIFETIME(ASRWeaponBase, ActiveReloadOutcomeSeq);
 	DOREPLIFETIME(ASRWeaponBase, DamageMultiplier);
+	DOREPLIFETIME(ASRWeaponBase, SkillDamageMultiplier);
 	DOREPLIFETIME(ASRWeaponBase, ProjectileImpactCount);
 	DOREPLIFETIME(ASRWeaponBase, CatalogWeaponId);
 	DOREPLIFETIME(ASRWeaponBase, EquippedParts);
@@ -554,6 +555,11 @@ float ASRWeaponBase::GetAimMoveSpeedScale() const
 	return GetHandlingPenalty().AimMoveSpeedScale;
 }
 
+void ASRWeaponBase::SetSkillDamageMultiplier(float Multiplier)
+{
+	SkillDamageMultiplier = FMath::Clamp(Multiplier, 0.1f, 5.0f);
+}
+
 void ASRWeaponBase::SetEquippedBy(ASRMarineCharacter* NewOwnerCharacter)
 {
 	OwningMarine = NewOwnerCharacter;
@@ -562,6 +568,7 @@ void ASRWeaponBase::SetEquippedBy(ASRMarineCharacter* NewOwnerCharacter)
 	{
 		return;
 	}
+	SetSkillDamageMultiplier(NewOwnerCharacter->GetSkillDamageMultiplier());
 
 	SetOwner(NewOwnerCharacter);
 	USkeletalMeshComponent* HolderMesh = NewOwnerCharacter->GetMesh();
@@ -817,7 +824,7 @@ void ASRWeaponBase::FireShotInternal(const FRotator* AimOverride)
 				{
 					UGameplayStatics::ApplyPointDamage(
 						HitActor,
-						Stats.Damage * DamageMultiplier * BonusMultiplier,
+						Stats.Damage * DamageMultiplier * SkillDamageMultiplier * BonusMultiplier,
 						PelletDirection,
 						Hit,
 						Marine->GetController(),
@@ -916,7 +923,7 @@ void ASRWeaponBase::SpawnProjectile(const FVector& Direction)
 		return;
 	}
 
-	Projectile->InitProjectile(ShotDirection, Speed, Stats.Damage * DamageMultiplier, Stats.Range, this, Marine->GetController(), Marine);
+	Projectile->InitProjectile(ShotDirection, Speed, Stats.Damage * DamageMultiplier * SkillDamageMultiplier, Stats.Range, this, Marine->GetController(), Marine);
 	OnProjectileSpawned.Broadcast(Projectile);
 }
 

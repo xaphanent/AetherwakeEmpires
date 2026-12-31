@@ -14,6 +14,7 @@
 #include "Misc/Parse.h"
 #include "Player/SRMarineCharacter.h"
 #include "Player/SRMarineProfile.h"
+#include "Player/SRMetaProgression.h"
 #include "SRTunables.h"
 #include "AetherwakeEmpires.h"
 #include "Station/SRStationGenerator.h"
@@ -65,6 +66,13 @@ void ASRGameMode::PreLogin(const FString& Options, const FString& Address, const
 void ASRGameMode::PostLogin(APlayerController* NewPlayer)
 {
 	Super::PostLogin(NewPlayer);
+	if (NewPlayer)
+	{
+		if (ASRPlayerState* MarinePlayerState = NewPlayer->GetPlayerState<ASRPlayerState>())
+		{
+			MarinePlayerState->ApplyProfileProgress(FSRMarineProfileStore::Get().GetProfile());
+		}
+	}
 	RefreshEnemyCoopScaling();
 }
 
@@ -240,8 +248,11 @@ void ASRGameMode::NotifyAlienEncounterCleared(ASRAlienWaveSpawner* Encounter)
 	RewardedEncounters.Add(Encounter);
 
 	const USRTunables& Settings = USRTunables::Get();
+	FSRMarineProfileStore& ProfileStore = FSRMarineProfileStore::Get();
 	const int32 RewardExperience = FMath::Max(0, Settings.EncounterClearExperience);
-	const int32 RewardCurrency = FMath::Max(0, Settings.EncounterClearCurrency);
+	const int32 ScavengerRank = SRMetaProgression::GetSkillRank(ProfileStore.GetProfile(), TEXT("scavenger"));
+	const int32 RewardCurrency = FMath::RoundToInt(
+		FMath::Max(0, Settings.EncounterClearCurrency) * SRMetaProgression::GetCurrencyMultiplier(ScavengerRank));
 	LastMissionRewardExperience = RewardExperience;
 	LastMissionRewardCurrency = RewardCurrency;
 	ClearedEncounterCount += 1;
@@ -262,6 +273,7 @@ void ASRGameMode::NotifyAlienEncounterCleared(ASRAlienWaveSpawner* Encounter)
 			if (ASRPlayerState* MarinePlayerState = PC->GetPlayerState<ASRPlayerState>())
 			{
 				MarinePlayerState->AddExperience(RewardExperience);
+				MarinePlayerState->AddCurrency(RewardCurrency);
 				++RewardedPlayers;
 			}
 			if (ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(PC->GetPawn()))
@@ -272,7 +284,6 @@ void ASRGameMode::NotifyAlienEncounterCleared(ASRAlienWaveSpawner* Encounter)
 		}
 	}
 
-	FSRMarineProfileStore& ProfileStore = FSRMarineProfileStore::Get();
 	ProfileStore.AddExperience(RewardExperience);
 	ProfileStore.AddCurrency(RewardCurrency);
 	const FSRMarineProfile& Profile = ProfileStore.GetProfile();

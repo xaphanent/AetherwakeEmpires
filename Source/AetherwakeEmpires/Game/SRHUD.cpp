@@ -2,6 +2,8 @@
 #include "Game/SRPlayerController.h"
 #include "Loadout/SRCustomizationRuntime.h"
 #include "Loadout/SRLoadoutDataAsset.h"
+#include "Player/SRMarineProfile.h"
+#include "Player/SRMetaProgression.h"
 
 #include "AI/SRAlienWaveSpawner.h"
 #include "AI/SRDifficulty.h"
@@ -522,71 +524,175 @@ void ASRHUD::DrawLoadoutScreen(const ASRPlayerController* PC, const ASRMarineCha
 	{
 		return;
 	}
-	const float PanelW = 760.0f;
-	const float PanelH = 360.0f;
-	const float PanelX = (ScreenWidth - PanelW) * 0.5f;
-	const float PanelY = FMath::Max(40.0f, (ScreenHeight - PanelH) * 0.5f - 40.0f);
-	DrawRect(FLinearColor(0.02f, 0.03f, 0.05f, 0.92f), PanelX, PanelY, PanelW, PanelH);
+	const float PanelW = 1160.0f;
+	const float PanelH = 600.0f;
+	const float PanelX = FMath::Max(20.0f, (ScreenWidth - PanelW) * 0.5f);
+	const float PanelY = FMath::Max(24.0f, (ScreenHeight - PanelH) * 0.5f - 24.0f);
+	DrawRect(FLinearColor(0.02f, 0.03f, 0.05f, 0.94f), PanelX, PanelY, PanelW, PanelH);
 	DrawRect(FLinearColor(0.35f, 0.72f, 0.95f, 0.95f), PanelX, PanelY, PanelW, 3.0f);
 
 	const FLinearColor White(0.90f, 0.94f, 0.98f);
 	const FLinearColor Cyan(0.55f, 0.86f, 1.0f);
 	const FLinearColor Gold(1.0f, 0.80f, 0.32f);
 	const FLinearColor Dim(0.66f, 0.72f, 0.78f);
-	float X = PanelX + 24.0f;
-	float Y = PanelY + 16.0f;
+	const FLinearColor Green(0.45f, 0.95f, 0.58f);
+	const float TopY = PanelY + 16.0f;
+	const int32 Rank = PC->GetProgressionRank();
+	const int32 Experience = PC->GetProgressionExperience();
+	const int32 NextRankXP = FSRMarineProfile::GetTotalExperienceForRank(Rank + 1);
 
-	const int32 PresetCount = USRTunables::GetPresetCount();
-	const int32 PresetIndex = FMath::Clamp(PC->GetPendingLoadoutPreset(), 0, FMath::Max(0, PresetCount - 1));
-	const FSRLoadoutPreset Preset = USRTunables::GetPreset(PresetIndex);
-	const FName OutfitId = PC->GetPendingLoadoutOutfit();
-	const FName PaletteId = PC->GetPendingLoadoutPalette();
-	const FName WeaponId = PC->GetPendingLoadoutWeapon();
+	DrawLabel(TEXT("PRE-DEPLOY LOADOUT"), PanelX + 24.0f, TopY, Cyan, 1.55f);
+	DrawLabel(FString::Printf(TEXT("RANK %d   XP %d / %d   SKILL POINTS %d   CREDITS %d"),
+		Rank, Experience, NextRankXP, PC->GetProgressionSkillPoints(), PC->GetProgressionCurrency()),
+		PanelX + 330.0f, TopY + 8.0f, Gold, 1.0f);
+	DrawLabel(TEXT("[P] CONFIRM DEPLOY   [H] CLOSE"), PanelX + 880.0f, TopY + 8.0f, Gold, 0.9f);
+	const float ColumnY = TopY + 48.0f;
+	DrawRect(FLinearColor(0.35f, 0.72f, 0.95f, 0.35f), PanelX + 24.0f, ColumnY - 8.0f, PanelW - 48.0f, 1.0f);
 
-	DrawLabel(TEXT("PRE-DEPLOY LOADOUT"), X, Y, Cyan, 1.55f);
-	DrawLabel(TEXT("[P] CONFIRM DEPLOY   [H] CLOSE"), PanelX + 470.0f, Y + 6.0f, Gold, 1.0f);
-	Y += 40.0f;
-
-	DrawLabel(FString::Printf(TEXT("ARMOR  [J]  %s (%d/%d)"), *Preset.DisplayName, PresetIndex + 1, PresetCount),
-		X, Y, White, 1.15f);
-	Y += 24.0f;
-	DrawLabel(FString::Printf(TEXT("   SPEED %.2f   RESIST %.0f%%   GRENADES %d   VAULT %.2f"),
-		Preset.SpeedScale, Preset.DamageResistance * 100.0f, Preset.GrenadeCount, Preset.VaultHeightScale),
-		X, Y, Dim, 0.95f);
-	Y += 30.0f;
-
-	FString OutfitName = OutfitId.ToString();
-	if (const FSRCustomizationOutfit* Outfit = USRCustomizationLibrary::FindOutfit(OutfitId))
+	// Left column: loadout choices.
 	{
-		OutfitName = Outfit->DisplayName;
-	}
-	DrawLabel(FString::Printf(TEXT("OUTFIT [N]  %s (%s)"), *OutfitName, *OutfitId.ToString()), X, Y, White, 1.05f);
-	Y += 24.0f;
+		float X = PanelX + 24.0f;
+		float Y = ColumnY;
+		const int32 PresetCount = USRTunables::GetPresetCount();
+		const int32 PresetIndex = FMath::Clamp(PC->GetPendingLoadoutPreset(), 0, FMath::Max(0, PresetCount - 1));
+		const FSRLoadoutPreset Preset = USRTunables::GetPreset(PresetIndex);
 
-	FString PaletteName = PaletteId.ToString();
-	if (const FSRCustomizationPalette* Palette = USRCustomizationLibrary::FindPalette(PaletteId))
+		DrawLabel(TEXT("LOADOUT"), X, Y, Cyan, 1.2f);
+		Y += 28.0f;
+		DrawLabel(FString::Printf(TEXT("ARMOR  [J]  %s (%d/%d)"), *Preset.DisplayName, PresetIndex + 1, PresetCount),
+			X, Y, White, 1.05f);
+		Y += 22.0f;
+		DrawLabel(FString::Printf(TEXT("SPEED %.2f  RESIST %.0f%%  GRENADES %d  VAULT %.2f"),
+			Preset.SpeedScale, Preset.DamageResistance * 100.0f, Preset.GrenadeCount, Preset.VaultHeightScale),
+			X, Y, Dim, 0.88f);
+		Y += 30.0f;
+
+		const FName OutfitId = PC->GetPendingLoadoutOutfit();
+		FString OutfitName = OutfitId.ToString();
+		if (const FSRCustomizationOutfit* Outfit = USRCustomizationLibrary::FindOutfit(OutfitId))
+		{
+			OutfitName = Outfit->DisplayName;
+		}
+		DrawLabel(FString::Printf(TEXT("OUTFIT [N]  %s"), *OutfitName), X, Y, White, 1.0f);
+		Y += 22.0f;
+		DrawLabel(FString::Printf(TEXT("  %s"), *OutfitId.ToString()), X, Y, Dim, 0.82f);
+		Y += 28.0f;
+
+		const FName PaletteId = PC->GetPendingLoadoutPalette();
+		FString PaletteName = PaletteId.ToString();
+		if (const FSRCustomizationPalette* Palette = USRCustomizationLibrary::FindPalette(PaletteId))
+		{
+			PaletteName = Palette->DisplayName;
+		}
+		DrawLabel(FString::Printf(TEXT("PALETTE [L]  %s"), *PaletteName), X, Y, White, 1.0f);
+		Y += 22.0f;
+		DrawLabel(FString::Printf(TEXT("  %s   unlocked palettes can be cycled"), *PaletteId.ToString()), X, Y, Dim, 0.82f);
+		Y += 28.0f;
+
+		const FName WeaponId = PC->GetPendingLoadoutWeapon();
+		FString WeaponName = WeaponId.ToString();
+		if (const FSRWeaponDefinition* Definition = SRWeaponCatalog::FindWeapon(WeaponId))
+		{
+			WeaponName = Definition->DisplayName;
+		}
+		DrawLabel(FString::Printf(TEXT("WEAPON [M]  %s"), *WeaponName), X, Y, White, 1.0f);
+		Y += 22.0f;
+		DrawLabel(FString::Printf(TEXT("  %s"), *WeaponId.ToString()), X, Y, Dim, 0.82f);
+		Y += 32.0f;
+
+		DrawRect(FLinearColor(0.45f, 0.50f, 0.56f, 0.5f), X, Y, 330.0f, 1.0f);
+		Y += 12.0f;
+		DrawLabel(TEXT("Armor changes speed, vault and grenades."), X, Y, Dim, 0.86f);
+		Y += 18.0f;
+		DrawLabel(TEXT("Palettes and weapons follow saved unlocks."), X, Y, Dim, 0.86f);
+		Y += 18.0f;
+		DrawLabel(TEXT("Skills and store choices save at once."), X, Y, Dim, 0.86f);
+	}
+
+	// Middle column: skill tree.
+	DrawRect(FLinearColor(0.45f, 0.50f, 0.56f, 0.5f), PanelX + 370.0f, ColumnY, 1.0f, 448.0f);
 	{
-		PaletteName = Palette->DisplayName;
+		float X = PanelX + 390.0f;
+		float Y = ColumnY;
+		DrawLabel(TEXT("SKILL TREE  [F1] NEXT  [F2] BUY"), X, Y, Cyan, 1.2f);
+		Y += 28.0f;
+		const TArray<FSRMarineSkillDefinition>& Skills = SRMetaProgression::GetSkills();
+		const int32 Selected = FMath::Clamp(PC->GetSelectedSkillIndex(), 0, FMath::Max(0, Skills.Num() - 1));
+		for (int32 Index = 0; Index < Skills.Num(); ++Index)
+		{
+			const FSRMarineSkillDefinition& Skill = Skills[Index];
+			const int32 SkillRank = PC->GetPlayerSkillRank(Skill.Id);
+			const bool bSelected = Index == Selected;
+			const bool bPrereqMet = Skill.PrerequisiteId.IsNone()
+				|| PC->GetPlayerSkillRank(Skill.PrerequisiteId) >= Skill.PrerequisiteRank;
+			FString ReqText;
+			if (!Skill.PrerequisiteId.IsNone())
+			{
+				const FSRMarineSkillDefinition* Prereq = SRMetaProgression::FindSkill(Skill.PrerequisiteId);
+				ReqText = FString::Printf(TEXT("  NEEDS %s %d"), Prereq ? *Prereq->DisplayName.ToUpper() : TEXT("PREREQ"), Skill.PrerequisiteRank);
+			}
+			const FString RankText = FString::Printf(TEXT("%s %s  RANK %d/%d%s"),
+				bSelected ? TEXT(">") : TEXT(" "), *Skill.DisplayName.ToUpper(), SkillRank, Skill.MaxRank,
+				SkillRank >= Skill.MaxRank ? TEXT("  MAX") : (bPrereqMet ? TEXT("") : *ReqText));
+			DrawLabel(RankText, X, Y, bSelected ? Gold : (bPrereqMet ? White : Dim), 1.0f);
+			Y += 20.0f;
+			DrawLabel(FString::Printf(TEXT("   %s"), *Skill.Description), X, Y, Dim, 0.84f);
+			Y += 30.0f;
+		}
+		Y += 4.0f;
+		DrawLabel(FString::Printf(TEXT("AVAILABLE SKILL POINTS: %d"), PC->GetProgressionSkillPoints()), X, Y,
+			PC->GetProgressionSkillPoints() > 0 ? Green : Dim, 1.0f);
+		Y += 22.0f;
+		DrawLabel(TEXT("Each rank costs 1 skill point. Two advanced nodes need their root."), X, Y, Dim, 0.82f);
 	}
-	DrawLabel(FString::Printf(TEXT("PALETTE [L] %s (%s)"), *PaletteName, *PaletteId.ToString()), X, Y, White, 1.05f);
-	Y += 24.0f;
 
-	FString WeaponName = WeaponId.ToString();
-	if (const FSRWeaponDefinition* Definition = SRWeaponCatalog::FindWeapon(WeaponId))
+	// Right column: Quartermaster.
+	DrawRect(FLinearColor(0.45f, 0.50f, 0.56f, 0.5f), PanelX + 750.0f, ColumnY, 1.0f, 448.0f);
 	{
-		WeaponName = Definition->DisplayName;
+		float X = PanelX + 770.0f;
+		float Y = ColumnY;
+		DrawLabel(TEXT("QUARTERMASTER  [F3] NEXT  [F4] BUY"), X, Y, Cyan, 1.2f);
+		Y += 28.0f;
+		const TArray<FSRQuartermasterItem>& Items = SRMetaProgression::GetQuartermasterItems();
+		const int32 Selected = FMath::Clamp(PC->GetSelectedQuartermasterIndex(), 0, FMath::Max(0, Items.Num() - 1));
+		const FName SelectedId = PC->GetSelectedQuartermasterItemId();
+		const FSRQuartermasterItem* Item = SRMetaProgression::FindQuartermasterItem(SelectedId);
+		if (Item)
+		{
+			const bool bOwned = PC->IsQuartermasterItemOwned(Item->Id);
+			const bool bAffordable = PC->GetProgressionCurrency() >= Item->Cost;
+			DrawLabel(FString::Printf(TEXT("%s (%d/%d)"), *Item->Kind, Selected + 1, Items.Num()), X, Y, Dim, 0.86f);
+			Y += 22.0f;
+			DrawLabel(Item->DisplayName, X, Y, White, 1.25f);
+			Y += 28.0f;
+			DrawLabel(FString::Printf(TEXT("  %s"), *Item->TargetId.ToString()), X, Y, Dim, 0.84f);
+			Y += 26.0f;
+			DrawLabel(bOwned ? TEXT("OWNED") : FString::Printf(TEXT("COST %d CREDITS"), Item->Cost), X, Y,
+				bOwned ? Green : (bAffordable ? Gold : FLinearColor(1.0f, 0.42f, 0.32f)), 1.05f);
+			Y += 32.0f;
+			DrawLabel(Item->Kind == TEXT("WEAPON")
+				? TEXT("Unlocks this catalog weapon for the pre-deploy loadout.")
+				: TEXT("Unlocks this in-game palette for every outfit."), X, Y, Dim, 0.84f);
+			Y += 20.0f;
+			DrawLabel(TEXT("IAP store palettes are not sold for credits."), X, Y, Dim, 0.84f);
+			Y += 32.0f;
+		}
+		DrawRect(FLinearColor(0.45f, 0.50f, 0.56f, 0.5f), X, Y, 340.0f, 1.0f);
+		Y += 12.0f;
+		DrawLabel(TEXT("Mission clears grant XP and credits."), X, Y, Dim, 0.86f);
+		Y += 18.0f;
+		DrawLabel(TEXT("New ranks grant one skill point each."), X, Y, Dim, 0.86f);
+		Y += 18.0f;
+		DrawLabel(TEXT("Purchases and loadout saves persist to your Marine."), X, Y, Dim, 0.86f);
 	}
-	DrawLabel(FString::Printf(TEXT("WEAPON [M]  %s (%s)"), *WeaponName, *WeaponId.ToString()), X, Y, White, 1.05f);
-	Y += 28.0f;
 
-	DrawRect(FLinearColor(0.45f, 0.50f, 0.56f, 0.7f), X, Y, PanelW - 48.0f, 1.0f);
-	Y += 12.0f;
-	DrawLabel(TEXT("Armor changes speed, vault and grenades. Palettes follow unlocks. Weapons follow owned catalog guns."),
-		X, Y, Dim, 0.92f);
-	Y += 22.0f;
+	DrawRect(FLinearColor(0.45f, 0.50f, 0.56f, 0.5f), PanelX + 24.0f, PanelY + PanelH - 64.0f, PanelW - 48.0f, 1.0f);
+	DrawLabel(TEXT("[J] ARMOR   [L] PALETTE   [N] OUTFIT   [M] WEAPON   [F1/F2] SKILL SELECT/BUY   [F3/F4] STORE SELECT/BUY   [P] CONFIRM   [H] CLOSE"),
+		PanelX + 24.0f, PanelY + PanelH - 50.0f, Dim, 0.86f);
 	if (Marine && Marine->GetStationNoticeRemaining() > 0.0f)
 	{
-		DrawLabel(Marine->GetStationNotice(), X, Y, FLinearColor(1.0f, 0.86f, 0.48f), 0.95f);
+		DrawLabel(Marine->GetStationNotice(), PanelX + 24.0f, PanelY + PanelH - 28.0f,
+			FLinearColor(1.0f, 0.86f, 0.48f), 0.92f);
 	}
 }
 

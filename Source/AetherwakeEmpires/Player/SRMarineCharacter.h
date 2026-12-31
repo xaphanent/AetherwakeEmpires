@@ -200,6 +200,30 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Loadout")
 	bool ApplyDeployLoadout(int32 PresetIndex, FName OutfitId, FName PaletteId, FName WeaponId);
 
+	// ------------------------------------------------------- progression / store
+	UFUNCTION(BlueprintPure, Category = "Progression")
+	int32 GetSkillRank(FName SkillId) const;
+
+	/** Server only. Validates, saves and applies one Quartermaster purchase. */
+	UFUNCTION(BlueprintCallable, Category = "Quartermaster")
+	bool ApplyQuartermasterPurchase(FName ItemId);
+
+	UFUNCTION(BlueprintCallable, Category = "Quartermaster")
+	bool ValidateQuartermasterPurchase(FName ItemId, FString& OutError) const;
+
+	/** Server only. Purchases one skill rank with a saved skill point and applies its effect. */
+	UFUNCTION(BlueprintCallable, Category = "Progression")
+	bool ApplyPurchaseSkill(FName SkillId);
+
+	/** Reapplies movement and weapon effects after skill ranks change or replicate. */
+	void RefreshSkillEffects();
+
+	UFUNCTION(BlueprintPure, Category = "Progression")
+	float GetSkillMoveSpeedMultiplier() const;
+
+	UFUNCTION(BlueprintPure, Category = "Progression")
+	float GetSkillDamageMultiplier() const;
+
 	/** Authority: cycle to the next (+1) or previous (-1) owned catalog weapon. */
 	bool CycleCatalogWeapon(int32 Direction);
 
@@ -497,6 +521,12 @@ public:
 	void Server_RequestDeployLoadout(int32 PresetIndex, FName OutfitId, FName PaletteId, FName WeaponId);
 
 	UFUNCTION(Server, Reliable)
+	void Server_RequestBuySkill(FName SkillId);
+
+	UFUNCTION(Server, Reliable)
+	void Server_RequestBuyQuartermasterItem(FName ItemId);
+
+	UFUNCTION(Server, Reliable)
 	void Server_SetFlashlight(bool bNewOn);
 
 	/** Owner request: start the Robot Alien wave encounter. */
@@ -555,6 +585,10 @@ protected:
 	void Input_LoadoutNextOutfit(const FInputActionValue& Value);
 	void Input_LoadoutNextWeapon(const FInputActionValue& Value);
 	void Input_LoadoutConfirm(const FInputActionValue& Value);
+	void Input_LoadoutNextSkill(const FInputActionValue& Value);
+	void Input_LoadoutBuySkill(const FInputActionValue& Value);
+	void Input_LoadoutNextQuartermaster(const FInputActionValue& Value);
+	void Input_LoadoutBuyQuartermaster(const FInputActionValue& Value);
 	/** Server helper: starts the encounter through the game mode. */
 	void StartAlienEncounterOnServer();
 
@@ -857,6 +891,18 @@ protected:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> IA_LoadoutConfirm = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_LoadoutNextSkill = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_LoadoutBuySkill = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_LoadoutNextQuartermaster = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_LoadoutBuyQuartermaster = nullptr;
 
 	// --------------------------------------------------------------- internals
 	bool bInputMappingReady = false;

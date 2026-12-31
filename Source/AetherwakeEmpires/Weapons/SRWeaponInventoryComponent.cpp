@@ -1,6 +1,8 @@
 #include "Weapons/SRWeaponInventoryComponent.h"
 
 #include "Net/UnrealNetwork.h"
+#include "Player/SRMarineProfile.h"
+#include "Player/SRMetaProgression.h"
 #include "Weapons/SRWeaponAudioComponent.h"
 #include "Weapons/SRWeaponBase.h"
 #include "Weapons/SRWeaponCatalog.h"
@@ -45,18 +47,20 @@ void USRWeaponInventoryComponent::GrantStarterKit()
 	bStarterGranted = true;
 
 	// The starter loadout owns one weapon per role (light/medium/heavy pistol, rifle, shotgun).
-	// Station crates unlock the other catalog weapons.
+	// Station crates and the Quartermaster unlock the other catalog weapons. Saved Quartermaster
+	// weapon unlocks are restored here so the pre-deploy screen can equip them.
 	OwnedWeaponIds.Reset();
-	const FName StarterWeaponIds[] = {
-		TEXT("viper_compact"),
-		TEXT("service_mag_pistol"),
-		TEXT("crusher_magnum"),
-		TEXT("standard_assault_rifle"),
-		TEXT("breach_shotgun")
-	};
-	for (const FName& WeaponId : StarterWeaponIds)
+	for (const FName& WeaponId : SRMetaProgression::GetStarterWeaponIds())
 	{
 		if (SRWeaponCatalog::FindWeapon(WeaponId))
+		{
+			OwnedWeaponIds.AddUnique(WeaponId);
+		}
+	}
+	for (const FName& UnlockId : FSRMarineProfileStore::Get().GetProfile().Unlocks)
+	{
+		FName WeaponId;
+		if (SRMetaProgression::ParseWeaponUnlockId(UnlockId, WeaponId) && SRWeaponCatalog::FindWeapon(WeaponId))
 		{
 			OwnedWeaponIds.AddUnique(WeaponId);
 		}

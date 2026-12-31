@@ -1,7 +1,7 @@
 # Space Marines: Sector Reclamation — Production Plan
 
 Version 1.0 target: Unreal Engine 5.8, Steam release, solo developer + AI.
-Status: **M4 done; M5 started (saved Marine profile, pre-deploy loadout screen, encounter clear reward).** This file is the living plan; the document you wrote is the source.
+Status: **M4 done; M5 done (pre-deploy loadout screen, persistent Marine, XP and skill tree, Quartermaster, save/load).** This file is the living plan; the document you wrote is the source.
 
 ## Decisions
 
@@ -2181,6 +2181,7 @@ Robot Alien encounter and wave spawner added on 12-30:
   `NetCoopScaleClient2Report.txt`, and `NetCoopScaleClient3Report.txt`.
   Each client also runs one focused check that combines the enemy count, Phase2 boss state and
   health, and the dead enemies staying dead after a join or reconnect.
+  The runner accepts `-LagMs`, `-HostLagMs`, `-LossPct`, and `-HostLossPct`; the host applies `-SRHostLag`/`-SRHostLoss` and each client applies `-SRLag`/`-SRLoss` with `Net PktLag` and `Net PktLoss`. With 150 ms lag and 30% loss on both links, host **PASS (37 checks, 0 failed)** and clients 1, 2, and 3 each **PASS (9 checks, 0 failed)**.
   Last run: build **Succeeded**, host **PASS (37 checks, 0 failed)**, clients 1, 2, and 3 each **PASS (9 checks, 0 failed)**, including the focused join or reconnect boss-wave check.
 - Four-player wave spawn check added on 12-31: `SRUtilitySelfTest` starts a fresh
   `ASRAlienWaveSpawner` wave 1 with 4 players and checks that 13 enemies spawn (base 5
@@ -2198,8 +2199,12 @@ Robot Alien encounter and wave spawner added on 12-30:
   encounter state (wave 1 of 3, InWave, remaining count), boss Phase1 to Phase3 transitions,
   3-player boss and Drone health, Shockwave warning, DeployDrones adds, Phase3 Volley, safe add
   spots, and boss-death cleanup match on all copies. `ASRAlienWaveSpawner` is now always relevant
-  so its replicated wave state reaches clients. Last run: host **PASS (17 checks, 0 failed)**,
-  client 1 **PASS (13 checks, 0 failed)**, client 2 **PASS (13 checks, 0 failed)**. The
+  so its replicated wave state reaches clients. The host and client halves apply optional
+  `-SRHostLag`/`-SRHostLoss` and `-SRLag`/`-SRLoss` simulation with `Net PktLag` and `Net PktLoss`.
+  After the final death state, clients stay connected until the host publishes stage 8 after all
+  final acknowledgements arrive, so packet loss cannot close a client before its final ack retries.
+  With 150 ms lag and 30% loss on both links, host **PASS (17 checks, 0 failed)**, client 1
+  **PASS (13 checks, 0 failed)**, client 2 **PASS (13 checks, 0 failed)**. The
   one-client `Scripts/run_net_boss_test.ps1` still passes host **17/17** and client **13/13**.
 - Distinct boss attacks and boss memory added on 12-31: `ESRBossAbility` now has `AcidPool`.
   `MiniBoss` unlocks `AcidPool` (a warned 320 cm area attack that hits players behind cover)
@@ -2216,8 +2221,8 @@ Robot Alien encounter and wave spawner added on 12-30:
   defeat, the next MiniBoss adapting its stats, two players storing separate close/far defeat
   records across a save reload, adaptation switching to the memory of the player the boss
   targets, a far-range defeat adapting accuracy and cooldown, and a cover defeat giving a larger
-  attack radius; it now has **101 checks**. Last run: build **Succeeded**,
-  `Scripts/run_utility_selftest.ps1` **PASS (101 checks, 0 failed)**. Take Cover self-test
+  attack radius; it now has **105 checks**. Last run: build **Succeeded**,
+  `Scripts/run_utility_selftest.ps1` **PASS (105 checks, 0 failed)**. Take Cover self-test
   reliability: `ASREnemyCharacter::EvaluateDecisionNow` now refreshes the utility context before
   scoring, so a manual decision uses current health, damage and cover state instead of the last
   enemy-tick cache. The Take Cover movement checks allow 8 s under load while still requiring
@@ -2252,6 +2257,7 @@ Robot Alien encounter and wave spawner added on 12-30:
   Keys: H open/close, J preset, L palette, N outfit, M weapon, P confirm. The self-test adds
   checks for server validation rejects, apply plus save round trip, and rejected apply leaving
   state and profile unchanged.
+- M5 completed on 12-31: `Player/SRMetaProgression` adds four skill nodes and Quartermaster stock. `FSRMarineProfile` version 1 now also stores purchased `SkillRanks` as `Skill=<id>:<rank>` lines; old version 1 files still load. `ASRPlayerState` replicates currency, skill ranks and persistent unlock ids, and `ASRGameMode::PostLogin` copies the saved profile into each session state. `ASRMarineCharacter` restores the saved preset, outfit, palette, weapon, Quartermaster weapon unlocks and skill effects on spawn. `ASRWeaponInventoryComponent::GrantStarterKit` restores saved `weapon:<id>` unlocks. Skills: Vitality (+25 max hull per rank), Conditioning (+5% move speed per rank, needs Vitality 1), Firepower (+8% weapon damage per rank), and Scavenger (+15% mission credits per rank, needs Firepower 1); each rank costs one skill point. Firepower uses the replicated `SkillDamageMultiplier` on `ASRWeaponBase`, separate from the active reload bonus. Scavenger scales the encounter clear credit reward. The Quartermaster sells seven non-starter catalog weapons (80/120/160 credits by armor tier) and every non-starter in-game palette (50 credits); it never sells IAP palettes. `ASRMarineCharacter::ApplyQuartermasterPurchase` validates and saves the purchase in one profile write, adds weapons to the inventory, and grants in-game palette unlocks. `ASRPlayerState` also saves in-game and IAP palette grants to the profile. The pre-deploy screen now shows rank, XP progress, skill points, credits, the loadout, the skill tree and the Quartermaster: `J` armor, `L` palette, `N` outfit, `M` weapon, `P` confirm, `F1` next skill, `F2` buy skill, `F3` next Quartermaster item, `F4` buy item, `H` open/close. The self-test now adds checks for skill prerequisites/point spend/save reload, Quartermaster credit spend/duplicate and insufficient-credit rejection/IAP exclusion, a new Marine restoring saved loadout, purchased weapon and skill effects, and a live Quartermaster purchase updating inventory, palette and saved loadout. Last run: build **Succeeded**, `Scripts/run_utility_selftest.ps1` **PASS (105 checks, 0 failed)**.
 - M5 encounter clear reward added on 12-31: when the last Robot Alien wave clears,
   `ASRAlienWaveSpawner` calls `ASRGameMode::NotifyAlienEncounterCleared`. The game mode records
   a mission result (`HasMissionResult`, `GetLastMissionResult`, `GetLastMissionRewardExperience`,
@@ -2273,7 +2279,7 @@ Robot Alien encounter and wave spawner added on 12-30:
   late join, reconnect, and host leave during an active normal wave (remaining count, scaled
   health, kept health fraction, dead enemies staying dead), defeat when no controlled Marine
   remains, and defeat during the Phase2 boss wave without a clear reward. Last run: build
-  **Succeeded**, `Scripts/run_utility_selftest.ps1` **PASS (101 checks, 0 failed)**.
+  **Succeeded**, `Scripts/run_utility_selftest.ps1` **PASS (105 checks, 0 failed)**.
 
 ### Derelict grime, blood splats and interior props (done)
 
@@ -2594,7 +2600,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File Scripts/verify_clean_che
 ```
 
 The script creates a temporary tracked-only worktree at `HEAD`, builds it, and runs the
-Utility Intelligence self-test (101 checks, including enemy archetype stats, co-op health
+Utility Intelligence self-test (105 checks, including enemy archetype stats, co-op health
 and count scaling, boss phases and abilities, distinct MiniBoss Acid Pool and Boss Shockwave
 attack sets, per-player saved boss memory and target-specific adaptation, low-cover Shockwave, the join during a boss
 wave check, and the 4-player wave

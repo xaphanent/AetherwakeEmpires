@@ -5,8 +5,16 @@
 # checks that health and damage rise to 2-player values and return to solo values each time,
 # and checks that a reconnecting client keeps the boss, enemy count, health and dead escort.
 # -Windowed runs both game processes in a real 1280x720 window; without it both run with -nullrhi.
+# -LagMs adds simulated latency to the clients' network packets, in milliseconds.
+# -HostLagMs adds simulated latency to the host's network packets, in milliseconds.
+# -LossPct sets packet loss percent on the clients' outgoing links (client to host).
+# -HostLossPct sets packet loss percent on the host's outgoing link (host to client).
 param(
     [int]$ClientStartDelayMs = 9000,
+    [int]$LagMs = 0,
+    [int]$HostLagMs = 0,
+    [int]$LossPct = 0,
+    [int]$HostLossPct = 0,
     [switch]$Windowed
 )
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
@@ -29,10 +37,14 @@ $HostArgs = @(
     "`"$Project`"", "`"/Game/Maps/L_CoverTest?listen`"", "-game",
     "-SRNetCoopScaleTest", "-port=7777", "-log", "-abslog=`"$HostLog`""
 ) + $RenderArgs
+if ($HostLagMs -gt 0) { $HostArgs += "-SRHostLag=$HostLagMs" }
+if ($HostLossPct -gt 0) { $HostArgs += "-SRHostLoss=$HostLossPct" }
 $ClientArgs = @(
     "`"$Project`"", "127.0.0.1:7777", "-game",
     "-ExecCmds=`"t.MaxFPS 30`"", "-SRNetCoopScaleObserver", "-log", "-abslog=`"$ClientLog`""
 ) + $RenderArgs
+if ($LagMs -gt 0) { $ClientArgs += "-SRLag=$LagMs" }
+if ($LossPct -gt 0) { $ClientArgs += "-SRLoss=$LossPct" }
 
 $HostProc = Start-Process -FilePath $Cmd -PassThru -ArgumentList $HostArgs
 Start-Sleep -Milliseconds $ClientStartDelayMs

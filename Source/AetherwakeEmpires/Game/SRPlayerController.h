@@ -59,6 +59,46 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Loadout")
 	FName GetPendingLoadoutWeapon() const { return PendingLoadoutWeapon; }
 
+	// ------------------------------------------------------ skills / Quartermaster
+	UFUNCTION(BlueprintCallable, Category = "Progression")
+	void CycleSkill(int32 Direction = 1);
+
+	UFUNCTION(BlueprintCallable, Category = "Progression")
+	void BuySelectedSkill();
+
+	UFUNCTION(BlueprintCallable, Category = "Quartermaster")
+	void CycleQuartermasterItem(int32 Direction = 1);
+
+	UFUNCTION(BlueprintCallable, Category = "Quartermaster")
+	void BuySelectedQuartermasterItem();
+
+	UFUNCTION(BlueprintPure, Category = "Progression")
+	int32 GetSelectedSkillIndex() const { return SelectedSkillIndex; }
+
+	UFUNCTION(BlueprintPure, Category = "Quartermaster")
+	FName GetSelectedQuartermasterItemId() const;
+
+	UFUNCTION(BlueprintPure, Category = "Quartermaster")
+	int32 GetSelectedQuartermasterIndex() const { return SelectedQuartermasterIndex; }
+
+	UFUNCTION(BlueprintPure, Category = "Progression")
+	int32 GetProgressionExperience() const;
+
+	UFUNCTION(BlueprintPure, Category = "Progression")
+	int32 GetProgressionRank() const;
+
+	UFUNCTION(BlueprintPure, Category = "Progression")
+	int32 GetProgressionSkillPoints() const;
+
+	UFUNCTION(BlueprintPure, Category = "Quartermaster")
+	int32 GetProgressionCurrency() const;
+
+	UFUNCTION(BlueprintPure, Category = "Progression")
+	int32 GetPlayerSkillRank(FName SkillId) const;
+
+	UFUNCTION(BlueprintPure, Category = "Quartermaster")
+	bool IsQuartermasterItemOwned(FName ItemId) const;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -72,4 +112,6 @@ private:
 	FName PendingLoadoutOutfit;
 	FName PendingLoadoutPalette;
 	FName PendingLoadoutWeapon;
+	int32 SelectedSkillIndex = 0;
+	int32 SelectedQuartermasterIndex = 0;
 };

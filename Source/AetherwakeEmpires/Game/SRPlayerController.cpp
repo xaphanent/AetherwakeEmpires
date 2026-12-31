@@ -4,6 +4,8 @@
 #include "Loadout/SRCustomizationRuntime.h"
 #include "Loadout/SRLoadoutDataAsset.h"
 #include "Player/SRMarineCharacter.h"
+#include "Player/SRMarineProfile.h"
+#include "Player/SRMetaProgression.h"
 #include "SRTunables.h"
 #include "Weapons/SRWeaponBase.h"
 #include "Weapons/SRWeaponCatalog.h"
@@ -110,11 +112,13 @@ TArray<FName> ASRPlayerController::GetSelectablePaletteIds() const
 {
 	TArray<FName> Selectable;
 	const ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>();
+	const FSRMarineProfile& LocalProfile = FSRMarineProfileStore::Get().GetProfile();
 	for (const FSRCustomizationPalette& Palette : USRCustomizationLibrary::GetPalettes())
 	{
+		const FName UnlockId = SRMetaProgression::MakePaletteUnlockId(Palette.Id);
 		const bool bUnlocked = MarinePlayerState
-			? MarinePlayerState->IsPaletteUnlocked(Palette.Id)
-			: Palette.Id == USRCustomizationLibrary::GetStarterPaletteId();
+			? (MarinePlayerState->IsPaletteUnlocked(Palette.Id) || MarinePlayerState->HasPersistentUnlock(UnlockId))
+			: (Palette.Id == USRCustomizationLibrary::GetStarterPaletteId() || LocalProfile.Unlocks.Contains(UnlockId));
 		if (bUnlocked)
 		{
 			Selectable.Add(Palette.Id);
@@ -204,4 +208,124 @@ void ASRPlayerController::ConfirmLoadout()
 		Marine->Server_RequestDeployLoadout(PendingLoadoutPreset, PendingLoadoutOutfit, PendingLoadoutPalette, PendingLoadoutWeapon);
 		CloseLoadoutScreen();
 	}
+}
+
+void ASRPlayerController::CycleSkill(int32 Direction)
+{
+	const int32 SkillCount = SRMetaProgression::GetSkills().Num();
+	if (SkillCount <= 0)
+	{
+		return;
+	}
+	const int32 Step = Direction >= 0 ? 1 : -1;
+	SelectedSkillIndex = (FMath::Clamp(SelectedSkillIndex, 0, SkillCount - 1) + Step + SkillCount) % SkillCount;
+}
+
+void ASRPlayerController::BuySelectedSkill()
+{
+	const TArray<FSRMarineSkillDefinition>& Skills = SRMetaProgression::GetSkills();
+	if (SelectedSkillIndex < 0 || SelectedSkillIndex >= Skills.Num())
+	{
+		return;
+	}
+	if (ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(GetPawn()))
+	{
+		Marine->Server_RequestBuySkill(Skills[SelectedSkillIndex].Id);
+	}
+}
+
+void ASRPlayerController::CycleQuartermasterItem(int32 Direction)
+{
+	const int32 ItemCount = SRMetaProgression::GetQuartermasterItems().Num();
+	if (ItemCount <= 0)
+	{
+		return;
+	}
+	const int32 Step = Direction >= 0 ? 1 : -1;
+	SelectedQuartermasterIndex = (FMath::Clamp(SelectedQuartermasterIndex, 0, ItemCount - 1) + Step + ItemCount) % ItemCount;
+}
+
+void ASRPlayerController::BuySelectedQuartermasterItem()
+{
+	const TArray<FSRQuartermasterItem>& Items = SRMetaProgression::GetQuartermasterItems();
+	if (SelectedQuartermasterIndex < 0 || SelectedQuartermasterIndex >= Items.Num())
+	{
+		return;
+	}
+	if (ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(GetPawn()))
+	{
+		Marine->Server_RequestBuyQuartermasterItem(Items[SelectedQuartermasterIndex].Id);
+	}
+}
+
+FName ASRPlayerController::GetSelectedQuartermasterItemId() const
+{
+	const TArray<FSRQuartermasterItem>& Items = SRMetaProgression::GetQuartermasterItems();
+	if (SelectedQuartermasterIndex < 0 || SelectedQuartermasterIndex >= Items.Num())
+	{
+		return NAME_None;
+	}
+	return Items[SelectedQuartermasterIndex].Id;
+}
+
+int32 ASRPlayerController::GetProgressionExperience() const
+{
+	if (const ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>())
+	{
+		return MarinePlayerState->GetExperience();
+	}
+	return FSRMarineProfileStore::Get().GetProfile().Experience;
+}
+
+int32 ASRPlayerController::GetProgressionRank() const
+{
+	if (const ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>())
+	{
+		return MarinePlayerState->GetMarineLevel();
+	}
+	return FSRMarineProfileStore::Get().GetProfile().Rank;
+}
+
+int32 ASRPlayerController::GetProgressionSkillPoints() const
+{
+	if (const ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>())
+	{
+		return MarinePlayerState->GetSkillPoints();
+	}
+	return FSRMarineProfileStore::Get().GetProfile().SkillPoints;
+}
+
+int32 ASRPlayerController::GetProgressionCurrency() const
+{
+	if (const ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>())
+	{
+		return MarinePlayerState->GetCurrency();
+	}
+	return FSRMarineProfileStore::Get().GetProfile().Currency;
+}
+
+int32 ASRPlayerController::GetPlayerSkillRank(FName SkillId) const
+{
+	if (const ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>())
+	{
+		return MarinePlayerState->GetSkillRank(SkillId);
+	}
+	return SRMetaProgression::GetSkillRank(FSRMarineProfileStore::Get().GetProfile(), SkillId);
+}
+
+bool ASRPlayerController::IsQuartermasterItemOwned(FName ItemId) const
+{
+	const FSRQuartermasterItem* Item = SRMetaProgression::FindQuartermasterItem(ItemId);
+	if (!Item)
+	{
+		return false;
+	}
+	if (const ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>())
+	{
+		if (MarinePlayerState->HasPersistentUnlock(Item->UnlockId))
+		{
+			return true;
+		}
+	}
+	return FSRMarineProfileStore::Get().HasUnlock(Item->UnlockId);
 }

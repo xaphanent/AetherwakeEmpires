@@ -117,6 +117,7 @@ protected:
 	int32 Checks = 0;
 	int32 Failures = 0;
 	bool bReportWritten = false;
+	bool bSimulatedLinkApplied = false;
 };
 
 /**
@@ -151,4 +152,5 @@ protected:
 	int32 Checks = 0;
 	int32 Failures = 0;
 	bool bFinished = false;
+	bool bSimulatedLinkApplied = false;
 };

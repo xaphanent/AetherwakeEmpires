@@ -141,6 +141,7 @@ protected:
 	bool bShockwaveStarted = false;
 	bool bPhase3Triggered = false;
 	bool bDeathTriggered = false;
+	bool bSimulatedLinkApplied = false;
 };
 
 /**
@@ -191,4 +192,5 @@ protected:
 	bool bSentReady = false;
 	bool bFinished = false;
 	bool bFinalWait = false;
+	bool bSimulatedLinkApplied = false;
 };

@@ -3,6 +3,7 @@
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Player/SRMetaProgression.h"
 
 namespace
 {
@@ -23,6 +24,35 @@ namespace
 		OutValue = FCString::Atoi(*Text);
 		return true;
 	}
+
+	bool AreSkillRanksEqual(const TMap<FName, int32>& A, const TMap<FName, int32>& B)
+	{
+		if (A.Num() != B.Num())
+		{
+			return false;
+		}
+		for (const TPair<FName, int32>& Entry : A)
+		{
+			const int32* Other = B.Find(Entry.Key);
+			if (!Other || *Other != Entry.Value)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+}
+
+int32 FSRMarineProfile::GetTotalExperienceForRank(int32 Rank)
+{
+	int32 RequiredTotal = 0;
+	int32 Step = 100;
+	for (int32 CurrentRank = 1; CurrentRank < FMath::Max(1, Rank); ++CurrentRank)
+	{
+		RequiredTotal += Step;
+		Step += 50;
+	}
+	return RequiredTotal;
 }
 
 int32 FSRMarineProfile::ComputeRankForExperience(int32 InExperience)
@@ -41,7 +71,19 @@ int32 FSRMarineProfile::ComputeRankForExperience(int32 InExperience)
 
 bool FSRMarineProfile::IsValid() const
 {
-	return Version == CurrentVersion && Experience >= 0 && Rank >= 1 && SkillPoints >= 0 && Currency >= 0;
+	if (Version != CurrentVersion || Experience < 0 || Rank < 1 || SkillPoints < 0 || Currency < 0)
+	{
+		return false;
+	}
+	for (const TPair<FName, int32>& Entry : SkillRanks)
+	{
+		const FSRMarineSkillDefinition* Skill = SRMetaProgression::FindSkill(Entry.Key);
+		if (!Skill || Entry.Value < 1 || Entry.Value > Skill->MaxRank)
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 FSRMarineProfileStore& FSRMarineProfileStore::Get()
@@ -150,6 +192,24 @@ void FSRMarineProfileStore::LoadFromDisk()
 				Loaded.Unlocks.AddUnique(FName(*Value));
 			}
 		}
+		else if (Key == TEXT("Skill"))
+		{
+			FString SkillText;
+			FString RankText;
+			if (!Value.Split(TEXT(":"), &SkillText, &RankText) || SkillText.IsEmpty())
+			{
+				bCorrupt = true;
+				break;
+			}
+			int32 SkillRank = 0;
+			const FSRMarineSkillDefinition* Skill = SRMetaProgression::FindSkill(FName(*SkillText));
+			if (!Skill || !ParseStrictInt(RankText, SkillRank) || SkillRank < 1 || SkillRank > Skill->MaxRank)
+			{
+				bCorrupt = true;
+				break;
+			}
+			Loaded.SkillRanks.Add(Skill->Id, SkillRank);
+		}
 		else
 		{
 			bCorrupt = true;
@@ -182,6 +242,14 @@ void FSRMarineProfileStore::SaveToDisk() const
 	{
 		Lines.Add(FString::Printf(TEXT("Unlock=%s"), *Unlock.ToString()));
 	}
+	TArray<FName> SkillIds;
+	Profile.SkillRanks.GetKeys(SkillIds);
+	SkillIds.Sort([](const FName& A, const FName& B) { return A.ToString() < B.ToString(); });
+	for (const FName& SkillId : SkillIds)
+	{
+		Lines.Add(FString::Printf(TEXT("Skill=%s:%d"), *SkillId.ToString(), Profile.SkillRanks.FindRef(SkillId)));
+	}
+	IFileManager::Get().MakeDirectory(*FPaths::GetPath(GetSavePath()), true);
 	FFileHelper::SaveStringToFile(FString::Join(Lines, TEXT("\n")) + TEXT("\n"), *GetSavePath());
 }
 
@@ -191,7 +259,7 @@ bool FSRMarineProfileStore::SaveIfChanged(const FSRMarineProfile& Before)
 		&& Profile.OutfitId == Before.OutfitId && Profile.PaletteId == Before.PaletteId
 		&& Profile.WeaponId == Before.WeaponId && Profile.Experience == Before.Experience && Profile.Rank == Before.Rank
 		&& Profile.SkillPoints == Before.SkillPoints && Profile.Currency == Before.Currency
-		&& Profile.Unlocks == Before.Unlocks)
+		&& Profile.Unlocks == Before.Unlocks && AreSkillRanksEqual(Profile.SkillRanks, Before.SkillRanks))
 	{
 		return false;
 	}
@@ -276,6 +344,17 @@ bool FSRMarineProfileStore::SpendSkillPoint()
 	return SaveIfChanged(Before);
 }
 
+bool FSRMarineProfileStore::PurchaseSkill(FName SkillId)
+{
+	EnsureLoaded();
+	const FSRMarineProfile Before = Profile;
+	if (!SRMetaProgression::PurchaseSkill(Profile, SkillId))
+	{
+		return false;
+	}
+	return SaveIfChanged(Before);
+}
+
 bool FSRMarineProfileStore::AddCurrency(int32 Amount)
 {
 	EnsureLoaded();
@@ -297,6 +376,19 @@ bool FSRMarineProfileStore::SpendCurrency(int32 Amount)
 	}
 	const FSRMarineProfile Before = Profile;
 	Profile.Currency -= Amount;
+	return SaveIfChanged(Before);
+}
+
+bool FSRMarineProfileStore::PurchaseUnlock(FName UnlockId, int32 Cost)
+{
+	EnsureLoaded();
+	if (UnlockId.IsNone() || Cost < 0 || Profile.Unlocks.Contains(UnlockId) || Profile.Currency < Cost)
+	{
+		return false;
+	}
+	const FSRMarineProfile Before = Profile;
+	Profile.Currency -= Cost;
+	Profile.Unlocks.AddUnique(UnlockId);
 	return SaveIfChanged(Before);
 }
 
