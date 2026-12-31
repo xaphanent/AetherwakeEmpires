@@ -2424,7 +2424,9 @@ void ASRUtilitySelfTest::UpdateActionChecks(float DeltaSeconds)
 				ActionCover->CoverDepth = 60.0f;
 				ActionCover->RebuildCoverMesh();
 			}
-			ActionEnemy->SetActorLocation(FVector(-1000.0f, 1300.0f, 120.0f), false, nullptr, ETeleportType::TeleportPhysics);
+			// Move the enemy more than the 80 cm cover-search cache distance along the
+			// wide cover face so the next context update sees the new cover at once.
+			ActionEnemy->SetActorLocation(FVector(-1000.0f, 1385.0f, 120.0f), false, nullptr, ETeleportType::TeleportPhysics);
 			ActionEnemy->Health = ActionEnemy->MaxHealth * 0.35f;
 			ActionEnemy->TakeDamage(5.0f, FDamageEvent(), nullptr, nullptr);
 			ActionStartLocation = ActionEnemy->GetActorLocation();
@@ -2444,7 +2446,9 @@ void ASRUtilitySelfTest::UpdateActionChecks(float DeltaSeconds)
 	}
 	case 6:
 	{
-		if (ActionStageTime < 0.1f)
+		// Cover quality is cached for 0.25 s, so wait past that window after spawning
+		// the new cover before checking the decision.
+		if (ActionStageTime < 0.35f)
 		{
 			return;
 		}
