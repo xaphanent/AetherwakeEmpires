@@ -2490,8 +2490,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File Scripts/verify_clean_che
 ```
 
 The script creates a temporary tracked-only worktree at `HEAD`, builds it, and runs the
-Utility Intelligence self-test, the station seed gate (100 seeds), the station impact check,
-station corridor capture, and Light, Medium, and Heavy headless weapon hold captures. It scans
+Utility Intelligence self-test (75 checks, including enemy archetype stats, co-op health
+and count scaling, boss phases and abilities, and the 4-player wave spawn check), the station
+seed gate (100 seeds), the station impact check, station corridor capture, and Light, Medium,
+and Heavy headless weapon hold captures. It scans
 the logs for material, Nanite, C4459, and C4996 warnings. A pass exits 0 and removes the
 temporary files. A failure exits 1 and keeps the logs in a temp folder named
 `ae-verify-*`; the path is printed at the end. The run takes about 6 minutes.
