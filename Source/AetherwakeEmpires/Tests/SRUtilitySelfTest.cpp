@@ -12,6 +12,7 @@
 #include "CollisionShape.h"
 #include "Components/CapsuleComponent.h"
 #include "Cover/SRCoverActor.h"
+#include "Cover/SRCoverComponent.h"
 #include "Engine/DamageEvents.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -1018,6 +1019,108 @@ void ASRUtilitySelfTest::RunChecks()
 					}
 				}
 			}
+			FSRBossMemoryStore::Get().ResetForTest();
+		}
+
+		// A far-range boss defeat adapts accuracy and cooldown, and a defeat from cover gives a
+		// larger attack radius. These are separate from the close-range memory check above.
+		{
+			FSRBossMemoryStore::Get().ResetForTest();
+			UWorld* RangeCoverWorld = GetWorld();
+			FActorSpawnParameters RangeCoverSpawnParams;
+			RangeCoverSpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			auto ConfigureMemoryBoss = [](ASREnemyCharacter* Boss, ASRMarineCharacter* Target)
+			{
+				if (!Boss)
+				{
+					return;
+				}
+				Boss->SetEnemyArchetype(ESREnemyArchetype::AlienMiniBoss);
+				Boss->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+				Boss->ApplyCoopScaling(1);
+				Boss->SetCombatTarget(Target);
+				if (USRUtilityBrainComponent* Brain = Boss->GetUtilityBrain())
+				{
+					Brain->bAutoEvaluate = false;
+					Brain->bAutoFindPlayerMarines = false;
+				}
+			};
+			ASRMarineCharacter* FarRangeMarine = RangeCoverWorld ? RangeCoverWorld->SpawnActor<ASRMarineCharacter>(
+				ASRMarineCharacter::StaticClass(), FVector(-1000.0f, 3300.0f, 120.0f), FRotator::ZeroRotator, RangeCoverSpawnParams) : nullptr;
+			ASREnemyCharacter* FarRangeBoss = RangeCoverWorld ? RangeCoverWorld->SpawnActor<ASREnemyCharacter>(
+				ASREnemyCharacter::StaticClass(), FVector(-1000.0f, 1500.0f, 120.0f), FRotator::ZeroRotator, RangeCoverSpawnParams) : nullptr;
+			ASRMarineCharacter* CoverMarine = RangeCoverWorld ? RangeCoverWorld->SpawnActor<ASRMarineCharacter>(
+				ASRMarineCharacter::StaticClass(), FVector(-1880.0f, 1300.0f, 120.0f), FRotator::ZeroRotator, RangeCoverSpawnParams) : nullptr;
+			ASRCoverActor* MemoryCover = RangeCoverWorld ? RangeCoverWorld->SpawnActor<ASRCoverActor>(
+				ASRCoverActor::StaticClass(), FVector(-2000.0f, 1300.0f, 0.0f), FRotator::ZeroRotator, RangeCoverSpawnParams) : nullptr;
+			if (MemoryCover)
+			{
+				MemoryCover->CoverHeight = 160.0f;
+				MemoryCover->CoverHalfWidth = 200.0f;
+				MemoryCover->CoverDepth = 60.0f;
+				MemoryCover->RebuildCoverMesh();
+			}
+			ASREnemyCharacter* CoverBoss = RangeCoverWorld ? RangeCoverWorld->SpawnActor<ASREnemyCharacter>(
+				ASREnemyCharacter::StaticClass(), FVector(-800.0f, 1300.0f, 120.0f), FRotator::ZeroRotator, RangeCoverSpawnParams) : nullptr;
+			ASREnemyCharacter* FarAdaptedBoss = nullptr;
+			ASREnemyCharacter* CoverAdaptedBoss = nullptr;
+			if (RangeCoverWorld && FarRangeMarine && FarRangeBoss && CoverMarine && MemoryCover && CoverBoss)
+			{
+				ConfigureMemoryBoss(FarRangeBoss, FarRangeMarine);
+				const float FarArmorFactor = FMath::Max(0.05f, 1.0f - FarRangeBoss->GetArmorDamageResistance());
+				FarRangeBoss->TakeDamage((FarRangeBoss->GetMaxHealth() + 1000.0f) / FarArmorFactor, FDamageEvent(), nullptr, FarRangeMarine);
+
+				ConfigureMemoryBoss(CoverBoss, CoverMarine);
+				USRCoverComponent* CoverComp = CoverMarine->GetCoverComponent();
+				const bool bEnteredCover = CoverComp && CoverComp->TryEnterCover(FVector(-1.0f, 0.0f, 0.0f)) && CoverMarine->IsInCover();
+				if (bEnteredCover)
+				{
+					const float CoverArmorFactor = FMath::Max(0.05f, 1.0f - CoverBoss->GetArmorDamageResistance());
+					CoverBoss->TakeDamage((CoverBoss->GetMaxHealth() + 1000.0f) / CoverArmorFactor, FDamageEvent(), nullptr, CoverMarine);
+				}
+
+				const FString FarRangePlayerId = FSRBossMemoryStore::GetPlayerId(FarRangeMarine);
+				const FSRBossFightMemory FarRangeMemory = FSRBossMemoryStore::Get().GetMemory(ESREnemyArchetype::AlienMiniBoss, FarRangePlayerId);
+				const FString CoverPlayerId = FSRBossMemoryStore::GetPlayerId(CoverMarine);
+				const FSRBossFightMemory CoverMemory = FSRBossMemoryStore::Get().GetMemory(ESREnemyArchetype::AlienMiniBoss, CoverPlayerId);
+
+				FarAdaptedBoss = RangeCoverWorld->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
+					FVector(-1600.0f, 1500.0f, 120.0f), FRotator::ZeroRotator, RangeCoverSpawnParams);
+				ConfigureMemoryBoss(FarAdaptedBoss, FarRangeMarine);
+				Check(FarRangeMemory.Defeats == 1 && FarRangeMemory.LastTactic == ESRBossFightTactic::RangedFire
+					&& FarRangeMemory.GetFarThreatFraction() > 0.99f
+					&& FarAdaptedBoss && FarAdaptedBoss->GetBossMemoryDefeats() == 1
+					&& FarAdaptedBoss->GetBossPreferredTactic() == ESRBossFightTactic::RangedFire
+					&& FarAdaptedBoss->GetBossAdaptationAccuracyScale() < 0.95f
+					&& FarAdaptedBoss->GetBossAdaptationCooldownScale() < 0.99f,
+					TEXT("Boss defeated from range adapts its accuracy and cooldown"),
+					FString::Printf(TEXT("far=%.2f tactic=%s defeats=%d accuracy x%.3f cooldown x%.3f"),
+						FarRangeMemory.GetFarThreatFraction(), *UEnum::GetValueAsString(FarRangeMemory.LastTactic), FarRangeMemory.Defeats,
+						FarAdaptedBoss ? FarAdaptedBoss->GetBossAdaptationAccuracyScale() : -1.0f,
+						FarAdaptedBoss ? FarAdaptedBoss->GetBossAdaptationCooldownScale() : -1.0f));
+
+				CoverAdaptedBoss = RangeCoverWorld->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
+					FVector(-1600.0f, 1100.0f, 120.0f), FRotator::ZeroRotator, RangeCoverSpawnParams);
+				ConfigureMemoryBoss(CoverAdaptedBoss, CoverMarine);
+				const float FarRadius = FarAdaptedBoss ? FarAdaptedBoss->GetBossAdaptationRadiusScale() : 0.0f;
+				Check(bEnteredCover && CoverMemory.Defeats == 1 && CoverMemory.LastTactic == ESRBossFightTactic::CoverFire
+					&& CoverMemory.GetCoverThreatFraction() > 0.99f
+					&& CoverAdaptedBoss && CoverAdaptedBoss->GetBossMemoryDefeats() == 1
+					&& CoverAdaptedBoss->GetBossPreferredTactic() == ESRBossFightTactic::CoverFire
+					&& CoverAdaptedBoss->GetBossAdaptationRadiusScale() > 1.15f
+					&& FarAdaptedBoss && CoverAdaptedBoss->GetBossAdaptationRadiusScale() > FarRadius + 0.08f,
+					TEXT("Boss defeated from cover gets a larger attack radius"),
+					FString::Printf(TEXT("inCover=%d cover=%.2f tactic=%s defeats=%d radius x%.3f (far x%.3f)"),
+						bEnteredCover ? 1 : 0, CoverMemory.GetCoverThreatFraction(), *UEnum::GetValueAsString(CoverMemory.LastTactic),
+						CoverMemory.Defeats, CoverAdaptedBoss ? CoverAdaptedBoss->GetBossAdaptationRadiusScale() : -1.0f, FarRadius));
+			}
+			if (FarRangeBoss) { FarRangeBoss->Destroy(); }
+			if (CoverBoss) { CoverBoss->Destroy(); }
+			if (FarAdaptedBoss) { FarAdaptedBoss->Destroy(); }
+			if (CoverAdaptedBoss) { CoverAdaptedBoss->Destroy(); }
+			if (FarRangeMarine) { FarRangeMarine->Destroy(); }
+			if (CoverMarine) { CoverMarine->Destroy(); }
+			if (MemoryCover) { MemoryCover->Destroy(); }
 			FSRBossMemoryStore::Get().ResetForTest();
 		}
 
