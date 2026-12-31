@@ -1,6 +1,8 @@
 #include "Game/SRHUD.h"
 
+#include "AI/SRAlienWaveSpawner.h"
 #include "AI/SRDifficulty.h"
+#include "AI/SREnemyCharacter.h"
 #include "CollisionQueryParams.h"
 #include "Cover/SRCoverComponent.h"
 #include "Engine/Canvas.h"
@@ -87,6 +89,8 @@ void ASRHUD::DrawHUD()
 	DrawStatus(Marine, Width, Height);
 	DrawHints(Width, Height);
 	DrawStationInteraction(Marine, Width, Height);
+	DrawEncounterStatus(Width, Height);
+	DrawShockwaveWarning(Width, Height);
 
 	if (Marine->IsFlashBlinded())
 	{
@@ -258,7 +262,7 @@ const TCHAR* ASRHUD::GetCoverLabel(ESRCoverState State, bool bRaisedStanding)
 
 void ASRHUD::DrawHints(float ScreenWidth, float ScreenHeight)
 {
-	const FString Hints = TEXT("WASD move  |  MOUSE look  |  LMB fire  |  RMB aim  |  R reload (press again in the green window)  |  SPACE cover / vault / jump  |  SHIFT sprint  |  CTRL slide or roll  |  C crouch  |  G throw grenade (hold to cook)  |  X cycle grenade  |  E/Z catalog weapon  |  1-6 cycle mod slot  |  V upgrade part  |  F flashlight  |  T spawn enemy  |  Y cycle difficulty");
+	const FString Hints = TEXT("WASD move  |  MOUSE look  |  LMB fire  |  RMB aim  |  R reload (press again in the green window)  |  SPACE cover / vault / jump  |  SHIFT sprint  |  CTRL slide or roll  |  C crouch  |  G throw grenade (hold to cook)  |  X cycle grenade  |  E/Z catalog weapon  |  1-6 cycle mod slot  |  V upgrade part  |  F flashlight  |  T spawn enemy  |  K alien encounter  |  Y cycle difficulty");
 	DrawLabel(Hints, 40.0f, ScreenHeight - 30.0f, FLinearColor(0.55f, 0.58f, 0.6f), 0.9f);
 }
 
@@ -301,6 +305,96 @@ void ASRHUD::DrawStationInteraction(const ASRMarineCharacter* Marine, float Scre
 				ScreenWidth * 0.5f - 220.0f, ScreenHeight * 0.56f, FLinearColor(1.0f, 0.82f, 0.36f), 1.1f);
 		}
 	}
+}
+
+void ASRHUD::DrawEncounterStatus(float ScreenWidth, float ScreenHeight)
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const ASRAlienWaveSpawner* Encounter = nullptr;
+	for (TActorIterator<ASRAlienWaveSpawner> It(World); It; ++It)
+	{
+		if (IsValid(*It))
+		{
+			Encounter = *It;
+			break;
+		}
+	}
+	if (!Encounter)
+	{
+		return;
+	}
+	const ESRAlienEncounterState State = Encounter->GetEncounterState();
+	if (State == ESRAlienEncounterState::Inactive)
+	{
+		return;
+	}
+
+	const float CenterX = ScreenWidth * 0.5f;
+	if (State == ESRAlienEncounterState::Cleared)
+	{
+		DrawLabel(TEXT("ROBOT ALIEN ENCOUNTER CLEARED"), CenterX - 150.0f, 78.0f,
+			FLinearColor(0.4f, 1.0f, 0.55f), 1.15f);
+		return;
+	}
+
+	const int32 WaveNumber = Encounter->GetCurrentWaveNumber();
+	const int32 TotalWaves = Encounter->GetTotalWaves();
+	const FString WaveName = Encounter->GetCurrentWaveName().ToUpper();
+	if (State == ESRAlienEncounterState::WaitingForWave)
+	{
+		DrawLabel(FString::Printf(TEXT("ALIEN WAVE %d / %d INCOMING"), WaveNumber, TotalWaves),
+			CenterX - 140.0f, 78.0f, FLinearColor(1.0f, 0.72f, 0.3f), 1.15f);
+		return;
+	}
+
+	if (Encounter->IsBossWave())
+	{
+		DrawLabel(FString::Printf(TEXT("ALIEN BOSS - %s - %d HOSTILES"), *WaveName, Encounter->GetRemainingEnemies()),
+			CenterX - 170.0f, 78.0f, FLinearColor(1.0f, 0.42f, 0.32f), 1.15f);
+		DrawBar(CenterX - 220.0f, 104.0f, 440.0f, 14.0f, Encounter->GetBossHealthFraction(),
+			FLinearColor(0.95f, 0.22f, 0.18f));
+	}
+	else
+	{
+		DrawLabel(FString::Printf(TEXT("ALIEN WAVE %d / %d - %s - %d HOSTILES"),
+			WaveNumber, TotalWaves, *WaveName, Encounter->GetRemainingEnemies()),
+			CenterX - 210.0f, 78.0f, FLinearColor(1.0f, 0.72f, 0.3f), 1.15f);
+	}
+}
+
+void ASRHUD::DrawShockwaveWarning(float ScreenWidth, float ScreenHeight)
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const ASREnemyCharacter* WarningBoss = nullptr;
+	for (TActorIterator<ASREnemyCharacter> It(World); It; ++It)
+	{
+		if (IsValid(*It) && It->IsAlive() && It->IsBossShockwaveWarningActive())
+		{
+			WarningBoss = *It;
+			break;
+		}
+	}
+	if (!WarningBoss)
+	{
+		return;
+	}
+	const float Remaining = FMath::Max(0.0f, WarningBoss->GetBossShockwaveWarningRemaining());
+	const float Duration = FMath::Max(0.05f, WarningBoss->GetBossShockwaveWarningTime());
+	const float Fraction = FMath::Clamp(Remaining / Duration, 0.0f, 1.0f);
+	const float Pulse = 0.65f + 0.35f * FMath::Abs(FMath::Sin(World->GetRealTimeSeconds() * 12.0f));
+	const float CenterX = ScreenWidth * 0.5f;
+	DrawLabel(TEXT("SHOCKWAVE INCOMING - GET BEHIND COVER"), CenterX - 230.0f, ScreenHeight * 0.66f,
+		FLinearColor(1.0f, 0.28f, 0.18f, Pulse), 1.35f);
+	DrawBar(CenterX - 220.0f, ScreenHeight * 0.66f + 28.0f, 440.0f, 12.0f, Fraction,
+		FLinearColor(1.0f, 0.45f, 0.18f, Pulse));
 }
 
 void ASRHUD::DrawBenchPanel(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight)

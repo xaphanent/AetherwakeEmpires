@@ -487,6 +487,10 @@ public:
 	UFUNCTION(Server, Reliable)
 	void Server_SetFlashlight(bool bNewOn);
 
+	/** Owner request: start the Robot Alien wave encounter. */
+	UFUNCTION(Server, Reliable)
+	void Server_StartAlienEncounter();
+
 protected:
 	// ------------------------------------------------------------------- input
 	void Input_Move(const FInputActionValue& Value);
@@ -528,8 +532,12 @@ protected:
 	void Input_Flashlight(const FInputActionValue& Value);
 	/** Spawns one enemy in front of the Marine. Normal gameplay only; host or standalone. */
 	void Input_SpawnEnemy(const FInputActionValue& Value);
+	/** Starts the Robot Alien wave encounter on the server; host or standalone. */
+	void Input_StartAlienEncounter(const FInputActionValue& Value);
 	/** Advances the enemy difficulty mode through Easy, Medium, Hard and Nightmare. */
 	void Input_CycleDifficulty(const FInputActionValue& Value);
+	/** Server helper: starts the encounter through the game mode. */
+	void StartAlienEncounterOnServer();
 
 	// ------------------------------------------------------------------- helpers
 	void EnsureInputAssets();
@@ -809,6 +817,9 @@ protected:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> IA_CycleDifficulty = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_StartAlienEncounter = nullptr;
 
 	// --------------------------------------------------------------- internals
 	bool bInputMappingReady = false;

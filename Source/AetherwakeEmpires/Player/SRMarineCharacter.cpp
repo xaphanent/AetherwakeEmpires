@@ -1145,6 +1145,7 @@ void ASRMarineCharacter::EnsureInputAssets()
 	IA_Flashlight = MakeButton(TEXT("IA_Flashlight"));
 	IA_SpawnEnemy = MakeButton(TEXT("IA_SpawnEnemy"));
 	IA_CycleDifficulty = MakeButton(TEXT("IA_CycleDifficulty"));
+	IA_StartAlienEncounter = MakeButton(TEXT("IA_StartAlienEncounter"));
 
 	BuildMappingContext();
 }
@@ -1209,6 +1210,7 @@ void ASRMarineCharacter::BuildMappingContext()
 	AddKey(IA_Flashlight, EKeys::F, false, false);
 	AddKey(IA_SpawnEnemy, EKeys::T, false, false);
 	AddKey(IA_CycleDifficulty, EKeys::Y, false, false);
+	AddKey(IA_StartAlienEncounter, EKeys::K, false, false);
 }
 
 void ASRMarineCharacter::AddInputMappingContext()
@@ -1320,6 +1322,7 @@ void ASRMarineCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	Input->BindAction(IA_Flashlight, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_Flashlight);
 	Input->BindAction(IA_SpawnEnemy, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_SpawnEnemy);
 	Input->BindAction(IA_CycleDifficulty, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_CycleDifficulty);
+	Input->BindAction(IA_StartAlienEncounter, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_StartAlienEncounter);
 	UE_LOG(LogAetherwakeEmpires, Warning,
 		TEXT("[SRInput] bindings ready pawn=%s PC=%s fireAction=%d contextReady=%d"),
 		*GetName(), *GetController()->GetName(), IA_Fire ? 1 : 0, IsInputContextReady() ? 1 : 0);
@@ -2239,6 +2242,39 @@ void ASRMarineCharacter::Input_SpawnEnemy(const FInputActionValue& Value)
 				}
 			}
 		}
+	}
+}
+
+void ASRMarineCharacter::Input_StartAlienEncounter(const FInputActionValue& Value)
+{
+	if (!GetWorld() || !IsAlive())
+	{
+		return;
+	}
+	if (HasAuthority())
+	{
+		StartAlienEncounterOnServer();
+	}
+	else
+	{
+		Server_StartAlienEncounter();
+	}
+}
+
+void ASRMarineCharacter::Server_StartAlienEncounter_Implementation()
+{
+	StartAlienEncounterOnServer();
+}
+
+void ASRMarineCharacter::StartAlienEncounterOnServer()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	if (ASRGameMode* GameMode = GetWorld() ? Cast<ASRGameMode>(GetWorld()->GetAuthGameMode()) : nullptr)
+	{
+		GameMode->StartAlienEncounter(this);
 	}
 }
 

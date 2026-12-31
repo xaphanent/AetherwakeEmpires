@@ -1,5 +1,6 @@
 #include "Tests/SRUtilitySelfTest.h"
 
+#include "AI/SRAlienWaveSpawner.h"
 #include "AI/SRDifficulty.h"
 #include "AI/SREnemyCharacter.h"
 #include "Game/SRGameMode.h"
@@ -8,6 +9,8 @@
 #include "AI/SRUtilityProfile.h"
 #include "AI/SRUtilityScoring.h"
 #include "AetherwakeEmpires.h"
+#include "CollisionShape.h"
+#include "Components/CapsuleComponent.h"
 #include "Cover/SRCoverActor.h"
 #include "Engine/DamageEvents.h"
 #include "Engine/World.h"
@@ -625,12 +628,52 @@ void ASRUtilitySelfTest::RunChecks()
 
 			const float DummyHealthBefore = BossDummy->GetHealth();
 			const bool bShockwave = Boss->TryUseBossAbility(ESRBossAbility::Shockwave, true);
+			const bool bWarningCue = Boss->IsBossShockwaveWarningActive()
+				&& Boss->GetBossShockwaveWarningRemaining() > 0.0f
+				&& Boss->GetActiveBossAbility() == ESRBossAbility::Shockwave;
+			const float DummyHealthDuringWarning = BossDummy->GetHealth();
+			const bool bShockwaveResolved = Boss->CompleteBossShockwaveWarning();
 			const float DummyHealthAfter = BossDummy->GetHealth();
-			Check(BossDummy->IsAlive() && bShockwave && DummyHealthAfter < DummyHealthBefore - 0.5f
+			const bool bWarningCleared = !Boss->IsBossShockwaveWarningActive()
+				&& Boss->GetActiveBossAbility() == ESRBossAbility::None;
+			Check(BossDummy->IsAlive() && bShockwave && bWarningCue && bShockwaveResolved && bWarningCleared
+				&& DummyHealthDuringWarning == DummyHealthBefore && DummyHealthAfter < DummyHealthBefore - 0.5f
 				&& Boss->GetLastBossAbility() == ESRBossAbility::Shockwave,
-				TEXT("boss shockwave damages a nearby Marine"),
-				FString::Printf(TEXT("used=%d dummy health %.1f -> %.1f alive=%d"),
-					bShockwave ? 1 : 0, DummyHealthBefore, DummyHealthAfter, BossDummy->IsAlive() ? 1 : 0));
+				TEXT("boss shockwave warns before it damages a nearby Marine"),
+				FString::Printf(TEXT("used=%d warning=%d for %.2f s, health %.1f -> %.1f -> %.1f, cleared=%d, alive=%d"),
+					bShockwave ? 1 : 0, bWarningCue ? 1 : 0, Boss->GetBossShockwaveWarningTime(),
+					DummyHealthBefore, DummyHealthDuringWarning, DummyHealthAfter, bWarningCleared ? 1 : 0,
+					BossDummy->IsAlive() ? 1 : 0));
+
+			// A wall or cover piece between the boss and a second Marine blocks the shockwave,
+			// while the open Marine in radius still takes damage.
+			ASRMarineCharacter* BlockedMarine = BossWorld ? BossWorld->SpawnActor<ASRMarineCharacter>(
+				ASRMarineCharacter::StaticClass(), FVector(-550.0f, 1500.0f, 120.0f), FRotator::ZeroRotator, BossSpawnParams) : nullptr;
+			ASRCoverActor* ShockwaveCover = BossWorld ? BossWorld->SpawnActor<ASRCoverActor>(
+				ASRCoverActor::StaticClass(), FVector(-775.0f, 1500.0f, 0.0f), FRotator::ZeroRotator, BossSpawnParams) : nullptr;
+			if (ShockwaveCover)
+			{
+				ShockwaveCover->CoverHeight = 220.0f;
+				ShockwaveCover->CoverHalfWidth = 200.0f;
+				ShockwaveCover->CoverDepth = 60.0f;
+				ShockwaveCover->RebuildCoverMesh();
+			}
+			const float BlockedHealthBefore = BlockedMarine ? BlockedMarine->GetHealth() : 0.0f;
+			const float OpenHealthBefore = BossDummy->GetHealth();
+			const bool bBlockedUsed = Boss->TryUseBossAbility(ESRBossAbility::Shockwave, true);
+			const bool bBlockedWarning = Boss->IsBossShockwaveWarningActive();
+			const bool bBlockedResolved = Boss->CompleteBossShockwaveWarning();
+			const float BlockedHealthAfter = BlockedMarine ? BlockedMarine->GetHealth() : 0.0f;
+			const float OpenHealthAfter = BossDummy->GetHealth();
+			Check(BlockedMarine && ShockwaveCover && bBlockedUsed && bBlockedWarning && bBlockedResolved
+				&& BlockedHealthAfter >= BlockedHealthBefore - 0.01f
+				&& OpenHealthAfter < OpenHealthBefore - 0.5f,
+				TEXT("boss shockwave warning cannot damage a Marine through cover"),
+				FString::Printf(TEXT("warning=%d resolved=%d blocked marine %.1f -> %.1f, open marine %.1f -> %.1f"),
+					bBlockedWarning ? 1 : 0, bBlockedResolved ? 1 : 0, BlockedHealthBefore, BlockedHealthAfter,
+					OpenHealthBefore, OpenHealthAfter));
+			if (BlockedMarine) { BlockedMarine->Destroy(); }
+			if (ShockwaveCover) { ShockwaveCover->Destroy(); }
 
 			const int32 ShotsBeforePhase3Volley = Boss->GetShotsFired();
 			const bool bPhase3Volley = Boss->TryUseBossAbility(ESRBossAbility::Volley, true);
@@ -640,10 +683,57 @@ void ASRUtilitySelfTest::RunChecks()
 			const int32 AddsBeforeDeploy = CountBossAdds();
 			const bool bDeploy = Boss->TryUseBossAbility(ESRBossAbility::DeployDrones, true);
 			const int32 AddsAfterDeploy = CountBossAdds();
-			Check(bPhase3VolleyOk && bDeploy && AddsAfterDeploy == AddsBeforeDeploy + 3,
-				TEXT("boss Phase3 volley has four shots and DeployDrones adds three Drone adds"),
-				FString::Printf(TEXT("volley=%d remaining=%d deploy=%d adds %d->%d"),
-					bPhase3Volley ? 1 : 0, Phase3VolleyRemaining, bDeploy ? 1 : 0, AddsBeforeDeploy, AddsAfterDeploy));
+			int32 SafeAddCount = 0;
+			int32 TotalAddCount = 0;
+			int32 OverlapBlockedAdds = 0;
+			int32 BlockedPathAdds = 0;
+			if (BossWorld)
+			{
+				for (TActorIterator<ASREnemyCharacter> It(BossWorld); It; ++It)
+				{
+					ASREnemyCharacter* Add = *It;
+					if (!IsValid(Add) || Add == Boss || ExistingEnemies.Contains(Add) || !Add->IsAlive())
+					{
+						continue;
+					}
+					++TotalAddCount;
+					FCollisionQueryParams AddParams(SCENE_QUERY_STAT(SRUtilityBossAddSafe), false, Boss);
+					for (TActorIterator<APawn> PawnIt(BossWorld); PawnIt; ++PawnIt)
+					{
+						AddParams.AddIgnoredActor(*PawnIt);
+					}
+					const UCapsuleComponent* AddCapsule = Add->GetCapsuleComponent();
+					const float AddRadius = AddCapsule ? AddCapsule->GetScaledCapsuleRadius() : 42.0f;
+					const float AddHalfHeight = AddCapsule ? AddCapsule->GetScaledCapsuleHalfHeight() : 96.0f;
+					const bool bOverlapBlocked = BossWorld->OverlapBlockingTestByChannel(Add->GetActorLocation(),
+						FQuat::Identity, ECC_Visibility, FCollisionShape::MakeCapsule(AddRadius, AddHalfHeight), AddParams);
+					FHitResult PathHit;
+					const bool bPathBlocked = BossWorld->LineTraceSingleByChannel(PathHit,
+						Boss->GetActorLocation() + FVector(0.0f, 0.0f, 35.0f),
+						Add->GetActorLocation() + FVector(0.0f, 0.0f, 35.0f), ECC_Visibility, AddParams);
+					const float AddDistance = FVector::Dist2D(Add->GetActorLocation(), Boss->GetActorLocation());
+					if (!bOverlapBlocked && !bPathBlocked && AddDistance >= 150.0f)
+					{
+						++SafeAddCount;
+					}
+					if (bOverlapBlocked) { ++OverlapBlockedAdds; }
+					if (bPathBlocked) { ++BlockedPathAdds; }
+				}
+			}
+			Check(bPhase3VolleyOk && bDeploy && AddsAfterDeploy == AddsBeforeDeploy + 3
+				&& TotalAddCount == AddsAfterDeploy && SafeAddCount == AddsAfterDeploy,
+				TEXT("boss Phase3 volley has four shots and Drone adds spawn in safe open spots"),
+				FString::Printf(TEXT("volley=%d remaining=%d deploy=%d adds %d->%d, safe %d/%d (overlap %d, blocked path %d)"),
+					bPhase3Volley ? 1 : 0, Phase3VolleyRemaining, bDeploy ? 1 : 0, AddsBeforeDeploy, AddsAfterDeploy,
+					SafeAddCount, TotalAddCount, OverlapBlockedAdds, BlockedPathAdds));
+
+			const float DeathArmorFactor = FMath::Max(0.05f, 1.0f - Boss->GetArmorDamageResistance());
+			Boss->TakeDamage((Boss->GetMaxHealth() + 1000.0f) / DeathArmorFactor, FDamageEvent(), nullptr, nullptr);
+			const int32 AddsAfterBossDeath = CountBossAdds();
+			Check(!Boss->IsAlive() && Boss->GetBossPhase() == ESRBossPhase::None && AddsAfterBossDeath == 0,
+				TEXT("boss death clears its Drone adds"),
+				FString::Printf(TEXT("boss alive=%d phase=%s adds alive=%d"),
+					Boss->IsAlive() ? 1 : 0, *UEnum::GetValueAsString(Boss->GetBossPhase()), AddsAfterBossDeath));
 		}
 		else
 		{
@@ -667,6 +757,191 @@ void ASRUtilitySelfTest::RunChecks()
 		}
 		if (Boss) { Boss->Destroy(); }
 		if (BossDummy) { BossDummy->Destroy(); }
+
+		// Robot Alien boss encounter and wave spawner: three Robot Alien waves end in the
+		// AlienBoss, and each wave count uses the co-op enemy count scaling.
+		{
+			UWorld* EncounterWorld = GetWorld();
+			ASRGameMode* EncounterGameMode = EncounterWorld ? Cast<ASRGameMode>(EncounterWorld->GetAuthGameMode()) : nullptr;
+			APlayerController* EncounterPC = UGameplayStatics::GetPlayerController(this, 0);
+			ASRMarineCharacter* EncounterMarine = EncounterPC ? Cast<ASRMarineCharacter>(EncounterPC->GetPawn()) : nullptr;
+			FActorSpawnParameters EncounterSpawnParams;
+			EncounterSpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			ASRAlienWaveSpawner* Encounter = EncounterWorld ? EncounterWorld->SpawnActor<ASRAlienWaveSpawner>(
+				ASRAlienWaveSpawner::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, EncounterSpawnParams) : nullptr;
+			if (Encounter && EncounterGameMode && EncounterMarine && EncounterMarine->IsAlive())
+			{
+				EncounterMarine->SetActorLocation(FVector(-1500.0f, -1600.0f, EncounterMarine->GetActorLocation().Z),
+					false, nullptr, ETeleportType::TeleportPhysics);
+				Encounter->InterWaveDelay = 0.0f;
+				Encounter->FirstAttackDelay = 10.0f;
+
+				auto IsRobotAlienArchetype = [](ESREnemyArchetype Archetype)
+				{
+					switch (Archetype)
+					{
+					case ESREnemyArchetype::AlienTrooper:
+					case ESREnemyArchetype::AlienMarksman:
+					case ESREnemyArchetype::AlienDrone:
+					case ESREnemyArchetype::AlienHeavy:
+					case ESREnemyArchetype::AlienMiniBoss:
+					case ESREnemyArchetype::AlienBoss:
+						return true;
+					default:
+						return false;
+					}
+				};
+				const TArray<FSRAlienWave>& WaveDefs = Encounter->Waves;
+				bool bDefsOk = WaveDefs.Num() == 3 && Encounter->GetWaveCount() == 3
+					&& WaveDefs[2].bBossWave && WaveDefs[2].BossArchetype == ESREnemyArchetype::AlienBoss;
+				for (const FSRAlienWave& WaveDef : WaveDefs)
+				{
+					bDefsOk = bDefsOk && (WaveDef.bBossWave ? IsRobotAlienArchetype(WaveDef.BossArchetype) : true)
+						&& WaveDef.EnemyArchetypes.Num() > 0;
+					for (const ESREnemyArchetype Archetype : WaveDef.EnemyArchetypes)
+					{
+						bDefsOk = bDefsOk && IsRobotAlienArchetype(Archetype);
+					}
+				}
+				const int32 SoloWave1 = Encounter->GetWaveEnemyCountForPlayers(0, 1);
+				const int32 DuoWave1 = Encounter->GetWaveEnemyCountForPlayers(0, 2);
+				const int32 SquadWave1 = Encounter->GetWaveEnemyCountForPlayers(0, 4);
+				const int32 SquadBoss = Encounter->GetWaveEnemyCountForPlayers(2, 4);
+				const int32 LiveWave1 = Encounter->GetScaledWaveEnemyCount(0);
+				Check(bDefsOk && WaveDefs.Num() > 0 && WaveDefs[0].BaseEnemyCount == 5
+					&& SoloWave1 == 5 && DuoWave1 == 8 && SquadWave1 == 13 && SquadBoss == 13
+					&& LiveWave1 == EncounterGameMode->GetScaledEnemyCount(WaveDefs[0].BaseEnemyCount),
+					TEXT("alien wave spawner has three Robot Alien waves ending in the AlienBoss"),
+					FString::Printf(TEXT("waves %d boss wave %s, base 5 counts 1/2/4 players %d/%d/%d, boss wave 4 players %d, live wave 1 %d"),
+						WaveDefs.Num(), WaveDefs.Num() >= 3 && WaveDefs[2].bBossWave ? TEXT("yes") : TEXT("no"),
+						SoloWave1, DuoWave1, SquadWave1, SquadBoss, LiveWave1));
+
+				auto CountEncounterEnemies = [Encounter, EncounterWorld]()
+				{
+					int32 Count = 0;
+					for (TActorIterator<ASREnemyCharacter> It(EncounterWorld); It; ++It)
+					{
+						if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == Encounter)
+						{
+							++Count;
+						}
+					}
+					return Count;
+				};
+				auto CountEncounterBosses = [Encounter, EncounterWorld]()
+				{
+					int32 Count = 0;
+					for (TActorIterator<ASREnemyCharacter> It(EncounterWorld); It; ++It)
+					{
+						if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == Encounter
+							&& It->GetEnemyArchetype() == ESREnemyArchetype::AlienBoss)
+						{
+							++Count;
+						}
+					}
+					return Count;
+				};
+				auto AllEncounterEnemiesAreAliens = [Encounter, EncounterWorld]()
+				{
+					bool bAliens = true;
+					for (TActorIterator<ASREnemyCharacter> It(EncounterWorld); It; ++It)
+					{
+						if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == Encounter)
+						{
+							bAliens = bAliens && It->GetFaction() == ESRFaction::Aliens;
+						}
+					}
+					return bAliens;
+				};
+				auto KillEncounterEnemies = [Encounter, EncounterWorld]()
+				{
+					for (TActorIterator<ASREnemyCharacter> It(EncounterWorld); It; ++It)
+					{
+						if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == Encounter)
+						{
+							It->TakeDamage(It->GetMaxHealth() * 20.0f + 1000.0f, FDamageEvent(), nullptr, nullptr);
+						}
+					}
+				};
+
+				// Two players on wave 1: base 5 rounds to 8 enemies.
+				Encounter->SetPlayerCountOverrideForTest(2);
+				const bool bStarted = Encounter->StartEncounter(EncounterMarine);
+				const int32 Wave1Count = CountEncounterEnemies();
+				Check(bStarted && Wave1Count == 8 && AllEncounterEnemiesAreAliens()
+					&& Encounter->GetEncounterState() == ESRAlienEncounterState::InWave
+					&& Encounter->GetCurrentWaveNumber() == 1 && Encounter->GetRemainingEnemies() == Wave1Count,
+					TEXT("alien wave spawner starts wave 1 with co-op scaled enemy count"),
+					FString::Printf(TEXT("started=%d enemies=%d (base 5 for 2 players -> 8), state=%s, remaining=%d, alien faction=%d"),
+						bStarted ? 1 : 0, Wave1Count, *UEnum::GetValueAsString(Encounter->GetEncounterState()),
+						Encounter->GetRemainingEnemies(), AllEncounterEnemiesAreAliens() ? 1 : 0));
+
+				// One player for the rest: wave 2 has 7 enemies, the boss wave has 5 with one AlienBoss.
+				Encounter->SetPlayerCountOverrideForTest(1);
+				KillEncounterEnemies();
+				Encounter->Tick(0.0f);
+				const int32 Wave2Count = CountEncounterEnemies();
+				const bool bWave2 = Encounter->GetEncounterState() == ESRAlienEncounterState::InWave
+					&& Encounter->GetCurrentWaveNumber() == 2 && Wave2Count == 7 && AllEncounterEnemiesAreAliens();
+				KillEncounterEnemies();
+				Encounter->Tick(0.0f);
+				const int32 BossWaveCount = CountEncounterEnemies();
+				const int32 BossCount = CountEncounterBosses();
+				ASREnemyCharacter* EncounterBoss = nullptr;
+				for (TActorIterator<ASREnemyCharacter> It(EncounterWorld); It; ++It)
+				{
+					if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == Encounter
+						&& It->GetEnemyArchetype() == ESREnemyArchetype::AlienBoss)
+					{
+						EncounterBoss = *It;
+						break;
+					}
+				}
+				const bool bBossWave = Encounter->GetEncounterState() == ESRAlienEncounterState::InWave
+					&& Encounter->GetCurrentWaveNumber() == 3 && Encounter->IsBossWave() && Encounter->IsBossActive()
+					&& BossWaveCount == 5 && BossCount == 1 && EncounterBoss
+					&& EncounterBoss->GetBossPhase() == ESRBossPhase::Phase1;
+				Check(bWave2 && bBossWave,
+					TEXT("alien wave spawner advances through wave 2 to the boss wave"),
+					FString::Printf(TEXT("wave 2 enemies=%d, wave 3 enemies=%d bosses=%d phase=%s active=%d"),
+						Wave2Count, BossWaveCount, BossCount,
+						EncounterBoss ? *UEnum::GetValueAsString(EncounterBoss->GetBossPhase()) : TEXT("none"),
+						Encounter->IsBossActive() ? 1 : 0));
+
+				KillEncounterEnemies();
+				Encounter->Tick(0.0f);
+				const int32 AfterClear = CountEncounterEnemies();
+				Check(Encounter->GetEncounterState() == ESRAlienEncounterState::Cleared
+					&& Encounter->GetRemainingEnemies() == 0 && AfterClear == 0 && Encounter->GetCurrentWaveNumber() == 0,
+					TEXT("alien wave encounter clears after the boss wave dies"),
+					FString::Printf(TEXT("state=%s remaining=%d enemies=%d wave=%d"),
+						*UEnum::GetValueAsString(Encounter->GetEncounterState()),
+						Encounter->GetRemainingEnemies(), AfterClear, Encounter->GetCurrentWaveNumber()));
+
+				TArray<ASREnemyCharacter*> LeftoverEncounterEnemies;
+				for (TActorIterator<ASREnemyCharacter> It(EncounterWorld); It; ++It)
+				{
+					if (IsValid(*It) && It->GetEncounterSpawner() == Encounter)
+					{
+						LeftoverEncounterEnemies.Add(*It);
+					}
+				}
+				for (ASREnemyCharacter* Leftover : LeftoverEncounterEnemies)
+				{
+					Leftover->Destroy();
+				}
+				Encounter->Destroy();
+			}
+			else
+			{
+				Check(false, TEXT("alien wave spawner test actors spawn"),
+					FString::Printf(TEXT("spawner=%s gameMode=%s marine=%s"),
+						Encounter ? TEXT("yes") : TEXT("no"), EncounterGameMode ? TEXT("yes") : TEXT("no"),
+						EncounterMarine ? TEXT("yes") : TEXT("no")));
+				if (Encounter) { Encounter->Destroy(); }
+			}
+		}
+
 
 		// Advance scales up with distance while Suppress scales down. Because TargetDistance
 		// is normalized by awareness range, the crossover moves with difficulty. Check the

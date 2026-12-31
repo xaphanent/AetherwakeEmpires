@@ -2108,6 +2108,62 @@ archetypes and the Boss spawned. `Scripts/run_station_seeds.ps1` was not rerun o
 change; its last M4-foundation run passed 42 checks with 0 nav, cover and corridor violations
 over 100 seeds. M5 (meta loop) starts next.
 
+Robot Alien encounter and wave spawner added on 12-30:
+- `ASRAlienWaveSpawner` (`AI/SRAlienWaveSpawner`) runs three Robot Alien waves: Contact (base 5),
+  Escort (base 7) and Boss (base 5: one AlienBoss plus four escorts). Each wave count uses
+  `ASRGameMode::GetScaledEnemyCount` / `USRDifficultySettings::GetCoopEnemyCount`, so 2 players
+  scale wave 1 from 5 to 8 and 4 players to 13. Scaling adds escorts on the boss wave; it never
+  adds a second boss.
+- The host spawns each wave near the living Marines, spreads spawns around them, holds first fire
+  briefly and advances when all encounter enemies (including boss adds) are dead. State, wave
+  number, remaining enemies and boss health replicate to clients; the HUD shows wave progress,
+  hostile count and a boss health bar. `ASRGameMode::StartAlienEncounter` creates or reuses the
+  spawner, and the Marine's K key requests the start through `Server_StartAlienEncounter`.
+- `SRUtilitySelfTest` adds four checks: wave definitions and scaling counts, wave 1 at 2 players
+  (8 enemies, all Alien faction), wave 2 to boss wave (7 then 5 with one Phase1 AlienBoss) and
+  encounter clear. Last run: build **Succeeded**, `Scripts/run_utility_selftest.ps1`
+  **PASS (72 checks, 0 failed)**.
+- Shockwave warning and cover check added on 12-30: `TryUseBossAbility(Shockwave)` now starts a
+  1.25 s warning (`BossShockwaveWarningTime`). `bBossShockwaveWarningActive` and
+  `BossShockwaveWarningRemaining` replicate to clients, the HUD shows a pulsing "SHOCKWAVE
+  INCOMING - GET BEHIND COVER" label and timer bar, and the damage lands when the warning ends
+  (`CompleteBossShockwaveWarning`). `ApplyBossShockwaveDamage` now traces from the boss to each
+  target on Visibility, ignoring pawns, so walls, cover and closed doors block the shockwave
+  while other enemies do not. The self-test now checks the warning (no damage before it ends)
+  and a cover piece blocking one Marine while an open Marine in range still takes damage.
+  Last run: build **Succeeded**, `Scripts/run_utility_selftest.ps1` **PASS (73 checks, 0 failed)**.
+- Boss Drone add spawn and cleanup added on 12-30: `SpawnBossAdds` now uses
+  `FindBossAddSpawnLocation` to try ring offsets from 220 to 460 cm, require a same-level floor,
+  a clear line from the boss, no capsule overlap with walls or cover, and clearance from every
+  pawn and existing add. A failed spot is skipped rather than spawning in geometry. The boss
+  tracks its Drone adds in `BossSummonedAdds`, and `ClearBossAdds` on boss death defeats every
+  living summoned add so they cannot hold the encounter open. The self-test now checks that
+  all 8 Phase3 adds spawn in safe open spots and that boss death clears them.
+  Last run: build **Succeeded**, `Scripts/run_utility_selftest.ps1` **PASS (74 checks, 0 failed)**.
+- Two-player host/client boss test added on 12-30: `ASRNetBossTest` (host) and
+  `ASRNetBossObserver` (client) with `Scripts/run_net_boss_test.ps1`. With two connected
+  Marines, the host checks the first encounter wave scales from 5 to 8 enemies with 2-player
+  health, then spawns a real AlienBoss and checks Phase2 and Phase3 transitions, Phase1
+  ability locks, 2-player boss and Drone health, all Drone add spots safe (2/2, 4/4, 7/7),
+  Phase2 Shockwave warning, DeployDrones, Phase3 four-shot Volley, and that boss death clears
+  all 7 Drone adds. The client checks the replicated wave count and health, boss Phase1,
+  Phase2 and Phase3, the Shockwave warning cue and its end, 2, 4 and 7 Drone adds, and boss
+  death with 0 living adds, and acknowledges each stage to the host. Enemy `BeginPlay` now
+  runs the local archetype, difficulty and co-op setup only on the authority copy, so client
+  copies keep the host-replicated health and co-op scaling instead of resetting to one-player
+  values. The new test passed host **17 checks, 0 failed** and client **12 checks, 0 failed**;
+  the existing `Scripts/run_net_enemy_move_test.ps1` still passed host **11/11** and client
+  **9/9**.
+- Join and leave co-op scaling test added on 12-31: `ASRNetCoopScaleTest` (host) and
+  `ASRNetCoopScaleObserver` (client) with `Scripts/run_net_coop_scale_test.ps1`. The host
+  starts alone, spawns one AlienTrooper, damages it to 60% health and checks solo max health
+  100 and damage 15. When the client joins, the host checks max health rises to 150, damage
+  rises to 18, and the health fraction stays 0.600 with 90 health. The client checks its
+  replicated copy shows 150 max health and 90 health (0.600), acknowledges the stage, then
+  leaves when the host asks. After the client disconnects, the host checks max health returns
+  to 100, damage returns to 15, and the fraction stays 0.600 with 60 health. Last run: build
+  **Succeeded**, host **PASS (7 checks, 0 failed)**, client **PASS (3 checks, 0 failed)**.
+
 ### Derelict grime, blood splats and interior props (done)
 
 12-25 rust glow, atlas detail and colour: the rust glow did not read as rust, so `RustEmissive`

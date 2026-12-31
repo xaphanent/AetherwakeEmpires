@@ -4,7 +4,7 @@
 #include "Game/SRPlayerController.h"
 #include "Game/SRShootTarget.h"
 #include "Game/SRPlayerState.h"
-#include "AI/SREnemyCharacter.h"
+#include "AI/SRAlienWaveSpawner.h"
 #include "AI/SRDifficulty.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -110,16 +110,16 @@ void ASRGameMode::RefreshEnemyCoopScaling(AController* IgnoredController)
 	}
 }
 
-ASREnemyCharacter* ASRGameMode::SpawnEnemyNear(ASRMarineCharacter* NearMarine)
+bool ASRGameMode::FindEnemySpawnLocationNear(const ASRMarineCharacter* NearMarine, float BaseYawOffsetDegrees, FVector& OutLocation) const
 {
 	UWorld* World = GetWorld();
 	if (!World || !NearMarine)
 	{
-		return nullptr;
+		return false;
 	}
 
 	const FVector Start = NearMarine->GetActorLocation();
-	const float BaseYaw = NearMarine->GetControlRotation().Yaw;
+	const float BaseYaw = NearMarine->GetControlRotation().Yaw + BaseYawOffsetDegrees;
 	const FVector Forward = FRotator(0.0f, BaseYaw, 0.0f).Vector().GetSafeNormal2D();
 	FVector SpawnLocation = Start + Forward * 350.0f;
 
@@ -171,22 +171,100 @@ ASREnemyCharacter* ASRGameMode::SpawnEnemyNear(ASRMarineCharacter* NearMarine)
 		SpawnLocation.Z = Start.Z;
 	}
 
+	OutLocation = SpawnLocation;
+	return true;
+}
+
+ASREnemyCharacter* ASRGameMode::SpawnEnemyNear(ASRMarineCharacter* NearMarine)
+{
+	if (!GetWorld() || !NearMarine)
+	{
+		return nullptr;
+	}
+	const int32 ArchetypeCount = static_cast<int32>(ESREnemyArchetype::Count);
+	const ESREnemyArchetype NewArchetype = static_cast<ESREnemyArchetype>(
+		ArchetypeCount > 0 ? (EnemySpawnSerial++ % ArchetypeCount) : 0);
+	return SpawnEnemyOfArchetypeNear(NearMarine, NewArchetype);
+}
+
+ASREnemyCharacter* ASRGameMode::SpawnEnemyOfArchetypeNear(ASRMarineCharacter* NearMarine, ESREnemyArchetype Archetype,
+	float YawOffsetDegrees, float AttackDelay)
+{
+	UWorld* World = GetWorld();
+	if (!World || !NearMarine)
+	{
+		return nullptr;
+	}
+
+	FVector SpawnLocation = FVector::ZeroVector;
+	if (!FindEnemySpawnLocationNear(NearMarine, YawOffsetDegrees, SpawnLocation))
+	{
+		return nullptr;
+	}
+	const FVector Start = NearMarine->GetActorLocation();
+
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
 	ASREnemyCharacter* Enemy = World->SpawnActor<ASREnemyCharacter>(
 		ASREnemyCharacter::StaticClass(), SpawnLocation, FRotator(0.0f, (Start - SpawnLocation).Rotation().Yaw, 0.0f), SpawnParams);
 	if (Enemy)
 	{
-		const int32 ArchetypeCount = static_cast<int32>(ESREnemyArchetype::Count);
-		const ESREnemyArchetype NewArchetype = static_cast<ESREnemyArchetype>(
-			ArchetypeCount > 0 ? (EnemySpawnSerial++ % ArchetypeCount) : 0);
-		Enemy->SetEnemyArchetype(NewArchetype);
+		Enemy->SetEnemyArchetype(Archetype);
 		Enemy->ApplyCoopScaling(CountConnectedPlayers());
+		if (AttackDelay > 0.0f)
+		{
+			Enemy->DelayAttack(AttackDelay);
+		}
 		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[EnemySpawn] spawned %s archetype %d at %s near %s (distance %.0f cm)"),
-			*Enemy->GetName(), static_cast<int32>(NewArchetype), *Enemy->GetActorLocation().ToCompactString(), *NearMarine->GetName(),
+			*Enemy->GetName(), static_cast<int32>(Archetype), *Enemy->GetActorLocation().ToCompactString(), *NearMarine->GetName(),
 			FVector::Dist(Enemy->GetActorLocation(), Start));
 	}
 	return Enemy;
+}
+
+ASRAlienWaveSpawner* ASRGameMode::FindAlienEncounter() const
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return nullptr;
+	}
+	for (TActorIterator<ASRAlienWaveSpawner> It(World); It; ++It)
+	{
+		if (IsValid(*It))
+		{
+			return *It;
+		}
+	}
+	return nullptr;
+}
+
+ASRAlienWaveSpawner* ASRGameMode::StartAlienEncounter(ASRMarineCharacter* Starter)
+{
+	UWorld* World = GetWorld();
+	if (!World || !HasAuthority())
+	{
+		return nullptr;
+	}
+	if (ASRAlienWaveSpawner* Existing = FindAlienEncounter())
+	{
+		if (!Existing->IsEncounterActive())
+		{
+			Existing->StartEncounter(Starter);
+		}
+		return Existing;
+	}
+
+	const FVector SpawnLocation = Starter ? Starter->GetActorLocation() : FVector::ZeroVector;
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ASRAlienWaveSpawner* Spawner = World->SpawnActor<ASRAlienWaveSpawner>(
+		ASRAlienWaveSpawner::StaticClass(), SpawnLocation, FRotator::ZeroRotator, SpawnParams);
+	if (Spawner)
+	{
+		Spawner->StartEncounter(Starter);
+	}
+	return Spawner;
 }
 
 void ASRGameMode::BeginPlay()

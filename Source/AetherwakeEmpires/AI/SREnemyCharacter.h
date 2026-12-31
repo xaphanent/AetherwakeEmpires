@@ -9,6 +9,7 @@
 #include "Weapons/SRWeaponMountHelper.h"
 #include "SREnemyCharacter.generated.h"
 
+class ASRAlienWaveSpawner;
 class ASRCoverActor;
 class ASRWeaponBase;
 class UAnimSequence;
@@ -271,6 +272,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Boss", meta = (ClampMin = "100.0"))
 	float BossShockwaveRadius = 550.0f;
 
+	/** Seconds between the Shockwave warning cue and the shockwave damage. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Boss", meta = (ClampMin = "0.0"))
+	float BossShockwaveWarningTime = 1.25f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Boss", meta = (ClampMin = "0.02"))
 	float BossVolleyInterval = 0.12f;
 
@@ -279,6 +284,15 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Boss")
 	ESRBossAbility LastBossAbility = ESRBossAbility::None;
+
+	UPROPERTY(ReplicatedUsing = OnRep_BossShockwaveWarning, VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Boss")
+	bool bBossShockwaveWarningActive = false;
+
+	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Boss")
+	float BossShockwaveWarningRemaining = 0.0f;
+
+	UFUNCTION()
+	void OnRep_BossShockwaveWarning();
 
 	// ---------------------------------------------------------------- Visual
 	/** Body mesh. Keeps a simple cylinder fallback when the asset is missing. */
@@ -317,6 +331,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Difficulty")
 	int32 GetAppliedCoopPlayers() const { return AppliedCoopPlayers; }
 
+	/** Marks the Robot Alien encounter that owns this enemy, so boss adds count for wave clear. */
+	void SetEncounterSpawner(ASRAlienWaveSpawner* InSpawner);
+	ASRAlienWaveSpawner* GetEncounterSpawner() const;
+
 	/** Number of health phases for the archetype: 3 for the Boss, 2 for the MiniBoss, 0 otherwise. */
 	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
 	static int32 GetBossPhaseCount(ESREnemyArchetype Archetype);
@@ -336,6 +354,10 @@ public:
 	/** Starts one boss ability when the phase allows it. */
 	UFUNCTION(BlueprintCallable, Category = "Enemy|Boss")
 	bool TryUseBossAbility(ESRBossAbility Ability, bool bIgnoreCooldown = false);
+
+	/** Ends the Shockwave warning now and applies the shockwave damage. */
+	UFUNCTION(BlueprintCallable, Category = "Enemy|Boss")
+	bool CompleteBossShockwaveWarning();
 
 	/** Sets the current combat target for scripted or test use. */
 	UFUNCTION(BlueprintCallable, Category = "Enemy|Combat")
@@ -361,6 +383,15 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
 	int32 GetBossVolleyShotsRemaining() const { return BossVolleyShotsRemaining; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	bool IsBossShockwaveWarningActive() const { return bBossShockwaveWarningActive; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	float GetBossShockwaveWarningRemaining() const { return BossShockwaveWarningRemaining; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	float GetBossShockwaveWarningTime() const { return BossShockwaveWarningTime; }
 
 	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
 	int32 GetBossSummonedCount() const { return BossSummonedCount; }
@@ -544,6 +575,8 @@ protected:
 	void RefreshCombatStats();
 	void UpdateBossAbilities(float Now);
 	void SpawnBossAdds(int32 Count);
+	bool FindBossAddSpawnLocation(int32 Index, int32 Count, FVector& OutLocation) const;
+	void ClearBossAdds();
 	void ApplyBossShockwaveDamage();
 	int32 CountActivePlayers() const;
 	void ResolveEnemyMesh();
@@ -591,13 +624,17 @@ protected:
 	float NoiseArrivalDistance = 120.0f;
 	bool bDifficultyApplied = false;
 	int32 AppliedCoopPlayers = 1;
+	TWeakObjectPtr<ASRAlienWaveSpawner> EncounterSpawner;
 	float NextBossAbilityTime = 0.0f;
 	float NextBossVolleyShotTime = 0.0f;
+	float BossShockwaveImpactTime = 0.0f;
+	TArray<TWeakObjectPtr<ASREnemyCharacter>> BossSummonedAdds;
 	int32 BossVolleyShotsRemaining = 0;
 	int32 BossPhaseTransitionCount = 0;
 	int32 BossAbilityUseCount = 0;
 	int32 BossSummonedCount = 0;
 	FSRDifficultyProfile ActiveDifficultyProfile;
+	float LastObservedMaxHealth = 0.0f;
 	bool bStatsInitialized = false;
 
 	UPROPERTY(Transient)

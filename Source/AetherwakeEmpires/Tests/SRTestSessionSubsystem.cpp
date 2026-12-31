@@ -27,6 +27,8 @@
 #include "Tests/SRBulletMarkPoolCheck.h"
 #include "Tests/SRNetEnemyMarkTest.h"
 #include "Tests/SRNetEnemyMoveTest.h"
+#include "Tests/SRNetBossTest.h"
+#include "Tests/SRNetCoopScaleTest.h"
 #include "Tests/SRNetTestSwitch.h"
 #include "Tests/SRProjectileSelfTest.h"
 #include "Tests/SRRockCaptureTest.h"
@@ -106,6 +108,10 @@ namespace
 			TEXT("SRNetEnemyMarkObserver"),
 			TEXT("SRNetEnemyMoveTest"),
 			TEXT("SRNetEnemyMoveObserver"),
+			TEXT("SRNetBossTest"),
+			TEXT("SRNetBossObserver"),
+			TEXT("SRNetCoopScaleTest"),
+			TEXT("SRNetCoopScaleObserver"),
 			TEXT("SRNetActiveReloadTest"),
 			TEXT("SRNetActiveReloadObserver"),
 			TEXT("SRNetCustomizationTest"),
@@ -335,6 +341,14 @@ void USRTestSessionSubsystem::SpawnServerHarness(UWorld& World)
 	{
 		Spawn(ASRNetEnemyMoveTest::StaticClass(), TEXT("Moving enemy net-test harness spawned."));
 	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SRNetBossTest")))
+	{
+		Spawn(ASRNetBossTest::StaticClass(), TEXT("Boss and co-op scaling net-test harness spawned."));
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SRNetCoopScaleTest")))
+	{
+		Spawn(ASRNetCoopScaleTest::StaticClass(), TEXT("Co-op join and leave scaling net-test harness spawned."));
+	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRFiringRange")))
 	{
 		Spawn(ASRFiringRangeTest::StaticClass(), TEXT("Firing range harness spawned."));
@@ -425,9 +439,12 @@ void USRTestSessionSubsystem::TrySpawnObservers()
 	const bool bStationCoverObserver = FParse::Param(FCommandLine::Get(), TEXT("SRStationCoverNetObserver"));
 	const bool bEnemyMarkObserver = FParse::Param(FCommandLine::Get(), TEXT("SRNetEnemyMarkObserver"));
 	const bool bEnemyMoveObserver = FParse::Param(FCommandLine::Get(), TEXT("SRNetEnemyMoveObserver"));
+	const bool bBossObserver = FParse::Param(FCommandLine::Get(), TEXT("SRNetBossObserver"));
+	const bool bCoopScaleObserver = FParse::Param(FCommandLine::Get(), TEXT("SRNetCoopScaleObserver"));
 	if (!bCoverObserver && !bProjectileObserver && !bActiveReloadObserver && !bCustomizationObserver && !bWeaponObserver
 		&& !bBenchObserver && !bStationCrateObserver && !bStationAirlockObserver && !bStationDoorWalkObserver
-		&& !bStationVisualObserver && !bStationCoverObserver && !bEnemyMarkObserver && !bEnemyMoveObserver)
+		&& !bStationVisualObserver && !bStationCoverObserver && !bEnemyMarkObserver && !bEnemyMoveObserver
+		&& !bBossObserver && !bCoopScaleObserver)
 	{
 		return;
 	}
@@ -509,5 +526,15 @@ void USRTestSessionSubsystem::TrySpawnObservers()
 		ASRNetEnemyMoveObserver::StaticClass(), FTransform::Identity, SpawnParams))
 	{
 		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Moving enemy co-op observer spawned on the client."));
+	}
+	if (bBossObserver && World->SpawnActor<ASRNetBossObserver>(
+		ASRNetBossObserver::StaticClass(), FTransform::Identity, SpawnParams))
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Boss and co-op scaling observer spawned on the client."));
+	}
+	if (bCoopScaleObserver && World->SpawnActor<ASRNetCoopScaleObserver>(
+		ASRNetCoopScaleObserver::StaticClass(), FTransform::Identity, SpawnParams))
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Co-op join and leave scaling observer spawned on the client."));
 	}
 }
