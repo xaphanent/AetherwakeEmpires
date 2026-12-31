@@ -2221,10 +2221,11 @@ Robot Alien encounter and wave spawner added on 12-30:
   reloaded close-range defeat, the next MiniBoss adapting its stats, two players storing
   separate close/far defeat records across a save reload, adaptation switching to the memory
   of the player the boss targets, a far-range defeat lowering the real aim error and next
-  ability time, a cover defeat making an Acid Pool hit beyond the base radius, and separate
-  records for two co-op players with the same display name; it now has **106 checks**.
+  ability time, a cover defeat making an Acid Pool hit beyond the base radius, MiniBoss
+  alternating Acid Pool and Volley, separate records for two co-op players with the same
+  display name, and unique net id player keys; it now has **108 checks**.
   Last run: build **Succeeded**, `Scripts/run_utility_selftest.ps1`
-  **PASS (106 checks, 0 failed)**. Take Cover self-test
+  **PASS (108 checks, 0 failed)**. Take Cover self-test
   reliability: `ASREnemyCharacter::EvaluateDecisionNow` now refreshes the utility context before
   scoring, so a manual decision uses current health, damage and cover state instead of the last
   enemy-tick cache. The Take Cover movement checks allow 8 s under load while still requiring
@@ -2602,7 +2603,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File Scripts/verify_clean_che
 ```
 
 The script creates a temporary tracked-only worktree at `HEAD`, builds it, and runs the
-Utility Intelligence self-test (106 checks, including enemy archetype stats, co-op health
+Utility Intelligence self-test (108 checks, including enemy archetype stats, co-op health
 and count scaling, boss phases and abilities, distinct MiniBoss Acid Pool and Boss Shockwave
 attack sets, per-player saved boss memory and target-specific adaptation, low-cover Shockwave, the join during a boss
 wave check, and the 4-player wave

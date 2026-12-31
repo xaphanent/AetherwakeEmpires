@@ -32,10 +32,26 @@
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/FileHelper.h"
+#include "Online/CoreOnline.h"
 #include "Misc/Paths.h"
 
 namespace
 {
+	class FTestUniqueNetId : public FUniqueNetId
+	{
+	public:
+		explicit FTestUniqueNetId(const FString& InId) : Id(InId) {}
+		virtual bool IsValid() const override { return !Id.IsEmpty(); }
+		virtual FName GetType() const override { return FName(TEXT("SRTest")); }
+		virtual const uint8* GetBytes() const override { return reinterpret_cast<const uint8*>(*Id); }
+		virtual int32 GetSize() const override { return Id.Len() * sizeof(TCHAR); }
+		virtual FString ToString() const override { return Id; }
+		virtual FString ToDebugString() const override { return Id; }
+
+	private:
+		FString Id;
+	};
+
 	FSRUtilityTarget MakeTarget(const TCHAR* Id, float Distance, float Health, float Threat, bool bInCover)
 	{
 		FSRUtilityTarget Target;
@@ -849,6 +865,21 @@ void ASRUtilitySelfTest::RunChecks()
 						bMiniAcid ? 1 : 0, bMiniShockwave ? 1 : 0, bMiniDeploy ? 1 : 0,
 						bAcidCue ? 1 : 0, bAcidResolved ? 1 : 0, MarineHealthBefore, MarineHealthAfter));
 
+				const ESRBossAbility MiniAfterAcid = ASREnemyCharacter::SelectBossAbility(
+					ESREnemyArchetype::AlienMiniBoss, ESRBossPhase::Phase1, ESRBossAbility::AcidPool,
+					220.0f, ESRBossFightTactic::None, 0.0f);
+				const bool bMiniVolley = MiniBoss->TryUseBossAbility(ESRBossAbility::Volley, true);
+				const bool bMiniVolleyUsed = bMiniVolley && MiniBoss->GetLastBossAbility() == ESRBossAbility::Volley;
+				const ESRBossAbility MiniAfterVolley = ASREnemyCharacter::SelectBossAbility(
+					ESREnemyArchetype::AlienMiniBoss, ESRBossPhase::Phase1, MiniBoss->GetLastBossAbility(),
+					220.0f, ESRBossFightTactic::None, 0.0f);
+				Check(MiniAfterAcid == ESRBossAbility::Volley && bMiniVolleyUsed
+					&& MiniAfterVolley == ESRBossAbility::AcidPool,
+					TEXT("MiniBoss alternates Acid Pool and Volley"),
+					FString::Printf(TEXT("after acid=%s, volley used=%d, after volley=%s"),
+						*UEnum::GetValueAsString(MiniAfterAcid), bMiniVolleyUsed ? 1 : 0,
+						*UEnum::GetValueAsString(MiniAfterVolley)));
+
 				const bool bBossP1Acid = Boss2->TryUseBossAbility(ESRBossAbility::AcidPool, true);
 				const float Boss2MaxHealth = Boss2->GetMaxHealth();
 				const float Boss2ArmorFactor = FMath::Max(0.05f, 1.0f - Boss2->GetArmorDamageResistance());
@@ -1065,6 +1096,49 @@ void ASRUtilitySelfTest::RunChecks()
 			else
 			{
 				Check(false, TEXT("Boss memory keeps separate records for co-op players with the same display name"),
+					FString::Printf(TEXT("first=%s second=%s"), FirstState ? TEXT("yes") : TEXT("no"), SecondState ? TEXT("yes") : TEXT("no")));
+			}
+			if (FirstState) { FirstState->Destroy(); }
+			if (SecondState) { SecondState->Destroy(); }
+			FSRBossMemoryStore::Get().ResetForTest();
+		}
+
+		// A valid unique net id is the preferred boss memory key, even when both players
+		// share a display name and player number.
+		{
+			FSRBossMemoryStore::Get().ResetForTest();
+			UWorld* UniqueWorld = GetWorld();
+			FActorSpawnParameters UniqueSpawnParams;
+			UniqueSpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			ASRPlayerState* FirstState = UniqueWorld ? UniqueWorld->SpawnActor<ASRPlayerState>(ASRPlayerState::StaticClass(),
+				FVector::ZeroVector, FRotator::ZeroRotator, UniqueSpawnParams) : nullptr;
+			ASRPlayerState* SecondState = UniqueWorld ? UniqueWorld->SpawnActor<ASRPlayerState>(ASRPlayerState::StaticClass(),
+				FVector::ZeroVector, FRotator::ZeroRotator, UniqueSpawnParams) : nullptr;
+			if (FirstState && SecondState)
+			{
+				FirstState->SetPlayerName(TEXT("Player"));
+				SecondState->SetPlayerName(TEXT("Player"));
+				const FUniqueNetIdPtr FirstNetId = MakeShared<FTestUniqueNetId>(TEXT("UniquePlayerA"));
+				const FUniqueNetIdPtr SecondNetId = MakeShared<FTestUniqueNetId>(TEXT("UniquePlayerB"));
+				FirstState->SetUniqueId(FUniqueNetIdRepl(FirstNetId));
+				SecondState->SetUniqueId(FUniqueNetIdRepl(SecondNetId));
+				const FString FirstPlayerId = FSRBossMemoryStore::GetPlayerId(FirstState, TEXT("First"));
+				const FString SecondPlayerId = FSRBossMemoryStore::GetPlayerId(SecondState, TEXT("Second"));
+				FSRBossMemoryStore::Get().RecordDefeat(ESREnemyArchetype::AlienMiniBoss, FirstPlayerId, 2,
+					10.0f, 500.0f, 100.0f, 100.0f, 0.0f, 0.0f);
+				FSRBossMemoryStore::Get().RecordDefeat(ESREnemyArchetype::AlienMiniBoss, SecondPlayerId, 2,
+					10.0f, 2500.0f, 100.0f, 0.0f, 100.0f, 0.0f);
+				const int32 UniquePlayerRecords = FSRBossMemoryStore::Get().GetPlayerIds(ESREnemyArchetype::AlienMiniBoss).Num();
+				Check(FirstPlayerId != SecondPlayerId && FirstPlayerId.StartsWith(TEXT("Id:"))
+					&& SecondPlayerId.StartsWith(TEXT("Id:"))
+					&& FirstPlayerId.Contains(TEXT("UniquePlayerA")) && SecondPlayerId.Contains(TEXT("UniquePlayerB"))
+					&& UniquePlayerRecords == 2,
+					TEXT("Boss memory uses unique net ids as player keys"),
+					FString::Printf(TEXT("ids=%s/%s records=%d"), *FirstPlayerId, *SecondPlayerId, UniquePlayerRecords));
+			}
+			else
+			{
+				Check(false, TEXT("Boss memory uses unique net ids as player keys"),
 					FString::Printf(TEXT("first=%s second=%s"), FirstState ? TEXT("yes") : TEXT("no"), SecondState ? TEXT("yes") : TEXT("no")));
 			}
 			if (FirstState) { FirstState->Destroy(); }

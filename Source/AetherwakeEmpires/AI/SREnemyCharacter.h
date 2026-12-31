@@ -378,6 +378,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Enemy|Boss")
 	void RefreshBossPhase();
 
+	/** Picks the next special ability for the current boss state, or None. */
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	static ESRBossAbility SelectBossAbility(ESREnemyArchetype Archetype, ESRBossPhase Phase, ESRBossAbility LastAbility,
+		float TargetDistance, ESRBossFightTactic PreferredTactic, float ShockwaveRadius);
+
 	/** Starts one boss ability when the phase allows it. */
 	UFUNCTION(BlueprintCallable, Category = "Enemy|Boss")
 	bool TryUseBossAbility(ESRBossAbility Ability, bool bIgnoreCooldown = false);

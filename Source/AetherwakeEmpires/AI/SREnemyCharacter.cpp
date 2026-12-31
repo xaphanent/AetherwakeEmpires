@@ -1446,6 +1446,29 @@ void ASREnemyCharacter::RefreshBossPhase()
 		GetCharacterMovement() ? GetCharacterMovement()->MaxWalkSpeed : 0.0f);
 }
 
+ESRBossAbility ASREnemyCharacter::SelectBossAbility(ESREnemyArchetype Archetype, ESRBossPhase Phase, ESRBossAbility LastAbility,
+	float TargetDistance, ESRBossFightTactic PreferredTactic, float ShockwaveRadius)
+{
+	const FSRBossPhaseProfile PhaseProfile = GetBossPhaseProfile(Archetype, Phase);
+	if (Archetype == ESREnemyArchetype::AlienMiniBoss)
+	{
+		// MiniBoss alternates Acid Pool to flush players from cover with a follow-up Volley.
+		const bool bUseAcid = PhaseProfile.bUnlocksAcidPool
+			&& LastAbility != ESRBossAbility::AcidPool
+			&& (TargetDistance <= 1500.0f || PreferredTactic == ESRBossFightTactic::CoverFire);
+		if (bUseAcid)
+		{
+			return ESRBossAbility::AcidPool;
+		}
+		return PhaseProfile.bUnlocksVolley ? ESRBossAbility::Volley : ESRBossAbility::None;
+	}
+	if (PhaseProfile.bUnlocksShockwave && TargetDistance <= FMath::Max(50.0f, ShockwaveRadius))
+	{
+		return ESRBossAbility::Shockwave;
+	}
+	return PhaseProfile.bUnlocksVolley ? ESRBossAbility::Volley : ESRBossAbility::None;
+}
+
 bool ASREnemyCharacter::TryUseBossAbility(ESRBossAbility Ability, bool bIgnoreCooldown)
 {
 	if (!HasAuthority() || !IsAlive() || !IsBossEnemy() || Ability == ESRBossAbility::None
@@ -1659,30 +1682,12 @@ void ASREnemyCharacter::UpdateBossAbilities(float Now)
 	{
 		return;
 	}
-	const FSRBossPhaseProfile PhaseProfile = GetBossPhaseProfile(EnemyArchetype, BossPhase);
 	const float Distance = FVector::Dist2D(GetActorLocation(), Target->GetActorLocation());
-	if (EnemyArchetype == ESREnemyArchetype::AlienMiniBoss)
+	const ESRBossAbility NextAbility = SelectBossAbility(EnemyArchetype, BossPhase, LastBossAbility, Distance,
+		BossPreferredTactic, BossShockwaveRadius * BossAdaptationRadiusScale);
+	if (NextAbility != ESRBossAbility::None)
 	{
-		// MiniBoss alternates Acid Pool to flush players from cover with a follow-up Volley.
-		const bool bUseAcid = PhaseProfile.bUnlocksAcidPool
-			&& LastBossAbility != ESRBossAbility::AcidPool
-			&& (Distance <= 1500.0f || BossPreferredTactic == ESRBossFightTactic::CoverFire);
-		if (bUseAcid)
-		{
-			TryUseBossAbility(ESRBossAbility::AcidPool, false);
-		}
-		else if (PhaseProfile.bUnlocksVolley)
-		{
-			TryUseBossAbility(ESRBossAbility::Volley, false);
-		}
-	}
-	else if (PhaseProfile.bUnlocksShockwave && Distance <= FMath::Max(50.0f, BossShockwaveRadius * BossAdaptationRadiusScale))
-	{
-		TryUseBossAbility(ESRBossAbility::Shockwave, false);
-	}
-	else if (PhaseProfile.bUnlocksVolley)
-	{
-		TryUseBossAbility(ESRBossAbility::Volley, false);
+		TryUseBossAbility(NextAbility, false);
 	}
 }
 
