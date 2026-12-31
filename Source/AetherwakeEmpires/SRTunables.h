@@ -296,6 +296,15 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Player")
 	int32 DefaultLoadoutPreset = 1;
 
+	// --------------------------------------------------------------- Progression
+	/** XP granted to each connected Marine when a Robot Alien encounter clears. */
+	UPROPERTY(Config, EditAnywhere, Category = "Progression")
+	int32 EncounterClearExperience = 150;
+
+	/** Currency granted to each connected Marine when a Robot Alien encounter clears. */
+	UPROPERTY(Config, EditAnywhere, Category = "Progression")
+	int32 EncounterClearCurrency = 60;
+
 	/** Camera shake scale on each Heavy armor footstep while moving. Zero turns it off. */
 	UPROPERTY(Config, EditAnywhere, Category = "Player")
 	float HeavyFootstepShakeScale = 2.5f;

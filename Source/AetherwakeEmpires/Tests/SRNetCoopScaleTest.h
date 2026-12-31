@@ -6,6 +6,7 @@
 #include "SRNetCoopScaleTest.generated.h"
 
 class APlayerController;
+class ASRAlienWaveSpawner;
 class ASRMarineCharacter;
 
 /**
@@ -37,6 +38,15 @@ public:
 	float GetPublishedBaselineFraction() const { return PublishedBaselineFraction; }
 	ASREnemyCharacter* GetTargetEnemy() const { return TargetEnemy; }
 	ASREnemyCharacter* GetDeadEnemy() const { return DeadEnemy; }
+	ASREnemyCharacter* GetBossEnemy() const { return BossEnemy; }
+	ASREnemyCharacter* GetDeadEscort() const { return DeadEscort; }
+	ASRAlienWaveSpawner* GetBossEncounter() const { return BossEncounter; }
+	ESRBossPhase GetPublishedBossPhase() const { return PublishedBossPhase; }
+	float GetPublishedBossDuoMaxHealth() const { return PublishedBossDuoMaxHealth; }
+	float GetPublishedBossFraction() const { return PublishedBossFraction; }
+	float GetPublishedDeadEscortDuoMax() const { return PublishedDeadEscortDuoMax; }
+	int32 GetPublishedBossWaveLiving() const { return PublishedBossWaveLiving; }
+	int32 GetPublishedBossScaledCount() const { return PublishedBossScaledCount; }
 
 protected:
 	void Check(bool bCondition, const FString& Step, const FString& Detail);
@@ -58,6 +68,33 @@ protected:
 	TObjectPtr<ASREnemyCharacter> DeadEnemy;
 
 	UPROPERTY(Replicated)
+	TObjectPtr<ASREnemyCharacter> BossEnemy;
+
+	UPROPERTY(Replicated)
+	TObjectPtr<ASREnemyCharacter> DeadEscort;
+
+	UPROPERTY(Replicated)
+	TObjectPtr<ASRAlienWaveSpawner> BossEncounter;
+
+	UPROPERTY(Replicated)
+	ESRBossPhase PublishedBossPhase = ESRBossPhase::None;
+
+	UPROPERTY(Replicated)
+	float PublishedBossDuoMaxHealth = 0.0f;
+
+	UPROPERTY(Replicated)
+	float PublishedBossFraction = 0.0f;
+
+	UPROPERTY(Replicated)
+	float PublishedDeadEscortDuoMax = 0.0f;
+
+	UPROPERTY(Replicated)
+	int32 PublishedBossWaveLiving = 0;
+
+	UPROPERTY(Replicated)
+	int32 PublishedBossScaledCount = 0;
+
+	UPROPERTY(Replicated)
 	int32 PublishedStage = 0;
 
 	UPROPERTY(Replicated)
@@ -74,6 +111,8 @@ protected:
 	float TotalTime = 0.0f;
 	float StateTime = 0.0f;
 	float BaselineFraction = 0.0f;
+	float BossBaselineFraction = 0.0f;
+	int32 CompletedCycles = 0;
 	int32 State = 0;
 	int32 Checks = 0;
 	int32 Failures = 0;

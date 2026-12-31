@@ -22,6 +22,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Game/SRGameMode.h"
 #include "GameFramework/Info.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -634,6 +635,7 @@ FSRBossPhaseProfile ASREnemyCharacter::GetBossPhaseProfile(ESREnemyArchetype Arc
 			Profile.AddSpawnCount = 0;
 			Profile.bUnlocksVolley = true;
 			Profile.bUnlocksShockwave = false;
+			Profile.bUnlocksAcidPool = true;
 			break;
 		case ESRBossPhase::Phase2:
 			Profile.MinHealthFraction = 0.0f;
@@ -641,9 +643,10 @@ FSRBossPhaseProfile ASREnemyCharacter::GetBossPhaseProfile(ESREnemyArchetype Arc
 			Profile.MoveSpeedMultiplier = 1.15f;
 			Profile.FireIntervalScale = 0.80f;
 			Profile.AbilityCooldown = 5.5f;
-			Profile.AddSpawnCount = 2;
+			Profile.AddSpawnCount = 0;
 			Profile.bUnlocksVolley = true;
-			Profile.bUnlocksShockwave = true;
+			Profile.bUnlocksShockwave = false;
+			Profile.bUnlocksAcidPool = true;
 			break;
 		default:
 			break;
@@ -874,6 +877,9 @@ void ASREnemyCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	DOREPLIFETIME(ASREnemyCharacter, BossPhase);
 	DOREPLIFETIME(ASREnemyCharacter, bBossShockwaveWarningActive);
 	DOREPLIFETIME(ASREnemyCharacter, BossShockwaveWarningRemaining);
+	DOREPLIFETIME(ASREnemyCharacter, bBossAcidWarningActive);
+	DOREPLIFETIME(ASREnemyCharacter, BossAcidWarningRemaining);
+	DOREPLIFETIME(ASREnemyCharacter, BossAcidTargetLocation);
 	DOREPLIFETIME(ASREnemyCharacter, MaxHealth);
 	DOREPLIFETIME(ASREnemyCharacter, Health);
 }
@@ -915,7 +921,8 @@ void ASREnemyCharacter::BeginPlay()
 			{
 				ApplyDifficultyProfile(USRDifficultySettings::Get().GetProfile(ESRDifficultyMode::Medium));
 			}
-			ApplyCoopScaling(CountActivePlayers());
+			const ASRGameMode* GameMode = World ? Cast<ASRGameMode>(World->GetAuthGameMode()) : nullptr;
+			ApplyCoopScaling(GameMode ? GameMode->CountConnectedPlayers() : 1);
 		}
 	}
 }
@@ -1312,22 +1319,6 @@ void ASREnemyCharacter::ApplyDifficultyProfile(const FSRDifficultyProfile& Profi
 	RefreshCombatStats();
 }
 
-int32 ASREnemyCharacter::CountActivePlayers() const
-{
-	int32 Players = 0;
-	if (const UWorld* World = GetWorld())
-	{
-		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
-		{
-			if (It->Get())
-			{
-				++Players;
-			}
-		}
-	}
-	return FMath::Max(1, Players);
-}
-
 void ASREnemyCharacter::ApplyCoopScaling(int32 PlayerCount)
 {
 	const int32 MaxPlayers = FMath::Max(1, USRDifficultySettings::Get().CoopMaxPlayers);
@@ -1375,6 +1366,9 @@ void ASREnemyCharacter::ApplyArchetypeProfile(ESREnemyArchetype Archetype)
 	bBossShockwaveWarningActive = false;
 	BossShockwaveWarningRemaining = 0.0f;
 	BossShockwaveImpactTime = 0.0f;
+	bBossAcidWarningActive = false;
+	BossAcidWarningRemaining = 0.0f;
+	BossAcidTargetLocation = FVector::ZeroVector;
 	BossSummonedAdds.Reset();
 	BossVolleyShotsRemaining = 0;
 	BossPhaseTransitionCount = 0;
@@ -1382,6 +1376,14 @@ void ASREnemyCharacter::ApplyArchetypeProfile(ESREnemyArchetype Archetype)
 	BossSummonedCount = 0;
 	NextBossAbilityTime = 0.0f;
 	NextBossVolleyShotTime = 0.0f;
+	BossFightStartTime = -1.0f;
+	BossFightTotalDamage = 0.0f;
+	BossFightCloseDamage = 0.0f;
+	BossFightFarDamage = 0.0f;
+	BossFightCoverDamage = 0.0f;
+	BossFightKillDistance = 0.0f;
+	BossFightAttackers.Reset();
+	ApplyBossMemoryProfile(Archetype);
 	RefreshCombatStats();
 }
 
@@ -1425,6 +1427,8 @@ void ASREnemyCharacter::RefreshBossPhase()
 		bBossShockwaveWarningActive = false;
 		BossShockwaveWarningRemaining = 0.0f;
 		BossShockwaveImpactTime = 0.0f;
+		bBossAcidWarningActive = false;
+		BossAcidWarningRemaining = 0.0f;
 		ActiveBossAbility = ESRBossAbility::None;
 		ForceNetUpdate();
 		return;
@@ -1448,7 +1452,7 @@ void ASREnemyCharacter::RefreshBossPhase()
 bool ASREnemyCharacter::TryUseBossAbility(ESRBossAbility Ability, bool bIgnoreCooldown)
 {
 	if (!HasAuthority() || !IsAlive() || !IsBossEnemy() || Ability == ESRBossAbility::None
-		|| BossPhase == ESRBossPhase::None || bBossShockwaveWarningActive)
+		|| BossPhase == ESRBossPhase::None || bBossShockwaveWarningActive || bBossAcidWarningActive)
 	{
 		return false;
 	}
@@ -1462,6 +1466,10 @@ bool ASREnemyCharacter::TryUseBossAbility(ESRBossAbility Ability, bool bIgnoreCo
 		return false;
 	}
 	if (Ability == ESRBossAbility::DeployDrones && PhaseProfile.AddSpawnCount <= 0)
+	{
+		return false;
+	}
+	if (Ability == ESRBossAbility::AcidPool && !PhaseProfile.bUnlocksAcidPool)
 	{
 		return false;
 	}
@@ -1527,6 +1535,27 @@ bool ASREnemyCharacter::TryUseBossAbility(ESRBossAbility Ability, bool bIgnoreCo
 		}
 		break;
 	}
+	case ESRBossAbility::AcidPool:
+	{
+		AActor* Target = CurrentTargetActor.Get();
+		const FVector TargetLocation = IsValid(Target)
+			? Target->GetActorLocation()
+			: GetActorLocation() + GetActorForwardVector() * 400.0f;
+		const float WarningTime = FMath::Max(0.0f, BossAcidWarningTime);
+		ActiveBossAbility = ESRBossAbility::AcidPool;
+		BossAcidTargetLocation = TargetLocation;
+		BossAcidImpactTime = Now + WarningTime;
+		bBossAcidWarningActive = true;
+		BossAcidWarningRemaining = WarningTime;
+		ForceNetUpdate();
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Boss] %s Acid Pool warning started at %s: impact in %.2f s."),
+			*GetName(), *TargetLocation.ToCompactString(), WarningTime);
+		if (WarningTime <= 0.0f)
+		{
+			CompleteBossAcidWarning();
+		}
+		break;
+	}
 	case ESRBossAbility::DeployDrones:
 		ActiveBossAbility = ESRBossAbility::DeployDrones;
 		SpawnBossAdds(FMath::Max(1, PhaseProfile.AddSpawnCount));
@@ -1538,11 +1567,12 @@ bool ASREnemyCharacter::TryUseBossAbility(ESRBossAbility Ability, bool bIgnoreCo
 
 	LastBossAbility = Ability;
 	++BossAbilityUseCount;
-	NextBossAbilityTime = Now + FMath::Max(0.5f, PhaseProfile.AbilityCooldown);
+	const float Cooldown = FMath::Max(0.5f, PhaseProfile.AbilityCooldown * BossAdaptationCooldownScale);
+	NextBossAbilityTime = Now + Cooldown;
 	ForceNetUpdate();
-	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Boss] %s used %s in %s (volley remaining %d, cooldown %.1f s)."),
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Boss] %s used %s in %s (volley remaining %d, cooldown %.1f s, adaptation %.2f)."),
 		*GetName(), *UEnum::GetValueAsString(Ability), *UEnum::GetValueAsString(BossPhase),
-		BossVolleyShotsRemaining, FMath::Max(0.5f, PhaseProfile.AbilityCooldown));
+		BossVolleyShotsRemaining, Cooldown, BossAdaptationCooldownScale);
 	return true;
 }
 
@@ -1564,6 +1594,16 @@ void ASREnemyCharacter::UpdateBossAbilities(float Now)
 {
 	if (!HasAuthority() || !IsAlive() || !IsBossEnemy() || BossPhase == ESRBossPhase::None)
 	{
+		return;
+	}
+	if (bBossAcidWarningActive)
+	{
+		BossAcidWarningRemaining = FMath::Max(0.0f, BossAcidImpactTime - Now);
+		ForceNetUpdate();
+		if (Now >= BossAcidImpactTime)
+		{
+			CompleteBossAcidWarning();
+		}
 		return;
 	}
 	if (bBossShockwaveWarningActive)
@@ -1622,7 +1662,19 @@ void ASREnemyCharacter::UpdateBossAbilities(float Now)
 	}
 	const FSRBossPhaseProfile PhaseProfile = GetBossPhaseProfile(EnemyArchetype, BossPhase);
 	const float Distance = FVector::Dist2D(GetActorLocation(), Target->GetActorLocation());
-	if (PhaseProfile.bUnlocksShockwave && Distance <= FMath::Max(50.0f, BossShockwaveRadius))
+	if (EnemyArchetype == ESREnemyArchetype::AlienMiniBoss)
+	{
+		// MiniBoss uses Acid Pool to flush players from cover, then fires its Volley.
+		if (PhaseProfile.bUnlocksAcidPool && (Distance <= 1500.0f || BossPreferredTactic == ESRBossFightTactic::CoverFire))
+		{
+			TryUseBossAbility(ESRBossAbility::AcidPool, false);
+		}
+		else if (PhaseProfile.bUnlocksVolley)
+		{
+			TryUseBossAbility(ESRBossAbility::Volley, false);
+		}
+	}
+	else if (PhaseProfile.bUnlocksShockwave && Distance <= FMath::Max(50.0f, BossShockwaveRadius * BossAdaptationRadiusScale))
 	{
 		TryUseBossAbility(ESRBossAbility::Shockwave, false);
 	}
@@ -1632,21 +1684,17 @@ void ASREnemyCharacter::UpdateBossAbilities(float Now)
 	}
 }
 
-bool ASREnemyCharacter::FindBossAddSpawnLocation(int32 Index, int32 Count, FVector& OutLocation) const
+bool ASREnemyCharacter::FindSafeSpawnSpotNear(const UWorld* World, const FVector& AroundLocation, float BaseYaw,
+	TArrayView<const float> Distances, float Radius, float HalfHeight, const AActor* IgnoreActor, FVector& OutLocation)
 {
-	UWorld* World = GetWorld();
-	const UCapsuleComponent* Capsule = GetCapsuleComponent();
-	if (!World || !Capsule)
+	if (!World)
 	{
 		return false;
 	}
-	const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
-	const float Radius = Capsule->GetScaledCapsuleRadius();
-	const FVector Origin = GetActorLocation();
+	const AActor* Ignored = IgnoreActor ? IgnoreActor : World->GetWorldSettings();
+	const FVector Origin = AroundLocation;
 	const float FloorZ = Origin.Z - HalfHeight;
-	static const float Distances[] = { 220.0f, 300.0f, 380.0f, 460.0f };
 	static const float YawSteps[] = { 0.0f, 45.0f, -45.0f, 90.0f, -90.0f, 135.0f, -135.0f, 180.0f };
-	const float BaseYaw = (Count > 0 ? 360.0f / static_cast<float>(Count) : 0.0f) * Index + 45.0f;
 
 	for (const float Distance : Distances)
 	{
@@ -1656,12 +1704,12 @@ bool ASREnemyCharacter::FindBossAddSpawnLocation(int32 Index, int32 Count, FVect
 			const FVector FloorStart = Origin + Direction * Distance + FVector(0.0f, 0.0f, HalfHeight + 80.0f);
 			const FVector FloorEnd = FloorStart - FVector(0.0f, 0.0f, HalfHeight + 380.0f);
 			FHitResult FloorHit;
-			FCollisionQueryParams FloorParams(SCENE_QUERY_STAT(SRBossAddSpawnFloor), false, this);
+			FCollisionQueryParams FloorParams(SCENE_QUERY_STAT(SRSpawnSafeFloor), false, Ignored);
 			if (!World->LineTraceSingleByChannel(FloorHit, FloorStart, FloorEnd, ECC_Visibility, FloorParams))
 			{
 				continue;
 			}
-			// Keep the add on the same floor level so it does not spawn on a ledge or drop.
+			// Keep the spawn on the same floor level so it does not land on a ledge or drop.
 			if (FMath::Abs(FloorHit.ImpactPoint.Z - FloorZ) > 80.0f)
 			{
 				continue;
@@ -1669,7 +1717,7 @@ bool ASREnemyCharacter::FindBossAddSpawnLocation(int32 Index, int32 Count, FVect
 			const FVector Candidate(FloorHit.ImpactPoint.X, FloorHit.ImpactPoint.Y,
 				FloorHit.ImpactPoint.Z + HalfHeight + 2.0f);
 
-			FCollisionQueryParams ClearParams(SCENE_QUERY_STAT(SRBossAddSpawnClear), false, this);
+			FCollisionQueryParams ClearParams(SCENE_QUERY_STAT(SRSpawnSafeClear), false, Ignored);
 			for (TActorIterator<APawn> It(World); It; ++It)
 			{
 				ClearParams.AddIgnoredActor(*It);
@@ -1681,7 +1729,7 @@ bool ASREnemyCharacter::FindBossAddSpawnLocation(int32 Index, int32 Count, FVect
 				continue;
 			}
 			const FCollisionShape Shape = FCollisionShape::MakeCapsule(Radius, HalfHeight);
-			FCollisionQueryParams OverlapParams(SCENE_QUERY_STAT(SRBossAddSpawnOverlap), false, this);
+			FCollisionQueryParams OverlapParams(SCENE_QUERY_STAT(SRSpawnSafeOverlap), false, Ignored);
 			if (World->OverlapBlockingTestByChannel(Candidate, FQuat::Identity, ECC_Visibility, Shape, OverlapParams))
 			{
 				continue;
@@ -1692,7 +1740,7 @@ bool ASREnemyCharacter::FindBossAddSpawnLocation(int32 Index, int32 Count, FVect
 			for (TActorIterator<APawn> PawnIt(World); PawnIt; ++PawnIt)
 			{
 				APawn* OtherPawn = *PawnIt;
-				if (!IsValid(OtherPawn) || OtherPawn == this || OtherPawn->IsHidden())
+				if (!IsValid(OtherPawn) || OtherPawn == IgnoreActor || OtherPawn->IsHidden())
 				{
 					continue;
 				}
@@ -1708,18 +1756,21 @@ bool ASREnemyCharacter::FindBossAddSpawnLocation(int32 Index, int32 Count, FVect
 				continue;
 			}
 
-			bool bNearOtherAdd = false;
-			for (const TWeakObjectPtr<ASREnemyCharacter>& AddPtr : BossSummonedAdds)
+			bool bNearOtherEnemy = false;
+			for (TActorIterator<ASREnemyCharacter> EnemyIt(World); EnemyIt; ++EnemyIt)
 			{
-				const ASREnemyCharacter* Existing = AddPtr.Get();
-				if (IsValid(Existing) && Existing->IsAlive()
-					&& FVector::Dist2D(Existing->GetActorLocation(), Candidate) < 130.0f)
+				const ASREnemyCharacter* Existing = *EnemyIt;
+				if (!IsValid(Existing) || Existing == IgnoreActor || !Existing->IsAlive())
 				{
-					bNearOtherAdd = true;
+					continue;
+				}
+				if (FVector::Dist2D(Existing->GetActorLocation(), Candidate) < 130.0f)
+				{
+					bNearOtherEnemy = true;
 					break;
 				}
 			}
-			if (bNearOtherAdd)
+			if (bNearOtherEnemy)
 			{
 				continue;
 			}
@@ -1729,6 +1780,20 @@ bool ASREnemyCharacter::FindBossAddSpawnLocation(int32 Index, int32 Count, FVect
 		}
 	}
 	return false;
+}
+
+bool ASREnemyCharacter::FindBossAddSpawnLocation(int32 Index, int32 Count, FVector& OutLocation) const
+{
+	UWorld* World = GetWorld();
+	const UCapsuleComponent* Capsule = GetCapsuleComponent();
+	if (!World || !Capsule)
+	{
+		return false;
+	}
+	static const float Distances[] = { 220.0f, 300.0f, 380.0f, 460.0f };
+	const float BaseYaw = (Count > 0 ? 360.0f / static_cast<float>(Count) : 0.0f) * Index + 45.0f;
+	return FindSafeSpawnSpotNear(World, GetActorLocation(), BaseYaw, MakeArrayView(Distances),
+		Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight(), this, OutLocation);
 }
 
 void ASREnemyCharacter::ClearBossAdds()
@@ -1804,7 +1869,7 @@ void ASREnemyCharacter::ApplyBossShockwaveDamage()
 	{
 		return;
 	}
-	const float Radius = FMath::Max(50.0f, BossShockwaveRadius);
+	const float Radius = FMath::Max(50.0f, BossShockwaveRadius * BossAdaptationRadiusScale);
 	const float Damage = FMath::Max(1.0f, AttackDamage * 75.0f / 100.0f);
 	const FVector Origin = GetActorLocation();
 	// The shockwave travels through open space only. Walls, cover and closed doors stop it;
@@ -1865,6 +1930,140 @@ void ASREnemyCharacter::ApplyBossShockwaveDamage()
 	}
 }
 
+bool ASREnemyCharacter::CompleteBossAcidWarning()
+{
+	if (!HasAuthority() || !bBossAcidWarningActive)
+	{
+		return false;
+	}
+	bBossAcidWarningActive = false;
+	BossAcidWarningRemaining = 0.0f;
+	ActiveBossAbility = ESRBossAbility::None;
+	ForceNetUpdate();
+	ApplyBossAcidDamage();
+	return true;
+}
+
+void ASREnemyCharacter::ApplyBossAcidDamage()
+{
+	UWorld* World = GetWorld();
+	if (!World || !HasAuthority() || !SRFactionsAreHostile(GetFaction(), ESRFaction::Marines))
+	{
+		return;
+	}
+	// Acid Pool is an area attack: it does not need a clear line and catches players behind cover.
+	const float Radius = FMath::Max(50.0f, BossAcidRadius * BossAdaptationRadiusScale);
+	const float Damage = FMath::Max(1.0f, AttackDamage * 65.0f / 100.0f);
+	for (TActorIterator<ASRMarineCharacter> It(World); It; ++It)
+	{
+		ASRMarineCharacter* Marine = *It;
+		if (IsValid(Marine) && Marine->IsAlive()
+			&& FVector::Dist2D(BossAcidTargetLocation, Marine->GetActorLocation()) <= Radius)
+		{
+			UGameplayStatics::ApplyDamage(Marine, Damage, GetController(), this, nullptr);
+			UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Boss] acid pool hit %s for %.1f damage."),
+				*Marine->GetName(), Damage);
+		}
+	}
+}
+
+ASRMarineCharacter* ASREnemyCharacter::ResolvePlayerAttacker(const AController* EventInstigator, const AActor* DamageCauser) const
+{
+	if (const APawn* InstigatorPawn = EventInstigator ? EventInstigator->GetPawn() : nullptr)
+	{
+		if (ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(const_cast<APawn*>(InstigatorPawn)))
+		{
+			return Marine;
+		}
+	}
+	if (const ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(DamageCauser))
+	{
+		return const_cast<ASRMarineCharacter*>(Marine);
+	}
+	if (const AActor* CauserOwner = DamageCauser ? DamageCauser->GetOwner() : nullptr)
+	{
+		return Cast<ASRMarineCharacter>(const_cast<AActor*>(CauserOwner));
+	}
+	return nullptr;
+}
+
+void ASREnemyCharacter::ApplyBossMemoryProfile(ESREnemyArchetype Archetype)
+{
+	BossFightMemory = FSRBossFightMemory();
+	BossPreferredTactic = ESRBossFightTactic::None;
+	BossMemoryDefeats = 0;
+	BossAdaptationCooldownScale = 1.0f;
+	BossAdaptationDamageScale = 1.0f;
+	BossAdaptationAccuracyScale = 1.0f;
+	BossAdaptationMoveSpeedScale = 1.0f;
+	BossAdaptationRadiusScale = 1.0f;
+	if (Archetype != ESREnemyArchetype::AlienMiniBoss && Archetype != ESREnemyArchetype::AlienBoss)
+	{
+		return;
+	}
+	BossFightMemory = FSRBossMemoryStore::Get().GetMemory(Archetype);
+	BossMemoryDefeats = BossFightMemory.Defeats;
+	BossPreferredTactic = BossFightMemory.GetDominantTactic();
+	if (BossMemoryDefeats <= 0)
+	{
+		return;
+	}
+	const float Experience = FMath::Clamp(static_cast<float>(BossMemoryDefeats) / 3.0f, 0.0f, 1.0f);
+	const float Close = BossFightMemory.GetCloseThreatFraction();
+	const float Far = BossFightMemory.GetFarThreatFraction();
+	const float Cover = BossFightMemory.GetCoverThreatFraction();
+	BossAdaptationCooldownScale = FMath::Clamp(1.0f - 0.12f * Experience - 0.08f * Cover, 0.55f, 1.0f);
+	BossAdaptationDamageScale = FMath::Clamp(1.0f + 0.08f * Experience + 0.06f * Close, 1.0f, 1.40f);
+	BossAdaptationAccuracyScale = FMath::Clamp(1.0f - 0.10f * Experience - 0.08f * Far, 0.55f, 1.0f);
+	BossAdaptationMoveSpeedScale = FMath::Clamp(1.0f + 0.06f * Experience + 0.08f * Close, 1.0f, 1.35f);
+	BossAdaptationRadiusScale = FMath::Clamp(1.0f + 0.10f * Experience + 0.12f * Cover, 1.0f, 1.45f);
+	if (Archetype == ESREnemyArchetype::AlienMiniBoss)
+	{
+		// MiniBoss answers cover tactics and close pressure with wider, stronger acid pools.
+		BossAdaptationRadiusScale = FMath::Clamp(BossAdaptationRadiusScale + 0.08f * Experience, 1.0f, 1.55f);
+	}
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Boss] %s remembers %d defeat(s): tactic %s, cooldown x%.2f, damage x%.2f, accuracy x%.2f, speed x%.2f, radius x%.2f."),
+		*GetName(), BossMemoryDefeats, *UEnum::GetValueAsString(BossPreferredTactic),
+		BossAdaptationCooldownScale, BossAdaptationDamageScale, BossAdaptationAccuracyScale,
+		BossAdaptationMoveSpeedScale, BossAdaptationRadiusScale);
+}
+
+FString ASREnemyCharacter::GetBossAdaptationSummary() const
+{
+	return FString::Printf(TEXT("defeats %d tactic %s cooldown x%.2f damage x%.2f accuracy x%.2f speed x%.2f radius x%.2f"),
+		BossMemoryDefeats, *UEnum::GetValueAsString(BossPreferredTactic),
+		BossAdaptationCooldownScale, BossAdaptationDamageScale, BossAdaptationAccuracyScale,
+		BossAdaptationMoveSpeedScale, BossAdaptationRadiusScale);
+}
+
+void ASREnemyCharacter::RecordBossFightDefeat()
+{
+	if (!IsBossEnemy() || BossFightTotalDamage <= 0.0f || !GetWorld())
+	{
+		return;
+	}
+	const float Now = GetWorld()->GetTimeSeconds();
+	const float FightSeconds = BossFightStartTime >= 0.0f ? FMath::Max(0.0f, Now - BossFightStartTime) : 0.0f;
+	const ASRGameMode* PlayerCountGameMode = GetWorld() ? Cast<ASRGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+	const int32 ConnectedPlayers = PlayerCountGameMode ? PlayerCountGameMode->CountConnectedPlayers() : 1;
+	const int32 PlayerCount = FMath::Max(1, FMath::Max(BossFightAttackers.Num(), ConnectedPlayers));
+	FSRBossFightMemory Updated = FSRBossMemoryStore::Get().RecordDefeat(EnemyArchetype, PlayerCount, FightSeconds,
+		BossFightKillDistance, BossFightTotalDamage, BossFightCloseDamage, BossFightFarDamage, BossFightCoverDamage);
+	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Boss] %s recorded defeat #%d by %d player(s) in %.1f s: tactic %s, damage total %.1f close %.1f far %.1f cover %.1f."),
+		*GetName(), Updated.Defeats, PlayerCount, FightSeconds, *UEnum::GetValueAsString(Updated.LastTactic),
+		Updated.TotalDamage, Updated.CloseDamage, Updated.FarDamage, Updated.CoverDamage);
+	BossFightMemory = Updated;
+	BossMemoryDefeats = Updated.Defeats;
+	BossPreferredTactic = Updated.LastTactic;
+	BossFightStartTime = -1.0f;
+	BossFightTotalDamage = 0.0f;
+	BossFightCloseDamage = 0.0f;
+	BossFightFarDamage = 0.0f;
+	BossFightCoverDamage = 0.0f;
+	BossFightKillDistance = 0.0f;
+	BossFightAttackers.Reset();
+}
+
 void ASREnemyCharacter::RefreshCombatStats()
 {
 	if (!HasAuthority())
@@ -1884,13 +2083,14 @@ void ASREnemyCharacter::RefreshCombatStats()
 	Health = bWasDead ? 0.0f : (bHadStats ? FMath::Clamp(HealthFraction * MaxHealth, 1.0f, MaxHealth) : MaxHealth);
 	Armor = FMath::Max(0.0f, BaseArmor * Profile.EnemyArmorMultiplier);
 	AttackDamage = FMath::Max(0.0f, BaseDamage * Profile.EnemyDamageMultiplier * Coop.DamageMultiplier
-		* FMath::Max(0.0f, BossProfile.DamageMultiplier));
-	AimErrorDegrees = FMath::Max(0.0f, BaseAimErrorDegrees / FMath::Max(0.1f, Profile.EnemyAccuracyMultiplier));
+		* FMath::Max(0.0f, BossProfile.DamageMultiplier) * BossAdaptationDamageScale);
+	AimErrorDegrees = FMath::Max(0.0f, BaseAimErrorDegrees / FMath::Max(0.1f,
+		Profile.EnemyAccuracyMultiplier * BossAdaptationAccuracyScale));
 
 	if (UCharacterMovementComponent* Move = GetCharacterMovement())
 	{
 		Move->MaxWalkSpeed = FMath::Max(1.0f, BaseMoveSpeed * Profile.EnemyMoveSpeedMultiplier
-			* FMath::Max(0.1f, BossProfile.MoveSpeedMultiplier));
+			* FMath::Max(0.1f, BossProfile.MoveSpeedMultiplier) * BossAdaptationMoveSpeedScale);
 	}
 	if (UtilityBrain)
 	{
@@ -2056,7 +2256,34 @@ float ASREnemyCharacter::TakeDamage(float DamageAmount, const FDamageEvent& Dama
 	const float EffectiveResistance = FMath::Clamp(GetArmorDamageResistance() * (1.0f - ArmorPenetration), 0.0f, 1.0f);
 	const float Mitigated = DamageAmount * (1.0f - EffectiveResistance);
 	Health = FMath::Clamp(Health - Mitigated, 0.0f, MaxHealth);
-	LastDamagedTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	LastDamagedTime = Now;
+	if (IsBossEnemy())
+	{
+		if (ASRMarineCharacter* Attacker = ResolvePlayerAttacker(EventInstigator, DamageCauser))
+		{
+			if (BossFightStartTime < 0.0f)
+			{
+				BossFightStartTime = Now;
+			}
+			const float Distance = FVector::Dist2D(GetActorLocation(), Attacker->GetActorLocation());
+			BossFightTotalDamage += Mitigated;
+			if (Distance <= 700.0f)
+			{
+				BossFightCloseDamage += Mitigated;
+			}
+			if (Distance >= 1400.0f)
+			{
+				BossFightFarDamage += Mitigated;
+			}
+			if (Attacker->IsInCover())
+			{
+				BossFightCoverDamage += Mitigated;
+			}
+			BossFightKillDistance = Distance;
+			BossFightAttackers.Add(TWeakObjectPtr<ASRMarineCharacter>(Attacker));
+		}
+	}
 	if (!IsAlive())
 	{
 		BossPhase = ESRBossPhase::None;
@@ -2064,7 +2291,10 @@ float ASREnemyCharacter::TakeDamage(float DamageAmount, const FDamageEvent& Dama
 		bBossShockwaveWarningActive = false;
 		BossShockwaveWarningRemaining = 0.0f;
 		BossShockwaveImpactTime = 0.0f;
+		bBossAcidWarningActive = false;
+		BossAcidWarningRemaining = 0.0f;
 		ActiveBossAbility = ESRBossAbility::None;
+		RecordBossFightDefeat();
 		ClearBossAdds();
 		bInvestigatingNoise = false;
 		HeardNoiseLocation = FVector::ZeroVector;

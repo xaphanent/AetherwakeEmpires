@@ -1,7 +1,7 @@
 # Space Marines: Sector Reclamation — Production Plan
 
 Version 1.0 target: Unreal Engine 5.8, Steam release, solo developer + AI.
-Status: **M4 done; M5 next.** This file is the living plan; the document you wrote is the source.
+Status: **M4 done; M5 started (saved Marine profile, pre-deploy loadout screen, encounter clear reward).** This file is the living plan; the document you wrote is the source.
 
 ## Decisions
 
@@ -2106,7 +2106,7 @@ Last runs: build **Succeeded**; `Scripts/run_utility_selftest.ps1` **PASS (68 ch
 `Scripts/run_station_hand_check.ps1 -Enemies` **PASS (49 checks, 0 failed)** with 10 of 10
 archetypes and the Boss spawned. `Scripts/run_station_seeds.ps1` was not rerun on this
 change; its last M4-foundation run passed 42 checks with 0 nav, cover and corridor violations
-over 100 seeds. M5 (meta loop) starts next.
+over 100 seeds. M5 (meta loop) started with the saved Marine profile.
 
 Robot Alien encounter and wave spawner added on 12-30:
 - `ASRAlienWaveSpawner` (`AI/SRAlienWaveSpawner`) runs three Robot Alien waves: Contact (base 5),
@@ -2166,14 +2166,29 @@ Robot Alien encounter and wave spawner added on 12-30:
   to 100, damage returns to 15, and the fraction stays 0.600 with 60 health. A second Trooper
   is killed before the client joins: PostLogin raises its max health from 100 to 150 and
   Logout returns it to 100, while its health stays 0 and it stays dead on host and client.
-  Last run: build **Succeeded**, host **PASS (10 checks, 0 failed)**, client **PASS (4 checks, 0 failed)**.
+  The host also clears waves 1 and 2 of a real wave encounter so the boss wave is live while
+  alone, damages the AlienBoss to Phase2 (deploying Drone adds) and kills one escort. When the
+  client joins, the host checks the boss stays in Phase2 with health 950 -> 1425 and fraction
+  0.560, the dead escort stays dead with max health 55 -> 83, and the boss wave living count
+  is 6. The host runs three clients through this boss wave join and leave, one after another;
+  each joins, sees the Phase2 boss at 1425 health with fraction 0.560, the wave enemy count
+  of 6, the 2-player scaled boss wave count of 8, and the dead escort at 83 max health
+  staying dead, then leaves and the host checks
+  solo values again. For the second and third joins (a reconnect to the same boss fight after
+  an earlier client left), the host also checks the reconnect keeps the boss in Phase2 at 1425
+  health with fraction 0.560, the living enemy count of 6, and the dead escort at 83 max
+  health staying dead. The three client reports are saved as `NetCoopScaleClient1Report.txt`,
+  `NetCoopScaleClient2Report.txt`, and `NetCoopScaleClient3Report.txt`.
+  Each client also runs one focused check that combines the enemy count, Phase2 boss state and
+  health, and the dead enemies staying dead after a join or reconnect.
+  Last run: build **Succeeded**, host **PASS (37 checks, 0 failed)**, clients 1, 2, and 3 each **PASS (9 checks, 0 failed)**, including the focused join or reconnect boss-wave check.
 - Four-player wave spawn check added on 12-31: `SRUtilitySelfTest` starts a fresh
   `ASRAlienWaveSpawner` wave 1 with 4 players and checks that 13 enemies spawn (base 5
   scaled by 2.5), compared with the existing 2-player wave check of 8 spawns.
 - Low-cover Shockwave check added on 12-31: `ApplyBossShockwaveDamage` now traces at chest
   height and again at 45 cm above the boss feet. A 90 cm crate now blocks the shockwave.
   The self-test adds a 90 cm cover case and checks the Marine behind it takes no damage.
-  The self-test now has 76 checks; last run build **Succeeded**,
+  The self-test then had 76 checks; last run build **Succeeded**,
   `Scripts/run_utility_selftest.ps1` **PASS (76 checks, 0 failed)**.
 - Two-client boss and encounter test added on 12-31: `Scripts/run_net_boss_two_client_test.ps1`
   starts one host with `-SRNetBossTest -SRNetBossTwoClientTest` and two clients with
@@ -2186,6 +2201,64 @@ Robot Alien encounter and wave spawner added on 12-30:
   so its replicated wave state reaches clients. Last run: host **PASS (17 checks, 0 failed)**,
   client 1 **PASS (13 checks, 0 failed)**, client 2 **PASS (13 checks, 0 failed)**. The
   one-client `Scripts/run_net_boss_test.ps1` still passes host **17/17** and client **13/13**.
+- Distinct boss attacks and boss memory added on 12-31: `ESRBossAbility` now has `AcidPool`.
+  `MiniBoss` unlocks `AcidPool` (a warned 320 cm area attack that hits players behind cover)
+  and no longer unlocks `Shockwave` or `DeployDrones`. `Boss` keeps `Shockwave` and
+  `DeployDrones` and cannot use `AcidPool`. `ASREnemyCharacter` records each boss or MiniBoss
+  defeat caused by Marine damage: player count, fight time, kill distance, total/close/far/cover
+  damage, and the dominant player tactic (`CloseAssault`, `RangedFire`, or `CoverFire`).
+  `FSRBossMemoryStore` saves this to `Saved/BossMemory.txt` and loads it for the next spawn. A
+  remembered boss gets a lower ability cooldown and better accuracy, plus higher damage, move
+  speed, and attack radius when players used close or cover tactics. The self-test adds checks
+  for the different attack sets, a saved and reloaded close-range defeat, and the next MiniBoss
+  adapting its stats; it now has **92 checks**. Last run: build **Succeeded**,
+  `Scripts/run_utility_selftest.ps1` **PASS (92 checks, 0 failed)**. A join during the boss wave
+  keeps the boss phase and fraction, the living enemy count, scaled health, and dead escorts.
+  A join then leave during a Phase2 boss fight, driven through `ASRGameMode::RefreshEnemyCoopScaling`
+  with the new `SetPlayerCountOverrideForTest` hook, scales health up and back down with the
+  fraction kept, keeps the Phase2 boss and dead escorts correct, and leaves the remaining count
+  unchanged. A reconnect during the same Phase2 boss fight keeps the boss phase, 2-player
+  health, enemy count, and dead escort. Wave spawns and boss Drone adds now share
+  `ASREnemyCharacter::FindSafeSpawnSpotNear`; a check spawns a wave beside a cover wall and a
+  second Marine and verifies all 5 enemies avoid overlap, blocked paths, nearby players, and
+  other enemies.
+- M5 saved Marine profile added on 12-31: `Player/SRMarineProfile` adds one versioned
+  `FSRMarineProfile` (version 1) for unlocks, loadout preset and outfit or palette ids, XP,
+  rank, skill points, and currency. `FSRMarineProfileStore` saves to `Saved/MarineProfile.txt`
+  on every change, loads at startup from `ASRGameMode::BeginPlay`, uses the same rank XP curve
+  as `ASRPlayerState`, and falls back to defaults for a missing file or a corrupt or unknown
+  version file. The self-test adds checks for a save-on-change round trip (two unlocks,
+  loadout 2 with Heavy and Profile_Palette, XP 350 to rank 3 with 2 skill points, currency
+  120), a missing file defaulting to rank 1 with zero XP and currency, and a corrupt file
+  defaulting to the same.
+- M5 pre-deploy loadout screen added on 12-31: `ASRPlayerController` opens the loadout screen on
+  spawn and keeps the pending armor preset, outfit, palette and catalog weapon. `ASRHUD` draws
+  the screen with armor stats from `USRTunables` presets, outfits from
+  `USRCustomizationLibrary`, only the palettes the player has unlocked, and the catalog weapons
+  the Marine owns. `ASRMarineCharacter::Server_RequestDeployLoadout` validates the choice on
+  the server with `ValidateDeployLoadout` (preset range, manifest outfit and palette, palette
+  unlock, catalog weapon ownership), then `ApplyDeployLoadout` reuses `ApplyLoadout`,
+  `ApplyLoadoutOutfit`, `ApplyLoadoutPalette` and `EquipWeaponById` and saves the preset,
+  outfit, palette and weapon to the Marine profile (`SetLoadout` now also stores `WeaponId`).
+  Keys: H open/close, J preset, L palette, N outfit, M weapon, P confirm. The self-test adds
+  checks for server validation rejects, apply plus save round trip, and rejected apply leaving
+  state and profile unchanged.
+- M5 encounter clear reward added on 12-31: when the last Robot Alien wave clears,
+  `ASRAlienWaveSpawner` calls `ASRGameMode::NotifyAlienEncounterCleared`. The game mode records
+  a mission result (`HasMissionResult`, `GetLastMissionResult`, `GetLastMissionRewardExperience`,
+  `GetLastMissionRewardCurrency`, `GetClearedEncounterCount`), grants each connected Marine's
+  `ASRPlayerState` the `USRTunables` reward (150 XP, 60 currency by default), shows a mission
+  complete notice, and saves the same XP and currency to the Marine profile. A rewarded
+  encounter set blocks duplicate rewards on later ticks. The self-test adds checks for the
+  mission result, player XP, saved profile XP/rank/skill point/currency, and the
+  no-double-reward guard.
+- M4 encounter defeat state and log levels added on 12-31: `ESRAlienEncounterState` adds
+  `Defeated`. During an active wave, when no living Marine remains, `ASRAlienWaveSpawner::Tick`
+  enters `Defeated`, clears the remaining count and boss fraction, stops being active, logs the
+  defeat, and grants no clear reward. All `[AlienEncounter]` progress messages and the
+  `[Mission]` clear message now use normal `Log` level. The self-test adds a defeat check with
+  a test hook that treats Marines as dead. Last run: build **Succeeded**,
+  `Scripts/run_utility_selftest.ps1` **PASS (92 checks, 0 failed)**.
 
 ### Derelict grime, blood splats and interior props (done)
 
@@ -2506,14 +2579,24 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File Scripts/verify_clean_che
 ```
 
 The script creates a temporary tracked-only worktree at `HEAD`, builds it, and runs the
-Utility Intelligence self-test (76 checks, including enemy archetype stats, co-op health
-and count scaling, boss phases and abilities, low-cover Shockwave, and the 4-player wave
+Utility Intelligence self-test (92 checks, including enemy archetype stats, co-op health
+and count scaling, boss phases and abilities, distinct MiniBoss Acid Pool and Boss Shockwave
+attack sets, saved boss memory and adaptation, low-cover Shockwave, the join during a boss
+wave check, and the 4-player wave
 spawn check), the station
-seed gate (100 seeds), the station impact check, station corridor capture, and Light, Medium,
-and Heavy headless weapon hold captures. It scans
-the logs for material, Nanite, C4459, and C4996 warnings. A pass exits 0 and removes the
+seed gate (100 seeds), the station impact check, station corridor capture, the M4 co-op
+behavior gate, and Light, Medium,
+and Heavy headless weapon hold captures. The M4 co-op behavior gate runs the two-player boss
+check (`Scripts/run_net_boss_test.ps1`, covering wave enemy count scaling, boss phases,
+ability locks, Shockwave, DeployDrones, Drone adds, and boss death, with the host report and
+client report checked), the join/leave co-op scaling test (`Scripts/run_net_coop_scale_test.ps1`,
+one host and three clients in turn through a live boss wave, including the reconnect
+boss-fight check, with the host report and all client reports checked), and the two-client
+boss and encounter test (`Scripts/run_net_boss_two_client_test.ps1`, with the host report and
+both client reports checked). It scans the logs, including the co-op scaling, two-player
+boss, and two-client boss engine logs, for material, Nanite, C4459, and C4996 warnings. A pass exits 0 and removes the
 temporary files. A failure exits 1 and keeps the logs in a temp folder named
-`ae-verify-*`; the path is printed at the end. The run takes about 6 minutes.
+`ae-verify-*`; the path is printed at the end. The run takes about 9 minutes.
 
 Runtime content is tracked in Git: all 52 environment meshes with their textures and material instances (9 station biomes, 13 station kit modules, 6 cover pieces, 19 props, and 5 planets); the Marine static armor meshes and textures (`Content/Characters/MarineArmor/`) plus the rigged Marine meshes, skeleton, and physics assets (`Content/Characters/Marine/`); the static alien robot and pirate meshes with textures, and the rigged enemy meshes, skeleton, physics assets, textures, and materials (`Content/Characters/EnemyRigs/`); the 12 weapon meshes with textures and material instances; the Marine and enemy animation sequences and montages, plus `AS_Vault` and `AM_Vault`; the surface, Marine armor, and bullet impact materials, the character, environment, and weapon material instances, and the 49 customization palette material instances (`Content/Materials/Customization/`); the default utility profile and decision preview (`Content/AI/UT_DefaultProfile.uasset`, `Content/AI/UT_DecisionPreview.uasset`); and the maps `L_CoverTest`, `L_Station`, and `L_AssetImportTest`.
 

@@ -1,5 +1,6 @@
 #include "Tests/SRNetCoopScaleTest.h"
 
+#include "AI/SRAlienWaveSpawner.h"
 #include "AI/SRDifficulty.h"
 #include "AI/SRUtilityBrainComponent.h"
 #include "AetherwakeEmpires.h"
@@ -18,13 +19,14 @@
 
 namespace
 {
-	constexpr float CoopScaleHostTimeoutSeconds = 90.0f;
+	constexpr float CoopScaleHostTimeoutSeconds = 180.0f;
 	constexpr float CoopScaleClientTimeoutSeconds = 40.0f;
 	constexpr float CoopScaleStageAckTimeoutSeconds = 8.0f;
 	constexpr float CoopScaleJoinSettleSeconds = 0.75f;
 	constexpr float CoopScaleLeaveSettleSeconds = 0.5f;
 	constexpr float CoopScaleClientWaitSeconds = 5.0f;
 	constexpr float CoopScaleDamageFraction = 0.40f;
+	constexpr int32 CoopScaleClientCycles = 3;
 }
 
 ASRNetCoopScaleTest::ASRNetCoopScaleTest()
@@ -41,6 +43,15 @@ void ASRNetCoopScaleTest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ASRNetCoopScaleTest, TargetEnemy);
 	DOREPLIFETIME(ASRNetCoopScaleTest, DeadEnemy);
+	DOREPLIFETIME(ASRNetCoopScaleTest, BossEnemy);
+	DOREPLIFETIME(ASRNetCoopScaleTest, DeadEscort);
+	DOREPLIFETIME(ASRNetCoopScaleTest, BossEncounter);
+	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedBossPhase);
+	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedBossDuoMaxHealth);
+	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedBossFraction);
+	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedDeadEscortDuoMax);
+	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedBossWaveLiving);
+	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedBossScaledCount);
 	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedStage);
 	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedSoloMaxHealth);
 	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedDuoMaxHealth);
@@ -244,9 +255,81 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 			DeadEnemy->TakeDamage((DeadEnemy->GetMaxHealth() + 1000.0f) / DeadArmorFactor,
 				FDamageEvent(), nullptr, nullptr);
 		}
-		LogStep(TEXT("solo enemies spawned"), FString::Printf(TEXT("enemy=%s maxHealth=%.0f health=%.0f damage=%.1f dead=%s"),
+		// Start a real wave encounter and clear waves 1 and 2 so the boss wave is live
+		// while only the host is connected. Damage the boss to Phase2 so it deploys
+		// Drone adds, and kill one escort so the joining client must see it dead.
+		FActorSpawnParameters EncounterSpawnParams;
+		EncounterSpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		BossEncounter = World->SpawnActor<ASRAlienWaveSpawner>(ASRAlienWaveSpawner::StaticClass(),
+			HostMarine->GetActorLocation(), FRotator::ZeroRotator, EncounterSpawnParams);
+		if (BossEncounter)
+		{
+			BossEncounter->InterWaveDelay = 0.0f;
+			BossEncounter->FirstAttackDelay = 30.0f;
+			BossEncounter->StartEncounter(HostMarine);
+			auto KillEncounterWave = [this, World]()
+			{
+				for (TActorIterator<ASREnemyCharacter> It(World); It; ++It)
+				{
+					if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == BossEncounter)
+					{
+						It->TakeDamage(It->GetMaxHealth() * 20.0f + 1000.0f, FDamageEvent(), nullptr, nullptr);
+					}
+				}
+			};
+			KillEncounterWave();
+			BossEncounter->Tick(0.0f);
+			KillEncounterWave();
+			BossEncounter->Tick(0.0f);
+			ASREnemyCharacter* FoundBoss = nullptr;
+			TArray<ASREnemyCharacter*> BossEscorts;
+			for (TActorIterator<ASREnemyCharacter> It(World); It; ++It)
+			{
+				if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == BossEncounter)
+				{
+					if (It->GetEnemyArchetype() == ESREnemyArchetype::AlienBoss)
+					{
+						FoundBoss = *It;
+					}
+					else
+					{
+						BossEscorts.Add(*It);
+					}
+				}
+			}
+			if (FoundBoss && BossEscorts.Num() >= 2)
+			{
+				BossEnemy = FoundBoss;
+				HoldEnemyStill(BossEnemy);
+				const float BossArmor = FMath::Max(0.05f, 1.0f - BossEnemy->GetArmorDamageResistance());
+				BossEnemy->TakeDamage((BossEnemy->GetMaxHealth() * 0.44f) / BossArmor,
+					FDamageEvent(), nullptr, nullptr);
+				ASREnemyCharacter* WoundedEscort = BossEscorts[0];
+				HoldEnemyStill(WoundedEscort);
+				const float EscortArmor = FMath::Max(0.05f, 1.0f - WoundedEscort->GetArmorDamageResistance());
+				WoundedEscort->TakeDamage((WoundedEscort->GetMaxHealth() * 0.40f) / EscortArmor,
+					FDamageEvent(), nullptr, nullptr);
+				DeadEscort = BossEscorts[1];
+				DeadEscort->bAlwaysRelevant = true;
+				HoldEnemyStill(DeadEscort);
+				DeadEscort->TakeDamage(DeadEscort->GetMaxHealth() * 20.0f + 1000.0f,
+					FDamageEvent(), nullptr, nullptr);
+				BossEncounter->Tick(0.0f);
+				// Keep every boss-wave actor relevant so the late-joining client receives it.
+				for (TActorIterator<ASREnemyCharacter> It(World); It; ++It)
+				{
+					if (IsValid(*It) && It->GetEncounterSpawner() == BossEncounter)
+					{
+						It->bAlwaysRelevant = true;
+					}
+				}
+			}
+		}
+		LogStep(TEXT("solo enemies spawned"), FString::Printf(TEXT("enemy=%s maxHealth=%.0f health=%.0f damage=%.1f dead=%s boss=%s bossPhase=%s escortDead=%s"),
 			*TargetEnemy->GetName(), TargetEnemy->GetMaxHealth(), TargetEnemy->GetHealth(), TargetEnemy->GetAttackDamage(),
-			DeadEnemy ? *DeadEnemy->GetName() : TEXT("none")));
+			DeadEnemy ? *DeadEnemy->GetName() : TEXT("none"), BossEnemy ? *BossEnemy->GetName() : TEXT("none"),
+			BossEnemy ? *UEnum::GetValueAsString(BossEnemy->GetBossPhase()) : TEXT("none"),
+			DeadEscort ? *DeadEscort->GetName() : TEXT("none")));
 		State = 1;
 		StateTime = 0.0f;
 		break;
@@ -279,8 +362,33 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 			FString::Printf(TEXT("alive=%d health=%.1f maxHealth=%.0f expected=%.0f coop=%d"),
 				DeadEnemy && DeadEnemy->IsAlive() ? 1 : 0, DeadEnemy ? DeadEnemy->GetHealth() : -1.0f,
 				DeadEnemy ? DeadEnemy->GetMaxHealth() : 0.0f, ExpectedDeadMax, DeadEnemy ? DeadEnemy->GetAppliedCoopPlayers() : 0));
+		const float ExpectedBossSoloMax = BossEnemy ? ExpectedHealth(BossEnemy, 1) : 0.0f;
+		BossBaselineFraction = BossEnemy && BossEnemy->GetMaxHealth() > 0.0f
+			? FMath::Clamp(BossEnemy->GetHealth() / BossEnemy->GetMaxHealth(), 0.0f, 1.0f) : 0.0f;
+		const bool bBossSoloOk = BossEnemy && BossEnemy->IsAlive()
+			&& BossEnemy->GetBossPhase() == ESRBossPhase::Phase2
+			&& BossEnemy->GetAppliedCoopPlayers() == 1
+			&& FMath::IsNearlyEqual(BossEnemy->GetMaxHealth(), ExpectedBossSoloMax, 0.01f)
+			&& FMath::IsNearlyEqual(BossBaselineFraction, 0.56f, 0.02f);
+		const float ExpectedDeadEscortSoloMax = DeadEscort ? ExpectedHealth(DeadEscort, 1) : 0.0f;
+		const bool bDeadEscortSoloOk = DeadEscort && !DeadEscort->IsAlive() && DeadEscort->GetHealth() <= 0.0f
+			&& DeadEscort->GetAppliedCoopPlayers() == 1
+			&& FMath::IsNearlyEqual(DeadEscort->GetMaxHealth(), ExpectedDeadEscortSoloMax, 0.01f);
+		Check(bBossSoloOk, TEXT("host boss wave is in Phase2 with 1-player health"),
+			FString::Printf(TEXT("boss=%s alive=%d phase=%s coop=%d maxHealth=%.0f expected=%.0f fraction=%.3f"),
+				BossEnemy ? *BossEnemy->GetName() : TEXT("none"), BossEnemy && BossEnemy->IsAlive() ? 1 : 0,
+				BossEnemy ? *UEnum::GetValueAsString(BossEnemy->GetBossPhase()) : TEXT("none"),
+				BossEnemy ? BossEnemy->GetAppliedCoopPlayers() : 0,
+				BossEnemy ? BossEnemy->GetMaxHealth() : 0.0f, ExpectedBossSoloMax, BossBaselineFraction));
+		Check(bDeadEscortSoloOk, TEXT("host boss wave has a dead 1-player escort"),
+			FString::Printf(TEXT("escort=%s alive=%d health=%.1f maxHealth=%.0f expected=%.0f coop=%d"),
+				DeadEscort ? *DeadEscort->GetName() : TEXT("none"), DeadEscort && DeadEscort->IsAlive() ? 1 : 0,
+				DeadEscort ? DeadEscort->GetHealth() : -1.0f, DeadEscort ? DeadEscort->GetMaxHealth() : 0.0f,
+				ExpectedDeadEscortSoloMax, DeadEscort ? DeadEscort->GetAppliedCoopPlayers() : 0));
 		PublishedSoloMaxHealth = ExpectedSoloMax;
 		PublishedBaselineFraction = BaselineFraction;
+		PublishedBossPhase = BossEnemy ? BossEnemy->GetBossPhase() : ESRBossPhase::None;
+		PublishedBossFraction = BossBaselineFraction;
 		State = 2;
 		StateTime = 0.0f;
 		break;
@@ -331,6 +439,64 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 			FString::Printf(TEXT("alive=%d health=%.1f maxHealth=%.0f expected=%.0f coop=%d"),
 				DeadEnemy && DeadEnemy->IsAlive() ? 1 : 0, DeadEnemy ? DeadEnemy->GetHealth() : -1.0f,
 				DeadEnemy ? DeadEnemy->GetMaxHealth() : 0.0f, ExpectedDeadDuoMax, DeadEnemy ? DeadEnemy->GetAppliedCoopPlayers() : 0));
+		const int32 BossWaveLiving = BossEncounter ? BossEncounter->GetRemainingEnemies() : 0;
+		const int32 BossWaveBaseCount = 5;
+		const int32 BossWaveScaledCount = BossEncounter
+			? BossEncounter->GetScaledWaveEnemyCount(FMath::Max(0, BossEncounter->GetCurrentWaveNumber() - 1)) : 0;
+		const int32 ExpectedBossWaveScaledCount = USRDifficultySettings::Get().GetCoopEnemyCount(BossWaveBaseCount, 2);
+		Check(BossWaveScaledCount == ExpectedBossWaveScaledCount && BossWaveScaledCount > BossWaveLiving,
+			TEXT("host 2-player boss wave scaled count is 8 and above the living count"),
+			FString::Printf(TEXT("scaled=%d expected=%d living=%d base=%d"),
+				BossWaveScaledCount, ExpectedBossWaveScaledCount, BossWaveLiving, BossWaveBaseCount));
+		const float ExpectedBossDuoMax = BossEnemy ? ExpectedHealth(BossEnemy, 2) : 0.0f;
+		const float BossDuoFraction = BossEnemy && BossEnemy->GetMaxHealth() > 0.0f
+			? BossEnemy->GetHealth() / BossEnemy->GetMaxHealth() : 0.0f;
+		const bool bBossDuoOk = BossEnemy && BossEnemy->IsAlive()
+			&& BossEnemy->GetBossPhase() == PublishedBossPhase && BossEnemy->GetBossPhase() == ESRBossPhase::Phase2
+			&& BossEnemy->GetAppliedCoopPlayers() == 2
+			&& ExpectedBossDuoMax > ExpectedHealth(BossEnemy, 1)
+			&& FMath::IsNearlyEqual(BossEnemy->GetMaxHealth(), ExpectedBossDuoMax, 0.01f)
+			&& FMath::IsNearlyEqual(BossDuoFraction, BossBaselineFraction, 0.01f);
+		const float ExpectedDeadEscortDuoMax = DeadEscort ? ExpectedHealth(DeadEscort, 2) : 0.0f;
+		const bool bDeadEscortDuoOk = DeadEscort && !DeadEscort->IsAlive() && DeadEscort->GetHealth() <= 0.0f
+			&& DeadEscort->GetAppliedCoopPlayers() == 2
+			&& FMath::IsNearlyEqual(DeadEscort->GetMaxHealth(), ExpectedDeadEscortDuoMax, 0.01f);
+		Check(bBossDuoOk, TEXT("PostLogin raises boss health, keeps Phase2 and its fraction"),
+			FString::Printf(TEXT("boss phase=%s coop=%d maxHealth %.0f -> %.0f (expected %.0f) fraction %.3f -> %.3f living=%d"),
+				BossEnemy ? *UEnum::GetValueAsString(BossEnemy->GetBossPhase()) : TEXT("none"),
+				BossEnemy ? BossEnemy->GetAppliedCoopPlayers() : 0,
+				BossEnemy ? ExpectedHealth(BossEnemy, 1) : 0.0f, BossEnemy ? BossEnemy->GetMaxHealth() : 0.0f,
+				ExpectedBossDuoMax, BossBaselineFraction, BossDuoFraction, BossWaveLiving));
+		Check(bDeadEscortDuoOk, TEXT("PostLogin keeps the dead boss-wave escort dead with 2-player max health"),
+			FString::Printf(TEXT("escort alive=%d health=%.1f maxHealth %.0f -> %.0f (expected %.0f) coop=%d"),
+				DeadEscort && DeadEscort->IsAlive() ? 1 : 0, DeadEscort ? DeadEscort->GetHealth() : -1.0f,
+				DeadEscort ? ExpectedHealth(DeadEscort, 1) : 0.0f, DeadEscort ? DeadEscort->GetMaxHealth() : 0.0f,
+				ExpectedDeadEscortDuoMax, DeadEscort ? DeadEscort->GetAppliedCoopPlayers() : 0));
+		if (CompletedCycles > 0)
+		{
+			// A client that joins after an earlier client left is a reconnect to the same boss fight.
+			const bool bReconnectOk = Players == 2 && bHealthOk && bBossDuoOk && bDeadEscortDuoOk
+				&& BossEnemy && BossEnemy->IsAlive()
+				&& BossEnemy->GetBossPhase() == PublishedBossPhase
+				&& BossEnemy->GetBossPhase() == ESRBossPhase::Phase2
+				&& BossEnemy->GetAppliedCoopPlayers() == 2
+				&& FMath::IsNearlyEqual(BossEnemy->GetMaxHealth(), ExpectedBossDuoMax, 0.01f)
+				&& FMath::IsNearlyEqual(BossEnemy->GetHealth() / FMath::Max(1.0f, BossEnemy->GetMaxHealth()), BossBaselineFraction, 0.01f)
+				&& BossEncounter && BossEncounter->GetRemainingEnemies() == PublishedBossWaveLiving
+				&& BossWaveLiving > 0
+				&& DeadEscort && !DeadEscort->IsAlive() && DeadEscort->GetHealth() <= 0.0f;
+			Check(bReconnectOk,
+				TEXT("reconnecting client during a boss fight keeps boss, count, health and dead escort"),
+				FString::Printf(TEXT("players=%d phase=%s bossHealth=%.0f expected=%.0f living=%d expected=%d deadAlive=%d deadHealth=%.1f"),
+					Players, BossEnemy ? *UEnum::GetValueAsString(BossEnemy->GetBossPhase()) : TEXT("none"),
+					BossEnemy ? BossEnemy->GetMaxHealth() : 0.0f, ExpectedBossDuoMax,
+					BossWaveLiving, PublishedBossWaveLiving,
+					DeadEscort && DeadEscort->IsAlive() ? 1 : 0, DeadEscort ? DeadEscort->GetHealth() : -1.0f));
+		}
+		PublishedBossDuoMaxHealth = ExpectedBossDuoMax;
+		PublishedDeadEscortDuoMax = ExpectedDeadEscortDuoMax;
+		PublishedBossWaveLiving = BossWaveLiving;
+		PublishedBossScaledCount = BossWaveScaledCount;
 		PublishedDuoMaxHealth = ExpectedDuoMax;
 		PublishedStage = 1;
 		State = 3;
@@ -397,9 +563,23 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 			FString::Printf(TEXT("alive=%d health=%.1f maxHealth=%.0f expected=%.0f coop=%d"),
 				DeadEnemy && DeadEnemy->IsAlive() ? 1 : 0, DeadEnemy ? DeadEnemy->GetHealth() : -1.0f,
 				DeadEnemy ? DeadEnemy->GetMaxHealth() : 0.0f, ExpectedDeadSoloMax, DeadEnemy ? DeadEnemy->GetAppliedCoopPlayers() : 0));
-		State = 6;
-		StateTime = 0.0f;
-		WriteReport();
+		++CompletedCycles;
+		if (CompletedCycles >= CoopScaleClientCycles)
+		{
+			State = 6;
+			StateTime = 0.0f;
+			WriteReport();
+		}
+		else
+		{
+			PublishedStage = 0;
+			ClientAckStage = 0;
+			State = 2;
+			StateTime = 0.0f;
+			ForceNetUpdate();
+			LogStep(TEXT("next client window"), FString::Printf(TEXT("client %d of %d"),
+				CompletedCycles + 1, CoopScaleClientCycles));
+		}
 		break;
 	}
 	default:
@@ -508,7 +688,7 @@ void ASRNetCoopScaleObserver::Tick(float DeltaSeconds)
 	}
 
 	const int32 HostStage = HostTest->GetPublishedStage();
-	if (HostStage >= 2)
+	if (HostStage >= 2 && AckedStage >= 1)
 	{
 		Check(true, TEXT("client leaves when the host requests it"), TEXT("disconnecting to test leave scaling"));
 		Finish();
@@ -527,8 +707,36 @@ void ASRNetCoopScaleObserver::Tick(float DeltaSeconds)
 		const float EnemyFraction = EnemyMax > 0.0f ? EnemyHealth / EnemyMax : 0.0f;
 		const bool bDeadReady = DeadEnemy && !DeadEnemy->IsAlive() && DeadEnemy->GetHealth() <= 0.0f
 			&& FMath::IsNearlyEqual(DeadEnemy->GetMaxHealth(), DuoMax, 0.01f);
+		ASREnemyCharacter* Boss = HostTest->GetBossEnemy();
+		ASREnemyCharacter* DeadEscort = HostTest->GetDeadEscort();
+		ASRAlienWaveSpawner* Wave = HostTest->GetBossEncounter();
+		const ESRBossPhase BossPhase = HostTest->GetPublishedBossPhase();
+		const float BossDuoMax = HostTest->GetPublishedBossDuoMaxHealth();
+		const float BossFraction = HostTest->GetPublishedBossFraction();
+		const float DeadEscortDuoMax = HostTest->GetPublishedDeadEscortDuoMax();
+		const int32 BossWaveLiving = HostTest->GetPublishedBossWaveLiving();
+		const int32 BossScaledCount = HostTest->GetPublishedBossScaledCount();
+		const int32 ExpectedBossScaledCount = USRDifficultySettings::Get().GetCoopEnemyCount(5, 2);
+		int32 ClientBossWaveLiving = 0;
+		for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
+		{
+			if (IsValid(*It) && It->IsAlive() && *It != Enemy)
+			{
+				++ClientBossWaveLiving;
+			}
+		}
+		const float BossNowMax = Boss ? Boss->GetMaxHealth() : 0.0f;
+		const float BossNowFraction = Boss && BossNowMax > 0.0f ? Boss->GetHealth() / BossNowMax : 0.0f;
+		const bool bBossReady = Boss && Boss->IsAlive() && Boss->GetBossPhase() == BossPhase
+			&& FMath::IsNearlyEqual(BossNowMax, BossDuoMax, 0.01f)
+			&& FMath::IsNearlyEqual(BossNowFraction, BossFraction, 0.01f)
+			&& DeadEscort && !DeadEscort->IsAlive() && DeadEscort->GetHealth() <= 0.0f
+			&& FMath::IsNearlyEqual(DeadEscort->GetMaxHealth(), DeadEscortDuoMax, 0.01f)
+			&& Wave && Wave->GetRemainingEnemies() == BossWaveLiving
+			&& ClientBossWaveLiving == BossWaveLiving && BossWaveLiving > 0
+			&& BossScaledCount == ExpectedBossScaledCount && BossScaledCount > ClientBossWaveLiving;
 		const bool bReady = Enemy && FMath::IsNearlyEqual(EnemyMax, DuoMax, 0.01f)
-			&& FMath::IsNearlyEqual(EnemyHealth, DuoHealth, 0.5f) && bDeadReady;
+			&& FMath::IsNearlyEqual(EnemyHealth, DuoHealth, 0.5f) && bDeadReady && bBossReady;
 		if (!bReady && WaitTime < CoopScaleClientWaitSeconds)
 		{
 			return;
@@ -546,6 +754,46 @@ void ASRNetCoopScaleObserver::Tick(float DeltaSeconds)
 			FString::Printf(TEXT("dead=%s alive=%d health=%.1f maxHealth=%.0f expected=%.0f"),
 				DeadEnemy ? *DeadEnemy->GetName() : TEXT("none"), DeadEnemy && DeadEnemy->IsAlive() ? 1 : 0,
 				DeadEnemy ? DeadEnemy->GetHealth() : -1.0f, DeadEnemy ? DeadEnemy->GetMaxHealth() : 0.0f, DuoMax));
+		Check(Boss && Boss->IsAlive() && Boss->GetBossPhase() == BossPhase && BossPhase == ESRBossPhase::Phase2
+			&& FMath::IsNearlyEqual(BossNowMax, BossDuoMax, 0.01f)
+			&& FMath::IsNearlyEqual(BossNowFraction, BossFraction, 0.01f),
+			TEXT("joining client sees the boss in Phase2 with 2-player health"),
+			FString::Printf(TEXT("boss=%s alive=%d phase=%s maxHealth=%.0f expected=%.0f fraction=%.3f expected=%.3f"),
+				Boss ? *Boss->GetName() : TEXT("none"), Boss && Boss->IsAlive() ? 1 : 0,
+				Boss ? *UEnum::GetValueAsString(Boss->GetBossPhase()) : TEXT("none"),
+				BossNowMax, BossDuoMax, BossNowFraction, BossFraction));
+		Check(Wave && ClientBossWaveLiving == BossWaveLiving && Wave->GetRemainingEnemies() == BossWaveLiving
+			&& BossWaveLiving > 0,
+			TEXT("joining client sees the boss wave enemy count"),
+			FString::Printf(TEXT("living=%d expected=%d remaining=%d"),
+				ClientBossWaveLiving, BossWaveLiving, Wave ? Wave->GetRemainingEnemies() : -1));
+		Check(BossScaledCount == ExpectedBossScaledCount && BossScaledCount > ClientBossWaveLiving,
+			TEXT("joining client sees the 2-player scaled boss wave count"),
+			FString::Printf(TEXT("scaled=%d expected=%d living=%d"),
+				BossScaledCount, ExpectedBossScaledCount, ClientBossWaveLiving));
+		Check(DeadEscort && !DeadEscort->IsAlive() && DeadEscort->GetHealth() <= 0.0f
+			&& FMath::IsNearlyEqual(DeadEscort->GetMaxHealth(), DeadEscortDuoMax, 0.01f),
+			TEXT("joining client sees the dead boss-wave escort stay dead"),
+			FString::Printf(TEXT("escort=%s alive=%d health=%.1f maxHealth=%.0f expected=%.0f"),
+				DeadEscort ? *DeadEscort->GetName() : TEXT("none"), DeadEscort && DeadEscort->IsAlive() ? 1 : 0,
+				DeadEscort ? DeadEscort->GetHealth() : -1.0f, DeadEscort ? DeadEscort->GetMaxHealth() : 0.0f,
+				DeadEscortDuoMax));
+		const bool bJoinBossWaveOk = Enemy && FMath::IsNearlyEqual(EnemyMax, DuoMax, 0.01f)
+			&& FMath::IsNearlyEqual(EnemyHealth, DuoHealth, 0.5f) && bDeadReady
+			&& Boss && Boss->IsAlive() && Boss->GetBossPhase() == BossPhase && BossPhase == ESRBossPhase::Phase2
+			&& FMath::IsNearlyEqual(BossNowMax, BossDuoMax, 0.01f)
+			&& FMath::IsNearlyEqual(BossNowFraction, BossFraction, 0.01f)
+			&& Wave && ClientBossWaveLiving == BossWaveLiving && Wave->GetRemainingEnemies() == BossWaveLiving
+			&& BossWaveLiving > 0 && BossScaledCount == ExpectedBossScaledCount && BossScaledCount > ClientBossWaveLiving
+			&& DeadEscort && !DeadEscort->IsAlive() && DeadEscort->GetHealth() <= 0.0f
+			&& FMath::IsNearlyEqual(DeadEscort->GetMaxHealth(), DeadEscortDuoMax, 0.01f);
+		Check(bJoinBossWaveOk,
+			TEXT("joining or reconnecting client sees enemy count, boss phase, health and dead enemies"),
+			FString::Printf(TEXT("living=%d expected=%d scaled=%d bossPhase=%s bossHealth=%.0f expected=%.0f deadAlive=%d deadHealth=%.1f"),
+				ClientBossWaveLiving, BossWaveLiving, BossScaledCount,
+				Boss ? *UEnum::GetValueAsString(Boss->GetBossPhase()) : TEXT("none"),
+				BossNowMax, BossDuoMax, DeadEscort && DeadEscort->IsAlive() ? 1 : 0,
+				DeadEscort ? DeadEscort->GetHealth() : -1.0f));
 		AckStage(1);
 	}
 }

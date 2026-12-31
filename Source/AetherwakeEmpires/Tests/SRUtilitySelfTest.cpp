@@ -16,9 +16,13 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Game/SRShootTarget.h"
+#include "Game/SRPlayerState.h"
+#include "Loadout/SRCustomizationRuntime.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Player/SRMarineCharacter.h"
+#include "Player/SRMarineProfile.h"
+#include "SRTunables.h"
 #include "Weapons/SRWeaponBase.h"
 #include "Weapons/SRGrenade.h"
 #include "HAL/PlatformMisc.h"
@@ -546,6 +550,7 @@ void ASRUtilitySelfTest::RunChecks()
 				*UEnum::GetValueAsString(ASREnemyCharacter::GetBossPhaseForHealth(ESREnemyArchetype::AlienBoss, 0.34f)),
 				*UEnum::GetValueAsString(ASREnemyCharacter::GetBossPhaseForHealth(ESREnemyArchetype::AlienBoss, 0.25f))));
 
+		FSRBossMemoryStore::Get().ResetForTest();
 		UWorld* BossWorld = GetWorld();
 		TSet<ASREnemyCharacter*> ExistingEnemies;
 		if (BossWorld)
@@ -780,6 +785,129 @@ void ASRUtilitySelfTest::RunChecks()
 		if (Boss) { Boss->Destroy(); }
 		if (BossDummy) { BossDummy->Destroy(); }
 
+		// MiniBoss and Boss attack sets differ, and each remembers player tactics across fights.
+		{
+			FSRBossMemoryStore::Get().ResetForTest();
+			UWorld* MemoryWorld = GetWorld();
+			TSet<ASREnemyCharacter*> BeforeMemoryEnemies;
+			if (MemoryWorld)
+			{
+				for (TActorIterator<ASREnemyCharacter> It(MemoryWorld); It; ++It)
+				{
+					BeforeMemoryEnemies.Add(*It);
+				}
+			}
+			FActorSpawnParameters MemorySpawnParams;
+			MemorySpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			ASRMarineCharacter* MemoryMarine = MemoryWorld ? MemoryWorld->SpawnActor<ASRMarineCharacter>(
+				ASRMarineCharacter::StaticClass(), FVector(-1000.0f, 1720.0f, 120.0f), FRotator::ZeroRotator, MemorySpawnParams) : nullptr;
+			ASREnemyCharacter* MiniBoss = MemoryWorld ? MemoryWorld->SpawnActor<ASREnemyCharacter>(
+				ASREnemyCharacter::StaticClass(), FVector(-1000.0f, 1500.0f, 120.0f), FRotator::ZeroRotator, MemorySpawnParams) : nullptr;
+			ASREnemyCharacter* Boss2 = MemoryWorld ? MemoryWorld->SpawnActor<ASREnemyCharacter>(
+				ASREnemyCharacter::StaticClass(), FVector(-1300.0f, 1500.0f, 120.0f), FRotator::ZeroRotator, MemorySpawnParams) : nullptr;
+			if (MiniBoss && Boss2 && MemoryMarine && MemoryWorld)
+			{
+				MiniBoss->SetEnemyArchetype(ESREnemyArchetype::AlienMiniBoss);
+				MiniBoss->BaseAimErrorDegrees = 0.0f;
+				MiniBoss->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+				MiniBoss->ApplyCoopScaling(1);
+				MiniBoss->SetCombatTarget(MemoryMarine);
+				if (USRUtilityBrainComponent* Brain = MiniBoss->GetUtilityBrain())
+				{
+					Brain->bAutoEvaluate = false;
+					Brain->bAutoFindPlayerMarines = false;
+				}
+				Boss2->SetEnemyArchetype(ESREnemyArchetype::AlienBoss);
+				Boss2->BaseAimErrorDegrees = 0.0f;
+				Boss2->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+				Boss2->ApplyCoopScaling(1);
+				Boss2->SetCombatTarget(MemoryMarine);
+				if (USRUtilityBrainComponent* Brain = Boss2->GetUtilityBrain())
+				{
+					Brain->bAutoEvaluate = false;
+					Brain->bAutoFindPlayerMarines = false;
+				}
+				const float BaseMiniDamage = MiniBoss->GetAttackDamage();
+				const float BaseMiniSpeed = MiniBoss->GetCharacterMovement() ? MiniBoss->GetCharacterMovement()->MaxWalkSpeed : 0.0f;
+				const bool bMiniShockwave = MiniBoss->TryUseBossAbility(ESRBossAbility::Shockwave, true);
+				const bool bMiniDeploy = MiniBoss->TryUseBossAbility(ESRBossAbility::DeployDrones, true);
+				const bool bMiniAcid = MiniBoss->TryUseBossAbility(ESRBossAbility::AcidPool, true);
+				const bool bAcidCue = MiniBoss->IsBossAcidWarningActive()
+					&& MiniBoss->GetBossAcidWarningRemaining() > 0.0f
+					&& MiniBoss->GetActiveBossAbility() == ESRBossAbility::AcidPool;
+				const float MarineHealthBefore = MemoryMarine->GetHealth();
+				const bool bAcidResolved = MiniBoss->CompleteBossAcidWarning();
+				const float MarineHealthAfter = MemoryMarine->GetHealth();
+				Check(bMiniAcid && !bMiniShockwave && !bMiniDeploy && bAcidCue && bAcidResolved
+					&& MarineHealthAfter < MarineHealthBefore - 0.5f
+					&& MiniBoss->GetLastBossAbility() == ESRBossAbility::AcidPool,
+					TEXT("MiniBoss uses Acid Pool and cannot use Shockwave or DeployDrones"),
+					FString::Printf(TEXT("acid=%d shockwave=%d deploy=%d warning=%d resolved=%d health %.1f -> %.1f"),
+						bMiniAcid ? 1 : 0, bMiniShockwave ? 1 : 0, bMiniDeploy ? 1 : 0,
+						bAcidCue ? 1 : 0, bAcidResolved ? 1 : 0, MarineHealthBefore, MarineHealthAfter));
+
+				const bool bBossP1Acid = Boss2->TryUseBossAbility(ESRBossAbility::AcidPool, true);
+				const float Boss2MaxHealth = Boss2->GetMaxHealth();
+				const float Boss2ArmorFactor = FMath::Max(0.05f, 1.0f - Boss2->GetArmorDamageResistance());
+				Boss2->TakeDamage((Boss2MaxHealth * 0.40f) / Boss2ArmorFactor, FDamageEvent(), nullptr, nullptr);
+				const bool bBossP2Acid = Boss2->TryUseBossAbility(ESRBossAbility::AcidPool, true);
+				const bool bBossP2Deploy = Boss2->TryUseBossAbility(ESRBossAbility::DeployDrones, true);
+				const bool bBossP2Shockwave = Boss2->TryUseBossAbility(ESRBossAbility::Shockwave, true);
+				Check(!bBossP1Acid && Boss2->GetBossPhase() == ESRBossPhase::Phase2 && bBossP2Shockwave && !bBossP2Acid && bBossP2Deploy,
+					TEXT("Boss uses Shockwave and DeployDrones and cannot use Acid Pool"),
+					FString::Printf(TEXT("P1 acid=%d P2 shockwave=%d acid=%d deploy=%d"),
+						bBossP1Acid ? 1 : 0, bBossP2Shockwave ? 1 : 0, bBossP2Acid ? 1 : 0, bBossP2Deploy ? 1 : 0));
+
+				const float KillArmorFactor = FMath::Max(0.05f, 1.0f - MiniBoss->GetArmorDamageResistance());
+				MiniBoss->TakeDamage((MiniBoss->GetMaxHealth() + 1000.0f) / KillArmorFactor, FDamageEvent(), nullptr, MemoryMarine);
+				const FSRBossFightMemory SavedMemory = FSRBossMemoryStore::Get().GetMemory(ESREnemyArchetype::AlienMiniBoss);
+				FSRBossMemoryStore::Get().ReloadForTest();
+				const FSRBossFightMemory ReloadedMemory = FSRBossMemoryStore::Get().GetMemory(ESREnemyArchetype::AlienMiniBoss);
+				ASREnemyCharacter* MiniBoss2 = MemoryWorld->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
+					FVector(-1600.0f, 1500.0f, 120.0f), FRotator::ZeroRotator, MemorySpawnParams);
+				bool bAdapted = false;
+				FString AdaptDetail = TEXT("no second MiniBoss");
+				if (MiniBoss2)
+				{
+					MiniBoss2->SetEnemyArchetype(ESREnemyArchetype::AlienMiniBoss);
+					const float AdaptedDamage = MiniBoss2->GetAttackDamage();
+					const float AdaptedSpeed = MiniBoss2->GetCharacterMovement() ? MiniBoss2->GetCharacterMovement()->MaxWalkSpeed : 0.0f;
+					bAdapted = MiniBoss2->GetBossMemoryDefeats() == 1
+						&& MiniBoss2->GetBossPreferredTactic() == ESRBossFightTactic::CloseAssault
+						&& MiniBoss2->GetBossAdaptationCooldownScale() < 0.999f
+						&& MiniBoss2->GetBossAdaptationDamageScale() > 1.001f
+						&& MiniBoss2->GetBossAdaptationAccuracyScale() < 0.999f
+						&& MiniBoss2->GetBossAdaptationMoveSpeedScale() > 1.001f
+						&& AdaptedDamage > BaseMiniDamage + 0.01f && AdaptedSpeed > BaseMiniSpeed + 0.1f;
+					AdaptDetail = FString::Printf(TEXT("defeats=%d tactic=%s damage %.1f->%.1f speed %.0f->%.0f %s"),
+						MiniBoss2->GetBossMemoryDefeats(), *UEnum::GetValueAsString(MiniBoss2->GetBossPreferredTactic()),
+						BaseMiniDamage, AdaptedDamage, BaseMiniSpeed, AdaptedSpeed, *MiniBoss2->GetBossAdaptationSummary());
+					MiniBoss2->Destroy();
+				}
+				Check(SavedMemory.Defeats == 1 && SavedMemory.LastTactic == ESRBossFightTactic::CloseAssault
+					&& ReloadedMemory.Defeats == 1 && ReloadedMemory.LastTactic == ESRBossFightTactic::CloseAssault
+					&& ReloadedMemory.GetCloseThreatFraction() > 0.99f && bAdapted,
+					TEXT("MiniBoss remembers close-range defeat, saves it, and the next MiniBoss adapts"),
+					FString::Printf(TEXT("saved defeats=%d tactic=%s, reloaded defeats=%d close=%.2f, %s"),
+						SavedMemory.Defeats, *UEnum::GetValueAsString(SavedMemory.LastTactic),
+						ReloadedMemory.Defeats, ReloadedMemory.GetCloseThreatFraction(), *AdaptDetail));
+			}
+			if (MiniBoss) { MiniBoss->Destroy(); }
+			if (Boss2) { Boss2->Destroy(); }
+			if (MemoryMarine) { MemoryMarine->Destroy(); }
+			if (MemoryWorld)
+			{
+				for (TActorIterator<ASREnemyCharacter> It(MemoryWorld); It; ++It)
+				{
+					if (!BeforeMemoryEnemies.Contains(*It))
+					{
+						It->Destroy();
+					}
+				}
+			}
+			FSRBossMemoryStore::Get().ResetForTest();
+		}
+
 		// Robot Alien boss encounter and wave spawner: three Robot Alien waves end in the
 		// AlienBoss, and each wave count uses the co-op enemy count scaling.
 		{
@@ -930,6 +1058,108 @@ void ASRUtilitySelfTest::RunChecks()
 						EncounterBoss ? *UEnum::GetValueAsString(EncounterBoss->GetBossPhase()) : TEXT("none"),
 						Encounter->IsBossActive() ? 1 : 0));
 
+				// A second player joins during the boss wave. Living enemies scale health in
+				// place, dead escorts stay dead, and no new escorts join mid-wave.
+				if (EncounterBoss)
+				{
+					TArray<ASREnemyCharacter*> BossWaveEnemies;
+					for (TActorIterator<ASREnemyCharacter> It(EncounterWorld); It; ++It)
+					{
+						if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == Encounter)
+						{
+							BossWaveEnemies.Add(*It);
+						}
+					}
+					const float JoinBossArmor = FMath::Max(0.05f, 1.0f - EncounterBoss->GetArmorDamageResistance());
+					EncounterBoss->TakeDamage((EncounterBoss->GetMaxHealth() * 0.30f) / JoinBossArmor,
+						FDamageEvent(), nullptr, nullptr);
+					ASREnemyCharacter* WoundedEscort = nullptr;
+					ASREnemyCharacter* DeadEscort = nullptr;
+					for (ASREnemyCharacter* WaveEnemy : BossWaveEnemies)
+					{
+						if (WaveEnemy == EncounterBoss || !WaveEnemy->IsAlive())
+						{
+							continue;
+						}
+						if (!WoundedEscort)
+						{
+							const float EscortArmor = FMath::Max(0.05f, 1.0f - WaveEnemy->GetArmorDamageResistance());
+							WaveEnemy->TakeDamage((WaveEnemy->GetMaxHealth() * 0.40f) / EscortArmor,
+								FDamageEvent(), nullptr, nullptr);
+							WoundedEscort = WaveEnemy;
+						}
+						else if (!DeadEscort)
+						{
+							WaveEnemy->TakeDamage(WaveEnemy->GetMaxHealth() * 20.0f + 1000.0f,
+								FDamageEvent(), nullptr, nullptr);
+							DeadEscort = WaveEnemy;
+						}
+					}
+					Encounter->Tick(0.0f);
+					const int32 LivingBeforeJoin = CountEncounterEnemies();
+					const int32 RemainingBeforeJoin = Encounter->GetRemainingEnemies();
+					const float BossMaxBeforeJoin = EncounterBoss->GetMaxHealth();
+					const float BossFractionBeforeJoin = BossMaxBeforeJoin > 0.0f
+						? EncounterBoss->GetHealth() / BossMaxBeforeJoin : 0.0f;
+					const float EscortMaxBeforeJoin = WoundedEscort ? WoundedEscort->GetMaxHealth() : 0.0f;
+					const float EscortFractionBeforeJoin = EscortMaxBeforeJoin > 0.0f
+						? WoundedEscort->GetHealth() / EscortMaxBeforeJoin : 0.0f;
+					const float DeadMaxBeforeJoin = DeadEscort ? DeadEscort->GetMaxHealth() : 0.0f;
+					const float CoopHealthRatio = USRDifficultySettings::Get().GetCoopScaling(2).HealthMultiplier
+						/ FMath::Max(0.01f, USRDifficultySettings::Get().GetCoopScaling(1).HealthMultiplier);
+					Encounter->SetPlayerCountOverrideForTest(2);
+					for (ASREnemyCharacter* WaveEnemy : BossWaveEnemies)
+					{
+						WaveEnemy->ApplyCoopScaling(2);
+					}
+					Encounter->Tick(0.0f);
+					const int32 LivingAfterJoin = CountEncounterEnemies();
+					const int32 BossesAfterJoin = CountEncounterBosses();
+					const float BossFractionAfterJoin = EncounterBoss->GetMaxHealth() > 0.0f
+						? EncounterBoss->GetHealth() / EncounterBoss->GetMaxHealth() : 0.0f;
+					const float EscortFractionAfterJoin = WoundedEscort && WoundedEscort->GetMaxHealth() > 0.0f
+						? WoundedEscort->GetHealth() / WoundedEscort->GetMaxHealth() : 0.0f;
+					const bool bJoinBossOk = EncounterBoss->IsAlive()
+						&& EncounterBoss->GetBossPhase() == ESRBossPhase::Phase1
+						&& EncounterBoss->GetAppliedCoopPlayers() == 2
+						&& Encounter->IsBossWave() && Encounter->IsBossActive()
+						&& Encounter->GetEncounterState() == ESRAlienEncounterState::InWave
+						&& Encounter->GetCurrentWaveNumber() == 3
+						&& FMath::IsNearlyEqual(EncounterBoss->GetMaxHealth(), BossMaxBeforeJoin * CoopHealthRatio, 1.0f)
+						&& FMath::IsNearlyEqual(BossFractionAfterJoin, BossFractionBeforeJoin, 0.01f);
+					const bool bJoinCountOk = LivingAfterJoin == LivingBeforeJoin
+						&& RemainingBeforeJoin == LivingBeforeJoin
+						&& Encounter->GetRemainingEnemies() == LivingAfterJoin
+						&& LivingAfterJoin == BossWaveEnemies.Num() - 1
+						&& BossesAfterJoin == 1
+						&& Encounter->GetScaledWaveEnemyCount(2) > LivingAfterJoin;
+					const bool bJoinHealthOk = WoundedEscort && WoundedEscort->IsAlive()
+						&& WoundedEscort->GetAppliedCoopPlayers() == 2
+						&& FMath::IsNearlyEqual(WoundedEscort->GetMaxHealth(), EscortMaxBeforeJoin * CoopHealthRatio, 1.0f)
+						&& FMath::IsNearlyEqual(EscortFractionAfterJoin, EscortFractionBeforeJoin, 0.01f);
+					const bool bJoinDeadOk = DeadEscort && !DeadEscort->IsAlive()
+						&& DeadEscort->GetHealth() <= 0.0f
+						&& DeadEscort->GetAppliedCoopPlayers() == 2
+						&& FMath::IsNearlyEqual(DeadEscort->GetMaxHealth(), DeadMaxBeforeJoin * CoopHealthRatio, 1.0f);
+					Check(bJoinBossOk && bJoinCountOk && bJoinHealthOk && bJoinDeadOk,
+						TEXT("a join during the boss wave keeps the boss, enemy count, health and dead enemies"),
+						FString::Printf(TEXT("boss alive=%d phase=%s coop=%d health %.0f -> %.0f fraction %.3f -> %.3f, living %d -> %d remaining=%d scaled2p=%d escort health %.0f -> %.0f fraction %.3f -> %.3f, dead alive=%d health=%.1f maxHealth=%.0f coop=%d"),
+							EncounterBoss->IsAlive() ? 1 : 0, *UEnum::GetValueAsString(EncounterBoss->GetBossPhase()),
+							EncounterBoss->GetAppliedCoopPlayers(), BossMaxBeforeJoin, EncounterBoss->GetMaxHealth(),
+							BossFractionBeforeJoin, BossFractionAfterJoin, LivingBeforeJoin, LivingAfterJoin,
+							Encounter->GetRemainingEnemies(), Encounter->GetScaledWaveEnemyCount(2),
+							EscortMaxBeforeJoin, WoundedEscort ? WoundedEscort->GetMaxHealth() : 0.0f,
+							EscortFractionBeforeJoin, EscortFractionAfterJoin,
+							DeadEscort && DeadEscort->IsAlive() ? 1 : 0, DeadEscort ? DeadEscort->GetHealth() : -1.0f,
+							DeadEscort ? DeadEscort->GetMaxHealth() : 0.0f,
+							DeadEscort ? DeadEscort->GetAppliedCoopPlayers() : 0));
+				}
+
+				FSRMarineProfileStore& RewardProfileStore = FSRMarineProfileStore::Get();
+				RewardProfileStore.ResetForTest(true);
+				ASRPlayerState* EncounterPlayerState = EncounterPC ? EncounterPC->GetPlayerState<ASRPlayerState>() : nullptr;
+				const int32 PlayerXPBeforeClear = EncounterPlayerState ? EncounterPlayerState->GetExperience() : 0;
+				const int32 ClearedCountBefore = EncounterGameMode ? EncounterGameMode->GetClearedEncounterCount() : 0;
 				KillEncounterEnemies();
 				Encounter->Tick(0.0f);
 				const int32 AfterClear = CountEncounterEnemies();
@@ -939,6 +1169,45 @@ void ASRUtilitySelfTest::RunChecks()
 					FString::Printf(TEXT("state=%s remaining=%d enemies=%d wave=%d"),
 						*UEnum::GetValueAsString(Encounter->GetEncounterState()),
 						Encounter->GetRemainingEnemies(), AfterClear, Encounter->GetCurrentWaveNumber()));
+
+				const FSRMarineProfile& RewardProfile = RewardProfileStore.GetProfile();
+				const int32 ExpectedRewardXP = FMath::Max(0, USRTunables::Get().EncounterClearExperience);
+				const int32 ExpectedRewardCurrency = FMath::Max(0, USRTunables::Get().EncounterClearCurrency);
+				const bool bRewardOk = EncounterGameMode && EncounterGameMode->HasMissionResult()
+					&& EncounterGameMode->GetLastMissionRewardExperience() == ExpectedRewardXP
+					&& EncounterGameMode->GetLastMissionRewardCurrency() == ExpectedRewardCurrency
+					&& EncounterGameMode->GetClearedEncounterCount() == ClearedCountBefore + 1
+					&& EncounterPlayerState
+					&& EncounterPlayerState->GetExperience() == PlayerXPBeforeClear + ExpectedRewardXP
+					&& RewardProfile.Experience == ExpectedRewardXP
+					&& RewardProfile.Currency == ExpectedRewardCurrency
+					&& RewardProfile.Rank == FSRMarineProfile::ComputeRankForExperience(ExpectedRewardXP);
+				Check(bRewardOk, TEXT("cleared alien encounter grants mission result and saves progress reward"),
+					FString::Printf(TEXT("result=%s cleared=%d rewardXP=%d rewardCurrency=%d playerXP %d -> %d profileXP=%d profileRank=%d profileSkill=%d profileCurrency=%d"),
+						EncounterGameMode ? *EncounterGameMode->GetLastMissionResult() : TEXT("none"),
+						EncounterGameMode ? EncounterGameMode->GetClearedEncounterCount() : -1,
+						EncounterGameMode ? EncounterGameMode->GetLastMissionRewardExperience() : -1,
+						EncounterGameMode ? EncounterGameMode->GetLastMissionRewardCurrency() : -1,
+						PlayerXPBeforeClear, EncounterPlayerState ? EncounterPlayerState->GetExperience() : -1,
+						RewardProfile.Experience, RewardProfile.Rank, RewardProfile.SkillPoints, RewardProfile.Currency));
+
+				// Repeated ticks on the cleared spawner must not grant the reward again.
+				Encounter->Tick(0.0f);
+				RewardProfileStore.ReloadForTest();
+				const FSRMarineProfile& ReloadedReward = RewardProfileStore.GetProfile();
+				const bool bNoDoubleReward = EncounterGameMode
+					&& EncounterGameMode->GetClearedEncounterCount() == ClearedCountBefore + 1
+					&& EncounterPlayerState
+					&& EncounterPlayerState->GetExperience() == PlayerXPBeforeClear + ExpectedRewardXP
+					&& ReloadedReward.Experience == ExpectedRewardXP
+					&& ReloadedReward.Currency == ExpectedRewardCurrency;
+				Check(bNoDoubleReward, TEXT("a cleared encounter grants the mission reward only once"),
+					FString::Printf(TEXT("cleared=%d rewardXP=%d playerXP=%d savedProfileXP=%d savedCurrency=%d"),
+						EncounterGameMode ? EncounterGameMode->GetClearedEncounterCount() : -1,
+						EncounterGameMode ? EncounterGameMode->GetLastMissionRewardExperience() : -1,
+						EncounterPlayerState ? EncounterPlayerState->GetExperience() : -1,
+						ReloadedReward.Experience, ReloadedReward.Currency));
+				RewardProfileStore.ResetForTest(true);
 
 				TArray<ASREnemyCharacter*> LeftoverEncounterEnemies;
 				for (TActorIterator<ASREnemyCharacter> It(EncounterWorld); It; ++It)
@@ -986,6 +1255,57 @@ void ASRUtilitySelfTest::RunChecks()
 				{
 					Check(false, TEXT("alien wave spawner scales spawned enemies for 4 players"), TEXT("spawner spawn failed"));
 				}
+
+				// Defeat: when all Marines die during an active wave, the encounter enters a clear
+				// defeat state, stops being active, and grants no clear reward.
+				ASRAlienWaveSpawner* DefeatEncounter = EncounterWorld->SpawnActor<ASRAlienWaveSpawner>(
+					ASRAlienWaveSpawner::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, EncounterSpawnParams);
+				if (DefeatEncounter)
+				{
+					DefeatEncounter->InterWaveDelay = 0.0f;
+					DefeatEncounter->FirstAttackDelay = 10.0f;
+					DefeatEncounter->SetPlayerCountOverrideForTest(1);
+					const bool bDefeatStarted = DefeatEncounter->StartEncounter(EncounterMarine);
+					const int32 ClearedBeforeDefeat = EncounterGameMode ? EncounterGameMode->GetClearedEncounterCount() : 0;
+					DefeatEncounter->SetNoLivingMarinesForTest(true);
+					DefeatEncounter->Tick(0.0f);
+					const bool bDefeated = DefeatEncounter->IsEncounterDefeated()
+						&& DefeatEncounter->GetEncounterState() == ESRAlienEncounterState::Defeated
+						&& !DefeatEncounter->IsEncounterActive()
+						&& DefeatEncounter->GetRemainingEnemies() == 0
+						&& DefeatEncounter->GetCurrentWaveNumber() == 0
+						&& EncounterGameMode
+						&& EncounterGameMode->GetClearedEncounterCount() == ClearedBeforeDefeat;
+					DefeatEncounter->Tick(0.0f);
+					const bool bDefeatStays = DefeatEncounter->IsEncounterDefeated()
+						&& EncounterGameMode
+						&& EncounterGameMode->GetClearedEncounterCount() == ClearedBeforeDefeat;
+					Check(bDefeatStarted && bDefeated && bDefeatStays,
+						TEXT("all Marines dying during an active wave sets the encounter defeat state"),
+						FString::Printf(TEXT("started=%d state=%s defeated=%d active=%d remaining=%d wave=%d clearedUnchanged=%d"),
+							bDefeatStarted ? 1 : 0, *UEnum::GetValueAsString(DefeatEncounter->GetEncounterState()),
+							DefeatEncounter->IsEncounterDefeated() ? 1 : 0, DefeatEncounter->IsEncounterActive() ? 1 : 0,
+							DefeatEncounter->GetRemainingEnemies(), DefeatEncounter->GetCurrentWaveNumber(),
+							EncounterGameMode && EncounterGameMode->GetClearedEncounterCount() == ClearedBeforeDefeat ? 1 : 0));
+					DefeatEncounter->SetNoLivingMarinesForTest(false);
+					TArray<ASREnemyCharacter*> DefeatEnemies;
+					for (TActorIterator<ASREnemyCharacter> It(EncounterWorld); It; ++It)
+					{
+						if (IsValid(*It) && It->GetEncounterSpawner() == DefeatEncounter)
+						{
+							DefeatEnemies.Add(*It);
+						}
+					}
+					for (ASREnemyCharacter* Spawned : DefeatEnemies)
+					{
+						Spawned->Destroy();
+					}
+					DefeatEncounter->Destroy();
+				}
+				else
+				{
+					Check(false, TEXT("all Marines dying during an active wave sets the encounter defeat state"), TEXT("spawner spawn failed"));
+				}
 			}
 			else
 			{
@@ -995,6 +1315,413 @@ void ASRUtilitySelfTest::RunChecks()
 						EncounterMarine ? TEXT("yes") : TEXT("no")));
 				if (Encounter) { Encounter->Destroy(); }
 			}
+		}
+
+		// A player joins during a boss fight and leaves again, driven through the game
+		// mode refresh. Health scales down and back up with the fraction kept, the boss
+		// stays in its phase, and dead enemies stay dead.
+		{
+			UWorld* JoinWorld = GetWorld();
+			ASRGameMode* JoinGameMode = JoinWorld ? Cast<ASRGameMode>(JoinWorld->GetAuthGameMode()) : nullptr;
+			APlayerController* JoinPC = UGameplayStatics::GetPlayerController(this, 0);
+			ASRMarineCharacter* JoinMarine = JoinPC ? Cast<ASRMarineCharacter>(JoinPC->GetPawn()) : nullptr;
+			FActorSpawnParameters JoinSpawnParams;
+			JoinSpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			TSet<ASREnemyCharacter*> PreexistingEnemies;
+			if (JoinWorld)
+			{
+				for (TActorIterator<ASREnemyCharacter> It(JoinWorld); It; ++It)
+				{
+					PreexistingEnemies.Add(*It);
+				}
+			}
+			ASRAlienWaveSpawner* JoinEncounter = JoinWorld ? JoinWorld->SpawnActor<ASRAlienWaveSpawner>(
+				ASRAlienWaveSpawner::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, JoinSpawnParams) : nullptr;
+			if (JoinEncounter && JoinGameMode && JoinMarine && JoinMarine->IsAlive())
+			{
+				JoinMarine->SetActorLocation(FVector(-1500.0f, -1600.0f, JoinMarine->GetActorLocation().Z),
+					false, nullptr, ETeleportType::TeleportPhysics);
+				JoinEncounter->InterWaveDelay = 0.0f;
+				JoinEncounter->FirstAttackDelay = 10.0f;
+				JoinGameMode->SetPlayerCountOverrideForTest(1);
+				auto CollectOwnEnemies = [JoinWorld, &PreexistingEnemies](TArray<ASREnemyCharacter*>& OutAlive, TArray<ASREnemyCharacter*>& OutDead)
+				{
+					OutAlive.Reset();
+					OutDead.Reset();
+					for (TActorIterator<ASREnemyCharacter> It(JoinWorld); It; ++It)
+					{
+						ASREnemyCharacter* Owned = *It;
+						if (!IsValid(Owned) || PreexistingEnemies.Contains(Owned))
+						{
+							continue;
+						}
+						if (Owned->IsAlive())
+						{
+							OutAlive.Add(Owned);
+						}
+						else
+						{
+							OutDead.Add(Owned);
+						}
+					}
+				};
+				auto KillEncounterWave = [JoinEncounter, JoinWorld]()
+				{
+					for (TActorIterator<ASREnemyCharacter> It(JoinWorld); It; ++It)
+					{
+						if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == JoinEncounter)
+						{
+							It->TakeDamage(It->GetMaxHealth() * 20.0f + 1000.0f, FDamageEvent(), nullptr, nullptr);
+						}
+					}
+				};
+				auto CountJoinEncounterLiving = [JoinEncounter, JoinWorld]()
+				{
+					int32 Living = 0;
+					for (TActorIterator<ASREnemyCharacter> It(JoinWorld); It; ++It)
+					{
+						if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == JoinEncounter)
+						{
+							++Living;
+						}
+					}
+					return Living;
+				};
+
+				const bool bJoinEnteredBossWave = JoinEncounter->StartEncounter(JoinMarine);
+				KillEncounterWave();
+				JoinEncounter->Tick(0.0f);
+				KillEncounterWave();
+				JoinEncounter->Tick(0.0f);
+				ASREnemyCharacter* JoinBoss = nullptr;
+				TArray<ASREnemyCharacter*> JoinEscorts;
+				for (TActorIterator<ASREnemyCharacter> It(JoinWorld); It; ++It)
+				{
+					if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == JoinEncounter)
+					{
+						if (It->GetEnemyArchetype() == ESREnemyArchetype::AlienBoss)
+						{
+							JoinBoss = *It;
+						}
+						else
+						{
+							JoinEscorts.Add(*It);
+						}
+					}
+				}
+				if (bJoinEnteredBossWave && JoinBoss && JoinEscorts.Num() >= 2)
+				{
+					const float JoinBossArmor = FMath::Max(0.05f, 1.0f - JoinBoss->GetArmorDamageResistance());
+					JoinBoss->TakeDamage((JoinBoss->GetMaxHealth() * 0.44f) / JoinBossArmor,
+						FDamageEvent(), nullptr, nullptr);
+					ASREnemyCharacter* WoundedJoinEscort = JoinEscorts[0];
+					const float EscortArmor = FMath::Max(0.05f, 1.0f - WoundedJoinEscort->GetArmorDamageResistance());
+					WoundedJoinEscort->TakeDamage((WoundedJoinEscort->GetMaxHealth() * 0.40f) / EscortArmor,
+						FDamageEvent(), nullptr, nullptr);
+					ASREnemyCharacter* DeadJoinEscort = JoinEscorts[1];
+					DeadJoinEscort->TakeDamage(DeadJoinEscort->GetMaxHealth() * 20.0f + 1000.0f,
+						FDamageEvent(), nullptr, nullptr);
+					JoinEncounter->Tick(0.0f);
+
+					TArray<ASREnemyCharacter*> SoloAlive;
+					TArray<ASREnemyCharacter*> SoloDead;
+					CollectOwnEnemies(SoloAlive, SoloDead);
+					TMap<ASREnemyCharacter*, float> MaxBeforeJoin;
+					TMap<ASREnemyCharacter*, float> FractionBeforeJoin;
+					for (ASREnemyCharacter* Owned : SoloAlive)
+					{
+						MaxBeforeJoin.Add(Owned, Owned->GetMaxHealth());
+						FractionBeforeJoin.Add(Owned, Owned->GetMaxHealth() > 0.0f
+							? Owned->GetHealth() / Owned->GetMaxHealth() : 0.0f);
+					}
+					const float DeadMaxBeforeJoin = DeadJoinEscort->GetMaxHealth();
+					const ESRBossPhase BossPhaseBeforeJoin = JoinBoss->GetBossPhase();
+					const float DistanceHealthRatio = USRDifficultySettings::Get().GetCoopScaling(2).HealthMultiplier
+						/ FMath::Max(0.01f, USRDifficultySettings::Get().GetCoopScaling(1).HealthMultiplier);
+					const int32 EncounterLivingBeforeJoin = CountJoinEncounterLiving();
+
+					// Second player joins during Phase2.
+					JoinGameMode->SetPlayerCountOverrideForTest(2);
+					JoinGameMode->RefreshEnemyCoopScaling();
+					JoinEncounter->Tick(0.0f);
+					const int32 PlayersOnJoin = JoinGameMode->CountConnectedPlayers();
+					bool bJoinStateOk = PlayersOnJoin == 2 && JoinBoss->IsAlive()
+						&& JoinBoss->GetBossPhase() == BossPhaseBeforeJoin
+						&& JoinBoss->GetBossPhase() == ESRBossPhase::Phase2
+						&& JoinBoss->GetAppliedCoopPlayers() == 2
+						&& JoinEncounter->IsBossWave() && JoinEncounter->IsBossActive()
+						&& JoinEncounter->GetRemainingEnemies() == EncounterLivingBeforeJoin;
+					int32 JoinedLivingChecked = 0;
+					for (ASREnemyCharacter* Owned : SoloAlive)
+					{
+						if (!IsValid(Owned) || !Owned->IsAlive())
+						{
+							bJoinStateOk = false;
+							continue;
+						}
+						++JoinedLivingChecked;
+						const float BeforeMax = MaxBeforeJoin[Owned];
+						const float BeforeFraction = FractionBeforeJoin[Owned];
+						const float NowFraction = Owned->GetMaxHealth() > 0.0f
+							? Owned->GetHealth() / Owned->GetMaxHealth() : 0.0f;
+						bJoinStateOk = bJoinStateOk && Owned->GetAppliedCoopPlayers() == 2
+							&& FMath::IsNearlyEqual(Owned->GetMaxHealth(), BeforeMax * DistanceHealthRatio, 1.0f)
+							&& FMath::IsNearlyEqual(NowFraction, BeforeFraction, 0.01f);
+					}
+					const bool bJoinDeadOk = !DeadJoinEscort->IsAlive() && DeadJoinEscort->GetHealth() <= 0.0f
+						&& DeadJoinEscort->GetAppliedCoopPlayers() == 2
+						&& FMath::IsNearlyEqual(DeadJoinEscort->GetMaxHealth(), DeadMaxBeforeJoin * DistanceHealthRatio, 1.0f);
+
+					// Second player leaves again.
+					JoinGameMode->SetPlayerCountOverrideForTest(1);
+					JoinGameMode->RefreshEnemyCoopScaling();
+					JoinEncounter->Tick(0.0f);
+					const int32 PlayersOnLeave = JoinGameMode->CountConnectedPlayers();
+					bool bLeaveStateOk = PlayersOnLeave == 1 && JoinBoss->IsAlive()
+						&& JoinBoss->GetBossPhase() == BossPhaseBeforeJoin
+						&& JoinBoss->GetBossPhase() == ESRBossPhase::Phase2
+						&& JoinBoss->GetAppliedCoopPlayers() == 1
+						&& JoinEncounter->IsBossWave() && JoinEncounter->IsBossActive()
+						&& JoinEncounter->GetRemainingEnemies() == EncounterLivingBeforeJoin
+						&& CountJoinEncounterLiving() == EncounterLivingBeforeJoin;
+					int32 LeftLivingChecked = 0;
+					for (ASREnemyCharacter* Owned : SoloAlive)
+					{
+						if (!IsValid(Owned) || !Owned->IsAlive())
+						{
+							bLeaveStateOk = false;
+							continue;
+						}
+						++LeftLivingChecked;
+						const float BeforeMax = MaxBeforeJoin[Owned];
+						const float BeforeFraction = FractionBeforeJoin[Owned];
+						const float NowFraction = Owned->GetMaxHealth() > 0.0f
+							? Owned->GetHealth() / Owned->GetMaxHealth() : 0.0f;
+						bLeaveStateOk = bLeaveStateOk && Owned->GetAppliedCoopPlayers() == 1
+							&& FMath::IsNearlyEqual(Owned->GetMaxHealth(), BeforeMax, 1.0f)
+							&& FMath::IsNearlyEqual(NowFraction, BeforeFraction, 0.01f);
+					}
+					const bool bLeaveDeadOk = !DeadJoinEscort->IsAlive() && DeadJoinEscort->GetHealth() <= 0.0f
+						&& DeadJoinEscort->GetAppliedCoopPlayers() == 1
+						&& FMath::IsNearlyEqual(DeadJoinEscort->GetMaxHealth(), DeadMaxBeforeJoin, 1.0f);
+
+					Check(bJoinStateOk && bJoinDeadOk && bLeaveStateOk && bLeaveDeadOk,
+						TEXT("a join then leave during a boss fight keeps boss phase, enemy health and dead enemies"),
+						FString::Printf(TEXT("players %d -> %d -> %d, boss phase=%s health %.0f -> %.0f -> %.0f, living enemies checked %d -> %d (encounter living=%d remaining=%d), dead alive=%d health=%.1f maxHealth %.0f -> %.0f -> %.0f, ok join=%d joindead=%d leave=%d leavedead=%d"),
+							1, PlayersOnJoin, PlayersOnLeave, *UEnum::GetValueAsString(JoinBoss->GetBossPhase()),
+							MaxBeforeJoin[JoinBoss], MaxBeforeJoin[JoinBoss] * DistanceHealthRatio, JoinBoss->GetMaxHealth(),
+							JoinedLivingChecked, LeftLivingChecked, EncounterLivingBeforeJoin, JoinEncounter->GetRemainingEnemies(),
+							DeadJoinEscort->IsAlive() ? 1 : 0, DeadJoinEscort->GetHealth(), DeadMaxBeforeJoin,
+							DeadMaxBeforeJoin * DistanceHealthRatio, DeadJoinEscort->GetMaxHealth(),
+							bJoinStateOk ? 1 : 0, bJoinDeadOk ? 1 : 0, bLeaveStateOk ? 1 : 0, bLeaveDeadOk ? 1 : 0));
+
+					// The same player reconnects during the same boss fight.
+					JoinGameMode->SetPlayerCountOverrideForTest(2);
+					JoinGameMode->RefreshEnemyCoopScaling();
+					JoinEncounter->Tick(0.0f);
+					const int32 PlayersOnReconnect = JoinGameMode->CountConnectedPlayers();
+					bool bReconnectOk = PlayersOnReconnect == 2 && JoinBoss->IsAlive()
+						&& JoinBoss->GetBossPhase() == BossPhaseBeforeJoin
+						&& JoinBoss->GetBossPhase() == ESRBossPhase::Phase2
+						&& JoinBoss->GetAppliedCoopPlayers() == 2
+						&& JoinEncounter->IsBossWave() && JoinEncounter->IsBossActive()
+						&& JoinEncounter->GetRemainingEnemies() == EncounterLivingBeforeJoin
+						&& CountJoinEncounterLiving() == EncounterLivingBeforeJoin;
+					int32 ReconnectLivingChecked = 0;
+					for (ASREnemyCharacter* Owned : SoloAlive)
+					{
+						if (!IsValid(Owned) || !Owned->IsAlive())
+						{
+							bReconnectOk = false;
+							continue;
+						}
+						++ReconnectLivingChecked;
+						const float BeforeMax = MaxBeforeJoin[Owned];
+						const float BeforeFraction = FractionBeforeJoin[Owned];
+						const float NowFraction = Owned->GetMaxHealth() > 0.0f
+							? Owned->GetHealth() / Owned->GetMaxHealth() : 0.0f;
+						bReconnectOk = bReconnectOk && Owned->GetAppliedCoopPlayers() == 2
+							&& FMath::IsNearlyEqual(Owned->GetMaxHealth(), BeforeMax * DistanceHealthRatio, 1.0f)
+							&& FMath::IsNearlyEqual(NowFraction, BeforeFraction, 0.01f);
+					}
+					const bool bReconnectDeadOk = !DeadJoinEscort->IsAlive() && DeadJoinEscort->GetHealth() <= 0.0f
+						&& DeadJoinEscort->GetAppliedCoopPlayers() == 2
+						&& FMath::IsNearlyEqual(DeadJoinEscort->GetMaxHealth(), DeadMaxBeforeJoin * DistanceHealthRatio, 1.0f);
+					Check(bReconnectOk && bReconnectDeadOk,
+						TEXT("a reconnect during a boss fight keeps boss phase, enemy health and count, and dead enemies"),
+						FString::Printf(TEXT("players=%d boss alive=%d phase=%s health=%.0f expected=%.0f, living %d/%d remaining=%d, dead alive=%d health=%.1f maxHealth=%.0f expected=%.0f"),
+							PlayersOnReconnect, JoinBoss->IsAlive() ? 1 : 0, *UEnum::GetValueAsString(JoinBoss->GetBossPhase()),
+							JoinBoss->GetMaxHealth(), MaxBeforeJoin[JoinBoss] * DistanceHealthRatio, ReconnectLivingChecked,
+							EncounterLivingBeforeJoin, JoinEncounter->GetRemainingEnemies(),
+							DeadJoinEscort->IsAlive() ? 1 : 0, DeadJoinEscort->GetHealth(), DeadJoinEscort->GetMaxHealth(),
+							DeadMaxBeforeJoin * DistanceHealthRatio));
+				}
+				else
+				{
+					Check(false, TEXT("a join then leave during a boss fight keeps boss phase, enemy health and dead enemies"),
+						FString::Printf(TEXT("boss wave setup failed: started=%d boss=%s escorts=%d"),
+							bJoinEnteredBossWave ? 1 : 0, JoinBoss ? TEXT("yes") : TEXT("no"), JoinEscorts.Num()));
+				}
+				JoinGameMode->SetPlayerCountOverrideForTest(0);
+			}
+			else
+			{
+				Check(false, TEXT("a join then leave during a boss fight keeps boss phase, enemy health and dead enemies"),
+					FString::Printf(TEXT("spawner=%s gameMode=%s marine=%s"), JoinEncounter ? TEXT("yes") : TEXT("no"),
+						JoinGameMode ? TEXT("yes") : TEXT("no"), JoinMarine ? TEXT("yes") : TEXT("no")));
+			}
+			if (JoinWorld)
+			{
+				TArray<ASREnemyCharacter*> JoinOwnedToDestroy;
+				for (TActorIterator<ASREnemyCharacter> It(JoinWorld); It; ++It)
+				{
+					if (IsValid(*It) && !PreexistingEnemies.Contains(*It))
+					{
+						JoinOwnedToDestroy.Add(*It);
+					}
+				}
+				for (ASREnemyCharacter* Owned : JoinOwnedToDestroy)
+				{
+					Owned->Destroy();
+				}
+			}
+			if (JoinEncounter) { JoinEncounter->Destroy(); }
+		}
+
+		// Normal wave spawns use the same safe-spot check as boss Drone adds: no spawn
+		// inside cover, on top of a player, or close to another enemy.
+		{
+			UWorld* WaveSafeWorld = GetWorld();
+			ASRGameMode* WaveSafeGameMode = WaveSafeWorld ? Cast<ASRGameMode>(WaveSafeWorld->GetAuthGameMode()) : nullptr;
+			APlayerController* WaveSafePC = UGameplayStatics::GetPlayerController(this, 0);
+			ASRMarineCharacter* WaveSafeMarine = WaveSafePC ? Cast<ASRMarineCharacter>(WaveSafePC->GetPawn()) : nullptr;
+			FActorSpawnParameters WaveSafeSpawnParams;
+			WaveSafeSpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			TSet<ASREnemyCharacter*> WaveSafePreexisting;
+			if (WaveSafeWorld)
+			{
+				for (TActorIterator<ASREnemyCharacter> It(WaveSafeWorld); It; ++It)
+				{
+					WaveSafePreexisting.Add(*It);
+				}
+			}
+			ASRAlienWaveSpawner* WaveSafeEncounter = WaveSafeWorld ? WaveSafeWorld->SpawnActor<ASRAlienWaveSpawner>(
+				ASRAlienWaveSpawner::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, WaveSafeSpawnParams) : nullptr;
+			if (WaveSafeEncounter && WaveSafeGameMode && WaveSafeMarine && WaveSafeMarine->IsAlive())
+			{
+				WaveSafeMarine->SetActorLocation(FVector(-1500.0f, -1600.0f, WaveSafeMarine->GetActorLocation().Z),
+					false, nullptr, ETeleportType::TeleportPhysics);
+				const FVector MarineStart = WaveSafeMarine->GetActorLocation();
+				const float BaseYaw = WaveSafeMarine->GetControlRotation().Yaw;
+				// A cover wall at 350 cm on the base yaw, and a second Marine on the first
+				// candidate spot in front, force the safe-spot check to pick other spots.
+				ASRCoverActor* WaveSafeCover = WaveSafeWorld->SpawnActor<ASRCoverActor>(ASRCoverActor::StaticClass(),
+					FVector(MarineStart.X, MarineStart.Y, MarineStart.Z - 90.0f) + FRotator(0.0f, BaseYaw, 0.0f).Vector().GetSafeNormal2D() * 350.0f,
+					FRotator::ZeroRotator, WaveSafeSpawnParams);
+				if (WaveSafeCover)
+				{
+					WaveSafeCover->CoverHeight = 220.0f;
+					WaveSafeCover->CoverHalfWidth = 150.0f;
+					WaveSafeCover->CoverDepth = 60.0f;
+					WaveSafeCover->RebuildCoverMesh();
+				}
+				ASRMarineCharacter* WaveSafeDummy = WaveSafeWorld->SpawnActor<ASRMarineCharacter>(ASRMarineCharacter::StaticClass(),
+					FVector(MarineStart.X, MarineStart.Y, MarineStart.Z) + FRotator(0.0f, BaseYaw + 30.0f, 0.0f).Vector().GetSafeNormal2D() * 350.0f,
+					FRotator::ZeroRotator, WaveSafeSpawnParams);
+				WaveSafeEncounter->InterWaveDelay = 0.0f;
+				WaveSafeEncounter->FirstAttackDelay = 10.0f;
+				WaveSafeGameMode->SetPlayerCountOverrideForTest(1);
+				const bool bWaveSafeStarted = WaveSafeEncounter->StartEncounter(WaveSafeMarine);
+				int32 WaveSafeTotal = 0;
+				int32 WaveSafeOkCount = 0;
+				int32 WaveOverlapBlocked = 0;
+				int32 WavePathBlocked = 0;
+				int32 WaveNearPawn = 0;
+				int32 WaveNearEnemy = 0;
+				TArray<ASREnemyCharacter*> WaveSafeEnemies;
+				for (TActorIterator<ASREnemyCharacter> It(WaveSafeWorld); It; ++It)
+				{
+					if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == WaveSafeEncounter)
+					{
+						WaveSafeEnemies.Add(*It);
+					}
+				}
+				for (ASREnemyCharacter* WaveEnemy : WaveSafeEnemies)
+				{
+					++WaveSafeTotal;
+					FCollisionQueryParams SafeParams(SCENE_QUERY_STAT(SRUtilityWaveSpawnSafe), false, WaveEnemy);
+					for (TActorIterator<APawn> PawnIt(WaveSafeWorld); PawnIt; ++PawnIt)
+					{
+						SafeParams.AddIgnoredActor(*PawnIt);
+					}
+					const UCapsuleComponent* EnemyCapsule = WaveEnemy->GetCapsuleComponent();
+					const float EnemyRadius = EnemyCapsule ? EnemyCapsule->GetScaledCapsuleRadius() : 42.0f;
+					const float EnemyHalfHeight = EnemyCapsule ? EnemyCapsule->GetScaledCapsuleHalfHeight() : 96.0f;
+					const bool bOverlapBlocked = WaveSafeWorld->OverlapBlockingTestByChannel(WaveEnemy->GetActorLocation(),
+						FQuat::Identity, ECC_Visibility, FCollisionShape::MakeCapsule(EnemyRadius, EnemyHalfHeight), SafeParams);
+					FHitResult PathHit;
+					const bool bPathBlocked = WaveSafeWorld->LineTraceSingleByChannel(PathHit,
+						WaveSafeMarine->GetActorLocation() + FVector(0.0f, 0.0f, 35.0f),
+						WaveEnemy->GetActorLocation() + FVector(0.0f, 0.0f, 35.0f), ECC_Visibility, SafeParams);
+					bool bPawnTooClose = false;
+					for (const ASRMarineCharacter* OtherMarine : { WaveSafeMarine, WaveSafeDummy })
+					{
+						if (OtherMarine && FVector::Dist2D(OtherMarine->GetActorLocation(), WaveEnemy->GetActorLocation())
+							< EnemyRadius + OtherMarine->GetSimpleCollisionRadius() + 25.0f)
+						{
+							bPawnTooClose = true;
+						}
+					}
+					bool bEnemyTooClose = false;
+					for (const ASREnemyCharacter* OtherEnemy : WaveSafeEnemies)
+					{
+						if (OtherEnemy != WaveEnemy && FVector::Dist2D(OtherEnemy->GetActorLocation(), WaveEnemy->GetActorLocation()) < 130.0f)
+						{
+							bEnemyTooClose = true;
+						}
+					}
+					if (bOverlapBlocked) { ++WaveOverlapBlocked; }
+					if (bPathBlocked) { ++WavePathBlocked; }
+					if (bPawnTooClose) { ++WaveNearPawn; }
+					if (bEnemyTooClose) { ++WaveNearEnemy; }
+					if (!bOverlapBlocked && !bPathBlocked && !bPawnTooClose && !bEnemyTooClose)
+					{
+						++WaveSafeOkCount;
+					}
+				}
+				Check(bWaveSafeStarted && WaveSafeCover && WaveSafeDummy && WaveSafeTotal == 5
+					&& WaveSafeOkCount == WaveSafeTotal,
+					TEXT("normal wave spawns use the safe-spot check and avoid cover, players and each other"),
+					FString::Printf(TEXT("started=%d cover=%s dummy=%s enemies=%d safe=%d (overlap %d, blocked path %d, near pawn %d, near enemy %d)"),
+						bWaveSafeStarted ? 1 : 0, WaveSafeCover ? TEXT("yes") : TEXT("no"),
+						WaveSafeDummy ? TEXT("yes") : TEXT("no"), WaveSafeTotal, WaveSafeOkCount,
+						WaveOverlapBlocked, WavePathBlocked, WaveNearPawn, WaveNearEnemy));
+				WaveSafeGameMode->SetPlayerCountOverrideForTest(0);
+				if (WaveSafeDummy) { WaveSafeDummy->Destroy(); }
+				if (WaveSafeCover) { WaveSafeCover->Destroy(); }
+			}
+			else
+			{
+				Check(false, TEXT("normal wave spawns use the safe-spot check and avoid cover, players and each other"),
+					FString::Printf(TEXT("spawner=%s gameMode=%s marine=%s"), WaveSafeEncounter ? TEXT("yes") : TEXT("no"),
+						WaveSafeGameMode ? TEXT("yes") : TEXT("no"), WaveSafeMarine ? TEXT("yes") : TEXT("no")));
+			}
+			if (WaveSafeWorld)
+			{
+				TArray<ASREnemyCharacter*> WaveSafeToDestroy;
+				for (TActorIterator<ASREnemyCharacter> It(WaveSafeWorld); It; ++It)
+				{
+					if (IsValid(*It) && !WaveSafePreexisting.Contains(*It))
+					{
+						WaveSafeToDestroy.Add(*It);
+					}
+				}
+				for (ASREnemyCharacter* Owned : WaveSafeToDestroy)
+				{
+					Owned->Destroy();
+				}
+			}
+			if (WaveSafeEncounter) { WaveSafeEncounter->Destroy(); }
 		}
 
 
@@ -1178,6 +1905,128 @@ void ASRUtilitySelfTest::RunChecks()
 			FString::Printf(TEXT("action=%s target=%s score=%.3f"), *HearingSelection.ActionId.ToString(),
 				*HearingSelection.TargetId.ToString(), HearingSelection.Score));
 		HearingEnemy = Enemy;
+	}
+
+	// Saved Marine profile (M5): one versioned record for unlocks, loadout, XP, rank,
+	// skill points, and currency. Every change saves at once, and startup loads it.
+	{
+		FSRMarineProfileStore& ProfileStore = FSRMarineProfileStore::Get();
+		ProfileStore.ResetForTest(true);
+		const bool bUnlockA = ProfileStore.GrantUnlock(TEXT("Profile_UnlockA"));
+		const bool bUnlockB = ProfileStore.GrantUnlock(TEXT("Profile_UnlockB"));
+		const bool bDuplicateUnlock = ProfileStore.GrantUnlock(TEXT("Profile_UnlockA"));
+		const bool bLoadoutChanged = ProfileStore.SetLoadout(2, TEXT("Heavy"), TEXT("Profile_Palette"), TEXT("breach_shotgun"));
+		const bool bExperienceChanged = ProfileStore.AddExperience(350);
+		const bool bCurrencyChanged = ProfileStore.AddCurrency(120);
+		TArray<FString> FileLines;
+		const bool bSavedBeforeReload = FPaths::FileExists(ProfileStore.GetSavePath())
+			&& FFileHelper::LoadFileToStringArray(FileLines, *ProfileStore.GetSavePath()) && FileLines.Contains(TEXT("Unlock=Profile_UnlockA"));
+		ProfileStore.ReloadForTest();
+		const FSRMarineProfile& Loaded = ProfileStore.GetProfile();
+		const bool bRoundTripOk = bUnlockA && bUnlockB && !bDuplicateUnlock && bLoadoutChanged
+			&& bExperienceChanged && bCurrencyChanged && bSavedBeforeReload
+			&& Loaded.Version == FSRMarineProfile::CurrentVersion && Loaded.IsValid()
+			&& Loaded.Unlocks.Num() == 2 && Loaded.Unlocks.Contains(TEXT("Profile_UnlockA"))
+			&& Loaded.Unlocks.Contains(TEXT("Profile_UnlockB"))
+			&& Loaded.LoadoutPreset == 2 && Loaded.OutfitId == FName(TEXT("Heavy"))
+			&& Loaded.PaletteId == FName(TEXT("Profile_Palette"))
+			&& Loaded.WeaponId == FName(TEXT("breach_shotgun"))
+			&& Loaded.Experience == 350 && Loaded.Rank == 3 && Loaded.SkillPoints == 2
+			&& Loaded.Currency == 120;
+		Check(bRoundTripOk, TEXT("Marine profile saves on change and round-trips all fields"),
+			FString::Printf(TEXT("version=%d unlocks=%d loadout=%d outfit=%s palette=%s weapon=%s xp=%d rank=%d skill=%d currency=%d savedBeforeReload=%d"),
+				Loaded.Version, Loaded.Unlocks.Num(), Loaded.LoadoutPreset, *Loaded.OutfitId.ToString(),
+				*Loaded.PaletteId.ToString(), *Loaded.WeaponId.ToString(), Loaded.Experience, Loaded.Rank, Loaded.SkillPoints, Loaded.Currency,
+				bSavedBeforeReload ? 1 : 0));
+
+		ProfileStore.ResetForTest(true);
+		ProfileStore.ReloadForTest();
+		const FSRMarineProfile& Missing = ProfileStore.GetProfile();
+		const bool bMissingOk = Missing.Version == FSRMarineProfile::CurrentVersion && Missing.IsValid()
+			&& Missing.Unlocks.Num() == 0 && Missing.LoadoutPreset == 1
+			&& Missing.OutfitId.IsNone() && Missing.PaletteId.IsNone() && Missing.WeaponId.IsNone()
+			&& Missing.Experience == 0 && Missing.Rank == 1 && Missing.SkillPoints == 0 && Missing.Currency == 0;
+		Check(bMissingOk, TEXT("missing Marine profile file loads the default profile"),
+			FString::Printf(TEXT("exists=%d version=%d xp=%d rank=%d skill=%d currency=%d unlocks=%d"),
+				FPaths::FileExists(ProfileStore.GetSavePath()) ? 1 : 0, Missing.Version, Missing.Experience,
+				Missing.Rank, Missing.SkillPoints, Missing.Currency, Missing.Unlocks.Num()));
+
+		ProfileStore.ResetForTest(true);
+		FFileHelper::SaveStringToFile(TEXT("Version=99\nExperience=notanumber\nGarbage line\n"), *ProfileStore.GetSavePath());
+		ProfileStore.ReloadForTest();
+		const FSRMarineProfile& Corrupt = ProfileStore.GetProfile();
+		const bool bCorruptOk = Corrupt.Version == FSRMarineProfile::CurrentVersion && Corrupt.IsValid()
+			&& Corrupt.Unlocks.Num() == 0 && Corrupt.Experience == 0 && Corrupt.Rank == 1
+			&& Corrupt.SkillPoints == 0 && Corrupt.Currency == 0;
+		Check(bCorruptOk, TEXT("corrupt Marine profile file loads the default profile"),
+			FString::Printf(TEXT("version=%d xp=%d rank=%d skill=%d currency=%d unlocks=%d"),
+				Corrupt.Version, Corrupt.Experience, Corrupt.Rank, Corrupt.SkillPoints, Corrupt.Currency, Corrupt.Unlocks.Num()));
+		ProfileStore.ResetForTest(true);
+	}
+
+	// Pre-deploy loadout screen: server validation reuses the armor preset, palette unlock and
+	// weapon catalog systems, applies the choice and saves it in the Marine profile.
+	{
+		FSRMarineProfileStore& ProfileStore = FSRMarineProfileStore::Get();
+		ProfileStore.ResetForTest(true);
+		FActorSpawnParameters LoadoutSpawnParams;
+		LoadoutSpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ASRMarineCharacter* LoadoutMarine = GetWorld() ? GetWorld()->SpawnActor<ASRMarineCharacter>(
+			ASRMarineCharacter::StaticClass(), FVector(5000.0f, 5000.0f, 300.0f), FRotator::ZeroRotator, LoadoutSpawnParams) : nullptr;
+		const FName StarterPalette = USRCustomizationLibrary::GetStarterPaletteId();
+		FString Error;
+		const bool bValidAccepted = LoadoutMarine && LoadoutMarine->ValidateDeployLoadout(2, TEXT("marine_armor_heavy"), StarterPalette, TEXT("breach_shotgun"), Error);
+		const bool bRejectPreset = LoadoutMarine && !LoadoutMarine->ValidateDeployLoadout(99, TEXT("marine_armor_heavy"), StarterPalette, TEXT("breach_shotgun"), Error);
+		const bool bRejectOutfit = LoadoutMarine && !LoadoutMarine->ValidateDeployLoadout(0, TEXT("not_an_outfit"), StarterPalette, TEXT("breach_shotgun"), Error);
+		const bool bRejectPalette = LoadoutMarine && !LoadoutMarine->ValidateDeployLoadout(0, TEXT("marine_armor_light"), TEXT("AzureVanguard"), TEXT("breach_shotgun"), Error);
+		const bool bRejectWeapon = LoadoutMarine && !LoadoutMarine->ValidateDeployLoadout(0, TEXT("marine_armor_light"), StarterPalette, TEXT("not_a_weapon"), Error);
+		Check(LoadoutMarine && bValidAccepted && bRejectPreset && bRejectOutfit && bRejectPalette && bRejectWeapon,
+			TEXT("server validates deploy loadout preset, outfit, palette unlock and weapon"),
+			FString::Printf(TEXT("valid=%d rejectPreset=%d rejectOutfit=%d rejectPalette=%d rejectWeapon=%d starter=%s"),
+				bValidAccepted ? 1 : 0, bRejectPreset ? 1 : 0, bRejectOutfit ? 1 : 0, bRejectPalette ? 1 : 0, bRejectWeapon ? 1 : 0,
+				*StarterPalette.ToString()));
+
+		const bool bApplied = LoadoutMarine && LoadoutMarine->ApplyDeployLoadout(2, TEXT("marine_armor_heavy"), StarterPalette, TEXT("breach_shotgun"));
+		const ASRWeaponBase* AppliedWeapon = LoadoutMarine ? LoadoutMarine->GetEquippedWeapon() : nullptr;
+		const bool bStateApplied = bApplied && LoadoutMarine->GetArmorTier() == ESRArmorTier::Heavy
+			&& LoadoutMarine->GetLoadoutOutfitId() == FName(TEXT("marine_armor_heavy"))
+			&& LoadoutMarine->GetLoadoutPaletteId() == StarterPalette
+			&& AppliedWeapon && AppliedWeapon->IsCatalogWeapon()
+			&& AppliedWeapon->GetCatalogWeaponId() == FName(TEXT("breach_shotgun"));
+		ProfileStore.ReloadForTest();
+		const FSRMarineProfile& SavedLoadout = ProfileStore.GetProfile();
+		const bool bChoiceSaved = SavedLoadout.LoadoutPreset == 2
+			&& SavedLoadout.OutfitId == FName(TEXT("marine_armor_heavy"))
+			&& SavedLoadout.PaletteId == StarterPalette
+			&& SavedLoadout.WeaponId == FName(TEXT("breach_shotgun"));
+		Check(bStateApplied && bChoiceSaved, TEXT("deploy loadout applies armor, outfit, palette and weapon and saves the choice"),
+			FString::Printf(TEXT("applied=%d armor=%d outfit=%s palette=%s weapon=%s savedPreset=%d savedWeapon=%s"),
+				bApplied ? 1 : 0, LoadoutMarine ? static_cast<int32>(LoadoutMarine->GetArmorTier()) : -1,
+				LoadoutMarine ? *LoadoutMarine->GetLoadoutOutfitId().ToString() : TEXT("none"),
+				LoadoutMarine ? *LoadoutMarine->GetLoadoutPaletteId().ToString() : TEXT("none"),
+				AppliedWeapon ? *AppliedWeapon->GetCatalogWeaponId().ToString() : TEXT("none"),
+				SavedLoadout.LoadoutPreset, *SavedLoadout.WeaponId.ToString()));
+
+		const bool bRejected = LoadoutMarine && !LoadoutMarine->ApplyDeployLoadout(0, TEXT("marine_armor_light"), TEXT("AzureVanguard"), TEXT("viper_compact"));
+		ProfileStore.ReloadForTest();
+		const FSRMarineProfile& AfterReject = ProfileStore.GetProfile();
+		const ASRWeaponBase* AfterRejectWeapon = LoadoutMarine ? LoadoutMarine->GetEquippedWeapon() : nullptr;
+		const bool bUnchanged = bRejected && LoadoutMarine->GetArmorTier() == ESRArmorTier::Heavy
+			&& LoadoutMarine->GetLoadoutPaletteId() == StarterPalette
+			&& AfterRejectWeapon && AfterRejectWeapon->GetCatalogWeaponId() == FName(TEXT("breach_shotgun"))
+			&& AfterReject.LoadoutPreset == 2 && AfterReject.WeaponId == FName(TEXT("breach_shotgun"));
+		Check(bUnchanged, TEXT("rejected deploy loadout leaves Marine state and saved profile unchanged"),
+			FString::Printf(TEXT("rejected=%d armor=%d palette=%s weapon=%s savedPreset=%d"),
+				bRejected ? 1 : 0, LoadoutMarine ? static_cast<int32>(LoadoutMarine->GetArmorTier()) : -1,
+				LoadoutMarine ? *LoadoutMarine->GetLoadoutPaletteId().ToString() : TEXT("none"),
+				AfterRejectWeapon ? *AfterRejectWeapon->GetCatalogWeaponId().ToString() : TEXT("none"),
+				AfterReject.LoadoutPreset));
+
+		if (LoadoutMarine)
+		{
+			LoadoutMarine->Destroy();
+		}
+		ProfileStore.ResetForTest(true);
 	}
 }
 

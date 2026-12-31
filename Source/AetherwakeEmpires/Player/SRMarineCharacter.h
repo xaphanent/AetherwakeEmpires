@@ -192,6 +192,14 @@ public:
 	/** Authority: equip a catalog weapon by ID, keeping its saved six-slot build. */
 	bool EquipWeaponById(FName WeaponId);
 
+	/** Server check for a pre-deploy loadout: preset, outfit, palette unlock and weapon ownership. */
+	UFUNCTION(BlueprintCallable, Category = "Loadout")
+	bool ValidateDeployLoadout(int32 PresetIndex, FName OutfitId, FName PaletteId, FName WeaponId, FString& OutError) const;
+
+	/** Server: validate, apply through the armor, palette and weapon systems, and save the choice. */
+	UFUNCTION(BlueprintCallable, Category = "Loadout")
+	bool ApplyDeployLoadout(int32 PresetIndex, FName OutfitId, FName PaletteId, FName WeaponId);
+
 	/** Authority: cycle to the next (+1) or previous (-1) owned catalog weapon. */
 	bool CycleCatalogWeapon(int32 Direction);
 
@@ -484,6 +492,10 @@ public:
 	UFUNCTION(Server, Reliable)
 	void Server_SetLoadoutOutfit(FName OutfitId);
 
+	/** Owner request: the server validates the pre-deploy loadout, applies it and saves it. */
+	UFUNCTION(Server, Reliable)
+	void Server_RequestDeployLoadout(int32 PresetIndex, FName OutfitId, FName PaletteId, FName WeaponId);
+
 	UFUNCTION(Server, Reliable)
 	void Server_SetFlashlight(bool bNewOn);
 
@@ -536,6 +548,13 @@ protected:
 	void Input_StartAlienEncounter(const FInputActionValue& Value);
 	/** Advances the enemy difficulty mode through Easy, Medium, Hard and Nightmare. */
 	void Input_CycleDifficulty(const FInputActionValue& Value);
+	/** Pre-deploy loadout screen keys: H open/close, J preset, L palette, N outfit, M weapon, P confirm. */
+	void Input_ToggleLoadoutScreen(const FInputActionValue& Value);
+	void Input_LoadoutNextPreset(const FInputActionValue& Value);
+	void Input_LoadoutNextPalette(const FInputActionValue& Value);
+	void Input_LoadoutNextOutfit(const FInputActionValue& Value);
+	void Input_LoadoutNextWeapon(const FInputActionValue& Value);
+	void Input_LoadoutConfirm(const FInputActionValue& Value);
 	/** Server helper: starts the encounter through the game mode. */
 	void StartAlienEncounterOnServer();
 
@@ -820,6 +839,24 @@ protected:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> IA_StartAlienEncounter = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_LoadoutToggle = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_LoadoutPreset = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_LoadoutPalette = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_LoadoutOutfit = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_LoadoutWeapon = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_LoadoutConfirm = nullptr;
 
 	// --------------------------------------------------------------- internals
 	bool bInputMappingReady = false;

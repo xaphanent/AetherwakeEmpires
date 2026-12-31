@@ -1,8 +1,9 @@
-# Two-player join and leave co-op scaling check on L_CoverTest. The host starts alone,
-# spawns one Trooper and records solo health and damage. When the client joins, the host
-# checks that health and damage rise to 2-player values and keep the health fraction; the
-# client checks the replicated 2-player health, acknowledges it, then leaves. The host
-# then checks that health and damage return to solo values.
+# Two-player join and leave co-op scaling check on L_CoverTest. One host runs three
+# clients through the same boss fight, one after another. The host starts alone, spawns
+# one Trooper and a live boss wave, then each client joins, checks the replicated 2-player
+# health, boss phase, enemy count and dead enemies, acknowledges, and leaves. The host
+# checks that health and damage rise to 2-player values and return to solo values each time,
+# and checks that a reconnecting client keeps the boss, enemy count, health and dead escort.
 # -Windowed runs both game processes in a real 1280x720 window; without it both run with -nullrhi.
 param(
     [int]$ClientStartDelayMs = 9000,
@@ -16,9 +17,10 @@ $HostLog = Join-Path $Logs "NetCoopScaleHost.log"
 $ClientLog = Join-Path $Logs "NetCoopScaleClient.log"
 $HostReport = Join-Path $ProjectRoot "Saved\NetCoopScaleHostReport.txt"
 $ClientReport = Join-Path $ProjectRoot "Saved\NetCoopScaleClientReport.txt"
+$ClientCopies = @(1..3 | ForEach-Object { Join-Path $ProjectRoot "Saved\NetCoopScaleClient${_}Report.txt" })
 
 New-Item -ItemType Directory -Force -Path $Logs | Out-Null
-foreach ($Path in @($HostLog, $ClientLog, $HostReport, $ClientReport)) {
+foreach ($Path in @($HostLog, $ClientLog, $HostReport, $ClientReport) + $ClientCopies) {
     Remove-Item $Path -ErrorAction SilentlyContinue
 }
 
@@ -34,19 +36,37 @@ $ClientArgs = @(
 
 $HostProc = Start-Process -FilePath $Cmd -PassThru -ArgumentList $HostArgs
 Start-Sleep -Milliseconds $ClientStartDelayMs
-$ClientProc = Start-Process -FilePath $Cmd -PassThru -ArgumentList $ClientArgs
+$ClientProcs = @()
+for ($Index = 1; $Index -le 3; $Index++) {
+    Remove-Item $ClientReport -ErrorAction SilentlyContinue
+    $ClientProc = Start-Process -FilePath $Cmd -PassThru -ArgumentList $ClientArgs
+    $ClientProcs += $ClientProc
+    $ClientDeadline = (Get-Date).AddSeconds(70)
+    while ((Get-Date) -lt $ClientDeadline) {
+        Start-Sleep -Milliseconds 500
+        if ($ClientProc.HasExited -and (Test-Path $ClientReport)) { break }
+        if ($HostProc.HasExited) { break }
+    }
+    if (-not $ClientProc.HasExited) {
+        try { Stop-Process -Id $ClientProc.Id -Force -ErrorAction SilentlyContinue } catch {}
+    }
+    if (Test-Path $ClientReport) {
+        Copy-Item -Path $ClientReport -Destination $ClientCopies[$Index - 1] -Force
+    }
+    Start-Sleep -Milliseconds 2000
+}
 
-$Deadline = (Get-Date).AddSeconds(130)
+$Deadline = (Get-Date).AddSeconds(160)
 while ((Get-Date) -lt $Deadline) {
     Start-Sleep -Milliseconds 500
-    if ((Test-Path $HostReport) -and (Test-Path $ClientReport)) {
+    if (Test-Path $HostReport) {
         break
     }
-    if ($HostProc.HasExited -and $ClientProc.HasExited) {
+    if ($HostProc.HasExited) {
         break
     }
 }
-foreach ($Process in @($HostProc, $ClientProc)) {
+foreach ($Process in @($HostProc) + $ClientProcs) {
     if (-not $Process.HasExited) {
         try { Stop-Process -Id $Process.Id -Force -ErrorAction SilentlyContinue } catch {}
     }
@@ -55,11 +75,16 @@ foreach ($Process in @($HostProc, $ClientProc)) {
 Write-Host ""
 Write-Host "===== host report ====="
 if (Test-Path $HostReport) { Get-Content $HostReport } else { Write-Host "no host report" }
-Write-Host "===== client report ====="
-if (Test-Path $ClientReport) { Get-Content $ClientReport } else { Write-Host "no client report" }
+for ($Index = 1; $Index -le 3; $Index++) {
+    Write-Host "===== client $Index report ====="
+    if (Test-Path $ClientCopies[$Index - 1]) { Get-Content $ClientCopies[$Index - 1] } else { Write-Host "no client $Index report" }
+}
 Write-Host ""
 
-if (-not (Test-Path $HostReport) -or -not (Test-Path $ClientReport)) { exit 1 }
+if (-not (Test-Path $HostReport)) { exit 1 }
 if ((Get-Content $HostReport -Raw) -notmatch "RESULT: PASS") { exit 1 }
-if ((Get-Content $ClientReport -Raw) -notmatch "RESULT: PASS") { exit 1 }
+foreach ($Copy in $ClientCopies) {
+    if (-not (Test-Path $Copy)) { exit 1 }
+    if ((Get-Content $Copy -Raw) -notmatch "RESULT: PASS") { exit 1 }
+}
 exit 0

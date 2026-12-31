@@ -165,6 +165,25 @@ ASREnemyCharacter* ASRAlienWaveSpawner::FindEncounterBoss() const
 	return nullptr;
 }
 
+bool ASRAlienWaveSpawner::HasLivingMarines() const
+{
+	if (bNoLivingMarinesForTest)
+	{
+		return false;
+	}
+	if (const UWorld* World = GetWorld())
+	{
+		for (TActorIterator<ASRMarineCharacter> It(World); It; ++It)
+		{
+			if (IsValid(*It) && It->IsAlive())
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 int32 ASRAlienWaveSpawner::CountEncounterEnemies() const
 {
 	int32 Count = 0;
@@ -213,12 +232,23 @@ bool ASRAlienWaveSpawner::StartEncounter(ASRMarineCharacter* Starter)
 void ASRAlienWaveSpawner::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	if (!HasAuthority() || EncounterState == ESRAlienEncounterState::Inactive || EncounterState == ESRAlienEncounterState::Cleared)
+	if (!HasAuthority() || EncounterState == ESRAlienEncounterState::Inactive
+		|| EncounterState == ESRAlienEncounterState::Cleared || EncounterState == ESRAlienEncounterState::Defeated)
 	{
 		return;
 	}
 	const UWorld* World = GetWorld();
 	const float Now = World ? World->GetTimeSeconds() : 0.0f;
+	if (!HasLivingMarines())
+	{
+		EncounterState = ESRAlienEncounterState::Defeated;
+		RemainingEnemies = 0;
+		BossHealthFraction = 0.0f;
+		ForceNetUpdate();
+		UE_LOG(LogAetherwakeEmpires, Log,
+			TEXT("[AlienEncounter] encounter defeated in wave %d: all Marines are down."), CurrentWaveIndex + 1);
+		return;
+	}
 	if (EncounterState == ESRAlienEncounterState::InWave)
 	{
 		RefreshWaveStatus(Now);
@@ -266,7 +296,7 @@ void ASRAlienWaveSpawner::RefreshWaveStatus(float Now)
 		EncounterState = ESRAlienEncounterState::WaitingForWave;
 		NextWaveTime = Now + FMath::Max(0.0f, InterWaveDelay);
 		ForceNetUpdate();
-		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[AlienEncounter] wave %d cleared; wave %d starts in %.1f s."),
+		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[AlienEncounter] wave %d cleared; wave %d starts in %.1f s."),
 			CompletedWave + 1, CurrentWaveIndex + 1, FMath::Max(0.0f, InterWaveDelay));
 	}
 	else
@@ -275,7 +305,14 @@ void ASRAlienWaveSpawner::RefreshWaveStatus(float Now)
 		RemainingEnemies = 0;
 		BossHealthFraction = 0.0f;
 		ForceNetUpdate();
-		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[AlienEncounter] encounter cleared after %d waves."), Waves.Num());
+		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[AlienEncounter] encounter cleared after %d waves."), Waves.Num());
+		if (UWorld* AuthWorld = GetWorld())
+		{
+			if (ASRGameMode* GameMode = Cast<ASRGameMode>(AuthWorld->GetAuthGameMode()))
+			{
+				GameMode->NotifyAlienEncounterCleared(this);
+			}
+		}
 	}
 }
 
@@ -292,7 +329,7 @@ void ASRAlienWaveSpawner::BeginWave(int32 WaveIndex)
 	{
 		EncounterState = ESRAlienEncounterState::WaitingForWave;
 		NextWaveTime = World->GetTimeSeconds() + 1.0f;
-		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[AlienEncounter] wave %d waits for a living Marine and the game mode."), WaveIndex + 1);
+		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[AlienEncounter] wave %d waits for a living Marine and the game mode."), WaveIndex + 1);
 		return;
 	}
 
@@ -347,7 +384,7 @@ void ASRAlienWaveSpawner::BeginWave(int32 WaveIndex)
 	{
 		EncounterState = ESRAlienEncounterState::WaitingForWave;
 		NextWaveTime = World->GetTimeSeconds() + 1.0f;
-		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[AlienEncounter] wave %d could not spawn; retrying."), WaveIndex + 1);
+		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[AlienEncounter] wave %d could not spawn; retrying."), WaveIndex + 1);
 		return;
 	}
 
@@ -355,7 +392,7 @@ void ASRAlienWaveSpawner::BeginWave(int32 WaveIndex)
 	RemainingEnemies = Spawned;
 	BossHealthFraction = Wave.bBossWave ? 1.0f : 0.0f;
 	ForceNetUpdate();
-	UE_LOG(LogAetherwakeEmpires, Warning,
+	UE_LOG(LogAetherwakeEmpires, Log,
 		TEXT("[AlienEncounter] wave %d/%d (%s) spawned %d enemies (%d boss, %d scaled base) for %d player(s)."),
 		WaveIndex + 1, Waves.Num(), *Wave.WaveName, Spawned, BossCount, DesiredCount, GetScalingPlayerCount());
 }

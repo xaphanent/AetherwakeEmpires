@@ -1,4 +1,7 @@
 #include "Game/SRHUD.h"
+#include "Game/SRPlayerController.h"
+#include "Loadout/SRCustomizationRuntime.h"
+#include "Loadout/SRLoadoutDataAsset.h"
 
 #include "AI/SRAlienWaveSpawner.h"
 #include "AI/SRDifficulty.h"
@@ -91,6 +94,11 @@ void ASRHUD::DrawHUD()
 	DrawStationInteraction(Marine, Width, Height);
 	DrawEncounterStatus(Width, Height);
 	DrawShockwaveWarning(Width, Height);
+
+	if (const ASRPlayerController* PC = Cast<ASRPlayerController>(Marine->GetController()))
+	{
+		DrawLoadoutScreen(PC, Marine, Width, Height);
+	}
 
 	if (Marine->IsFlashBlinded())
 	{
@@ -503,6 +511,80 @@ void ASRHUD::DrawBenchPanel(const ASRMarineCharacter* Marine, float ScreenWidth,
 	Y += 26.0f;
 
 	if (Marine->GetStationNoticeRemaining() > 0.0f)
+	{
+		DrawLabel(Marine->GetStationNotice(), X, Y, FLinearColor(1.0f, 0.86f, 0.48f), 0.95f);
+	}
+}
+
+void ASRHUD::DrawLoadoutScreen(const ASRPlayerController* PC, const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight)
+{
+	if (!PC || !PC->IsLoadoutScreenOpen())
+	{
+		return;
+	}
+	const float PanelW = 760.0f;
+	const float PanelH = 360.0f;
+	const float PanelX = (ScreenWidth - PanelW) * 0.5f;
+	const float PanelY = FMath::Max(40.0f, (ScreenHeight - PanelH) * 0.5f - 40.0f);
+	DrawRect(FLinearColor(0.02f, 0.03f, 0.05f, 0.92f), PanelX, PanelY, PanelW, PanelH);
+	DrawRect(FLinearColor(0.35f, 0.72f, 0.95f, 0.95f), PanelX, PanelY, PanelW, 3.0f);
+
+	const FLinearColor White(0.90f, 0.94f, 0.98f);
+	const FLinearColor Cyan(0.55f, 0.86f, 1.0f);
+	const FLinearColor Gold(1.0f, 0.80f, 0.32f);
+	const FLinearColor Dim(0.66f, 0.72f, 0.78f);
+	float X = PanelX + 24.0f;
+	float Y = PanelY + 16.0f;
+
+	const int32 PresetCount = USRTunables::GetPresetCount();
+	const int32 PresetIndex = FMath::Clamp(PC->GetPendingLoadoutPreset(), 0, FMath::Max(0, PresetCount - 1));
+	const FSRLoadoutPreset Preset = USRTunables::GetPreset(PresetIndex);
+	const FName OutfitId = PC->GetPendingLoadoutOutfit();
+	const FName PaletteId = PC->GetPendingLoadoutPalette();
+	const FName WeaponId = PC->GetPendingLoadoutWeapon();
+
+	DrawLabel(TEXT("PRE-DEPLOY LOADOUT"), X, Y, Cyan, 1.55f);
+	DrawLabel(TEXT("[P] CONFIRM DEPLOY   [H] CLOSE"), PanelX + 470.0f, Y + 6.0f, Gold, 1.0f);
+	Y += 40.0f;
+
+	DrawLabel(FString::Printf(TEXT("ARMOR  [J]  %s (%d/%d)"), *Preset.DisplayName, PresetIndex + 1, PresetCount),
+		X, Y, White, 1.15f);
+	Y += 24.0f;
+	DrawLabel(FString::Printf(TEXT("   SPEED %.2f   RESIST %.0f%%   GRENADES %d   VAULT %.2f"),
+		Preset.SpeedScale, Preset.DamageResistance * 100.0f, Preset.GrenadeCount, Preset.VaultHeightScale),
+		X, Y, Dim, 0.95f);
+	Y += 30.0f;
+
+	FString OutfitName = OutfitId.ToString();
+	if (const FSRCustomizationOutfit* Outfit = USRCustomizationLibrary::FindOutfit(OutfitId))
+	{
+		OutfitName = Outfit->DisplayName;
+	}
+	DrawLabel(FString::Printf(TEXT("OUTFIT [N]  %s (%s)"), *OutfitName, *OutfitId.ToString()), X, Y, White, 1.05f);
+	Y += 24.0f;
+
+	FString PaletteName = PaletteId.ToString();
+	if (const FSRCustomizationPalette* Palette = USRCustomizationLibrary::FindPalette(PaletteId))
+	{
+		PaletteName = Palette->DisplayName;
+	}
+	DrawLabel(FString::Printf(TEXT("PALETTE [L] %s (%s)"), *PaletteName, *PaletteId.ToString()), X, Y, White, 1.05f);
+	Y += 24.0f;
+
+	FString WeaponName = WeaponId.ToString();
+	if (const FSRWeaponDefinition* Definition = SRWeaponCatalog::FindWeapon(WeaponId))
+	{
+		WeaponName = Definition->DisplayName;
+	}
+	DrawLabel(FString::Printf(TEXT("WEAPON [M]  %s (%s)"), *WeaponName, *WeaponId.ToString()), X, Y, White, 1.05f);
+	Y += 28.0f;
+
+	DrawRect(FLinearColor(0.45f, 0.50f, 0.56f, 0.7f), X, Y, PanelW - 48.0f, 1.0f);
+	Y += 12.0f;
+	DrawLabel(TEXT("Armor changes speed, vault and grenades. Palettes follow unlocks. Weapons follow owned catalog guns."),
+		X, Y, Dim, 0.92f);
+	Y += 22.0f;
+	if (Marine && Marine->GetStationNoticeRemaining() > 0.0f)
 	{
 		DrawLabel(Marine->GetStationNotice(), X, Y, FLinearColor(1.0f, 0.86f, 0.48f), 0.95f);
 	}

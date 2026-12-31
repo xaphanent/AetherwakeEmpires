@@ -6,6 +6,7 @@
 #include "SRHUD.generated.h"
 
 class ASRMarineCharacter;
+class ASRPlayerController;
 
 /** Blockout HUD: crosshair, ammo, health, cover state, active reload bar. No assets needed. */
 UCLASS()
@@ -32,6 +33,7 @@ protected:
 	void DrawEncounterStatus(float ScreenWidth, float ScreenHeight);
 	void DrawShockwaveWarning(float ScreenWidth, float ScreenHeight);
 	void DrawBenchPanel(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight);
+	void DrawLoadoutScreen(const ASRPlayerController* PC, const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight);
 	void DrawBar(float X, float Y, float Width, float Height, float Fraction, const FLinearColor& FillColour);
 	void DrawLabel(const FString& Text, float X, float Y, const FLinearColor& Colour, float Scale);
 

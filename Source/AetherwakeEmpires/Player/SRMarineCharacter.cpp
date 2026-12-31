@@ -41,6 +41,7 @@
 #include "Misc/CommandLine.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/SRHeavyStepCameraShake.h"
+#include "Player/SRMarineProfile.h"
 #include "Player/SRMarineMovementComponent.h"
 #include "SRTunables.h"
 #include "AetherwakeEmpires.h"
@@ -981,6 +982,120 @@ void ASRMarineCharacter::Server_SetLoadoutOutfit_Implementation(FName OutfitId)
 	ApplyLoadoutOutfit(OutfitId);
 }
 
+bool ASRMarineCharacter::ValidateDeployLoadout(int32 PresetIndex, FName OutfitId, FName PaletteId, FName WeaponId, FString& OutError) const
+{
+	if (!IsAlive())
+	{
+		OutError = TEXT("Marine is not alive.");
+		return false;
+	}
+	const int32 PresetCount = USRTunables::GetPresetCount();
+	if (PresetIndex < 0 || PresetIndex >= PresetCount)
+	{
+		OutError = FString::Printf(TEXT("Preset index %d is out of range."), PresetIndex);
+		return false;
+	}
+	const FSRLoadoutPreset& Preset = USRTunables::GetPreset(PresetIndex);
+
+	const FName EffectiveOutfit = OutfitId.IsNone()
+		? (Preset.OutfitId.IsNone() ? USRLoadoutDataAsset::GetOutfitId(Preset.ArmorTier) : Preset.OutfitId)
+		: OutfitId;
+	if (!USRCustomizationLibrary::FindOutfit(EffectiveOutfit))
+	{
+		OutError = FString::Printf(TEXT("Outfit %s is not in the customization manifest."), *EffectiveOutfit.ToString());
+		return false;
+	}
+
+	const FName EffectivePalette = PaletteId.IsNone()
+		? (Preset.PaletteId.IsNone() ? USRCustomizationLibrary::GetStarterPaletteId() : Preset.PaletteId)
+		: PaletteId;
+	if (!USRCustomizationLibrary::FindPalette(EffectivePalette))
+	{
+		OutError = FString::Printf(TEXT("Palette %s is not in the customization manifest."), *EffectivePalette.ToString());
+		return false;
+	}
+	const ASRPlayerState* MarinePlayerState = GetPlayerState<ASRPlayerState>();
+	const bool bPaletteUnlocked = MarinePlayerState
+		? MarinePlayerState->IsPaletteUnlocked(EffectivePalette)
+		: USRCustomizationLibrary::IsPaletteUnlocked(FSRCustomizationProfile(), EffectivePalette);
+	if (!bPaletteUnlocked)
+	{
+		OutError = FString::Printf(TEXT("Palette %s is locked for this player."), *EffectivePalette.ToString());
+		return false;
+	}
+
+	if (!WeaponId.IsNone())
+	{
+		if (!SRWeaponCatalog::FindWeapon(WeaponId))
+		{
+			OutError = FString::Printf(TEXT("Weapon %s is not in the weapon catalog."), *WeaponId.ToString());
+			return false;
+		}
+		if (WeaponInventory && !WeaponInventory->OwnsWeapon(WeaponId))
+		{
+			OutError = FString::Printf(TEXT("Weapon %s is not owned by this Marine."), *WeaponId.ToString());
+			return false;
+		}
+	}
+	return true;
+}
+
+bool ASRMarineCharacter::ApplyDeployLoadout(int32 PresetIndex, FName OutfitId, FName PaletteId, FName WeaponId)
+{
+	if (!HasAuthority())
+	{
+		return false;
+	}
+	FString Error;
+	if (!ValidateDeployLoadout(PresetIndex, OutfitId, PaletteId, WeaponId, Error))
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Deploy loadout rejected for %s: %s"), *GetName(), *Error);
+		return false;
+	}
+
+	const FSRLoadoutPreset& Preset = USRTunables::GetPreset(PresetIndex);
+	ApplyLoadout(Preset);
+
+	const FName EffectiveOutfit = OutfitId.IsNone() ? LoadoutOutfitId : OutfitId;
+	if (!EffectiveOutfit.IsNone())
+	{
+		ApplyLoadoutOutfit(EffectiveOutfit);
+	}
+	if (!PaletteId.IsNone())
+	{
+		ApplyLoadoutPalette(PaletteId);
+	}
+
+	FName SavedWeapon = WeaponId;
+	if (!WeaponId.IsNone())
+	{
+		if (!EquipWeaponById(WeaponId))
+		{
+			UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Deploy loadout could not equip weapon %s for %s."), *WeaponId.ToString(), *GetName());
+			return false;
+		}
+	}
+	else if (const ASRWeaponBase* CurrentWeapon = GetEquippedWeapon())
+	{
+		if (CurrentWeapon->IsCatalogWeapon())
+		{
+			SavedWeapon = CurrentWeapon->GetCatalogWeaponId();
+		}
+	}
+
+	FSRMarineProfileStore::Get().SetLoadout(PresetIndex, LoadoutOutfitId, LoadoutPaletteId, SavedWeapon);
+	SetStationNotice(FString::Printf(TEXT("LOADOUT CONFIRMED: %s  %s  %s"), *Preset.DisplayName,
+		*LoadoutPaletteId.ToString(), *SavedWeapon.ToString()), 4.0f);
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("Deploy loadout applied for %s: preset %d (%s), outfit %s, palette %s, weapon %s"),
+		*GetName(), PresetIndex, *Preset.DisplayName, *LoadoutOutfitId.ToString(), *LoadoutPaletteId.ToString(), *SavedWeapon.ToString());
+	return true;
+}
+
+void ASRMarineCharacter::Server_RequestDeployLoadout_Implementation(int32 PresetIndex, FName OutfitId, FName PaletteId, FName WeaponId)
+{
+	ApplyDeployLoadout(PresetIndex, OutfitId, PaletteId, WeaponId);
+}
+
 bool ASRMarineCharacter::ApplyCustomizationToMesh()
 {
 	if (LoadoutOutfitId.IsNone() || !USRCustomizationLibrary::FindOutfit(LoadoutOutfitId))
@@ -1146,6 +1261,12 @@ void ASRMarineCharacter::EnsureInputAssets()
 	IA_SpawnEnemy = MakeButton(TEXT("IA_SpawnEnemy"));
 	IA_CycleDifficulty = MakeButton(TEXT("IA_CycleDifficulty"));
 	IA_StartAlienEncounter = MakeButton(TEXT("IA_StartAlienEncounter"));
+	IA_LoadoutToggle = MakeButton(TEXT("IA_LoadoutToggle"));
+	IA_LoadoutPreset = MakeButton(TEXT("IA_LoadoutPreset"));
+	IA_LoadoutPalette = MakeButton(TEXT("IA_LoadoutPalette"));
+	IA_LoadoutOutfit = MakeButton(TEXT("IA_LoadoutOutfit"));
+	IA_LoadoutWeapon = MakeButton(TEXT("IA_LoadoutWeapon"));
+	IA_LoadoutConfirm = MakeButton(TEXT("IA_LoadoutConfirm"));
 
 	BuildMappingContext();
 }
@@ -1211,6 +1332,12 @@ void ASRMarineCharacter::BuildMappingContext()
 	AddKey(IA_SpawnEnemy, EKeys::T, false, false);
 	AddKey(IA_CycleDifficulty, EKeys::Y, false, false);
 	AddKey(IA_StartAlienEncounter, EKeys::K, false, false);
+	AddKey(IA_LoadoutToggle, EKeys::H, false, false);
+	AddKey(IA_LoadoutPreset, EKeys::J, false, false);
+	AddKey(IA_LoadoutPalette, EKeys::L, false, false);
+	AddKey(IA_LoadoutOutfit, EKeys::N, false, false);
+	AddKey(IA_LoadoutWeapon, EKeys::M, false, false);
+	AddKey(IA_LoadoutConfirm, EKeys::P, false, false);
 }
 
 void ASRMarineCharacter::AddInputMappingContext()
@@ -1323,6 +1450,12 @@ void ASRMarineCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	Input->BindAction(IA_SpawnEnemy, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_SpawnEnemy);
 	Input->BindAction(IA_CycleDifficulty, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_CycleDifficulty);
 	Input->BindAction(IA_StartAlienEncounter, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_StartAlienEncounter);
+	Input->BindAction(IA_LoadoutToggle, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_ToggleLoadoutScreen);
+	Input->BindAction(IA_LoadoutPreset, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutNextPreset);
+	Input->BindAction(IA_LoadoutPalette, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutNextPalette);
+	Input->BindAction(IA_LoadoutOutfit, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutNextOutfit);
+	Input->BindAction(IA_LoadoutWeapon, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutNextWeapon);
+	Input->BindAction(IA_LoadoutConfirm, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutConfirm);
 	UE_LOG(LogAetherwakeEmpires, Warning,
 		TEXT("[SRInput] bindings ready pawn=%s PC=%s fireAction=%d contextReady=%d"),
 		*GetName(), *GetController()->GetName(), IA_Fire ? 1 : 0, IsInputContextReady() ? 1 : 0);
@@ -2285,6 +2418,79 @@ void ASRMarineCharacter::Input_CycleDifficulty(const FInputActionValue& Value)
 		if (USRDifficultySubsystem* Difficulty = World->GetSubsystem<USRDifficultySubsystem>())
 		{
 			Difficulty->CycleDifficultyMode();
+		}
+	}
+}
+
+void ASRMarineCharacter::Input_ToggleLoadoutScreen(const FInputActionValue& Value)
+{
+	if (ASRPlayerController* SRPC = Cast<ASRPlayerController>(GetController()))
+	{
+		if (SRPC->IsLocalController())
+		{
+			if (SRPC->IsLoadoutScreenOpen())
+			{
+				SRPC->CloseLoadoutScreen();
+			}
+			else
+			{
+				SRPC->OpenLoadoutScreen();
+			}
+		}
+	}
+}
+
+void ASRMarineCharacter::Input_LoadoutNextPreset(const FInputActionValue& Value)
+{
+	if (ASRPlayerController* SRPC = Cast<ASRPlayerController>(GetController()))
+	{
+		if (SRPC->IsLocalController() && SRPC->IsLoadoutScreenOpen())
+		{
+			SRPC->CycleLoadoutPreset(1);
+		}
+	}
+}
+
+void ASRMarineCharacter::Input_LoadoutNextPalette(const FInputActionValue& Value)
+{
+	if (ASRPlayerController* SRPC = Cast<ASRPlayerController>(GetController()))
+	{
+		if (SRPC->IsLocalController() && SRPC->IsLoadoutScreenOpen())
+		{
+			SRPC->CycleLoadoutPalette(1);
+		}
+	}
+}
+
+void ASRMarineCharacter::Input_LoadoutNextOutfit(const FInputActionValue& Value)
+{
+	if (ASRPlayerController* SRPC = Cast<ASRPlayerController>(GetController()))
+	{
+		if (SRPC->IsLocalController() && SRPC->IsLoadoutScreenOpen())
+		{
+			SRPC->CycleLoadoutOutfit(1);
+		}
+	}
+}
+
+void ASRMarineCharacter::Input_LoadoutNextWeapon(const FInputActionValue& Value)
+{
+	if (ASRPlayerController* SRPC = Cast<ASRPlayerController>(GetController()))
+	{
+		if (SRPC->IsLocalController() && SRPC->IsLoadoutScreenOpen())
+		{
+			SRPC->CycleLoadoutWeapon(1);
+		}
+	}
+}
+
+void ASRMarineCharacter::Input_LoadoutConfirm(const FInputActionValue& Value)
+{
+	if (ASRPlayerController* SRPC = Cast<ASRPlayerController>(GetController()))
+	{
+		if (SRPC->IsLocalController() && SRPC->IsLoadoutScreenOpen())
+		{
+			SRPC->ConfirmLoadout();
 		}
 	}
 }

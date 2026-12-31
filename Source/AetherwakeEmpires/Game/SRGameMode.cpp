@@ -6,12 +6,15 @@
 #include "Game/SRPlayerState.h"
 #include "AI/SRAlienWaveSpawner.h"
 #include "AI/SRDifficulty.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Player/SRMarineCharacter.h"
+#include "Player/SRMarineProfile.h"
+#include "SRTunables.h"
 #include "AetherwakeEmpires.h"
 #include "Station/SRStationGenerator.h"
 #include "Station/SRStationLayout.h"
@@ -73,6 +76,11 @@ void ASRGameMode::Logout(AController* Exiting)
 
 int32 ASRGameMode::CountConnectedPlayers(const AController* IgnoredController) const
 {
+	if (PlayerCountOverrideForTest > 0)
+	{
+		const int32 MaxPlayers = FMath::Max(1, USRDifficultySettings::Get().CoopMaxPlayers);
+		return FMath::Clamp(PlayerCountOverrideForTest, 1, MaxPlayers);
+	}
 	int32 Players = 0;
 	if (const UWorld* World = GetWorld())
 	{
@@ -120,59 +128,15 @@ bool ASRGameMode::FindEnemySpawnLocationNear(const ASRMarineCharacter* NearMarin
 
 	const FVector Start = NearMarine->GetActorLocation();
 	const float BaseYaw = NearMarine->GetControlRotation().Yaw + BaseYawOffsetDegrees;
-	const FVector Forward = FRotator(0.0f, BaseYaw, 0.0f).Vector().GetSafeNormal2D();
-	FVector SpawnLocation = Start + Forward * 350.0f;
-
-	// Find a nearby spot with a clear path and a clear sight line to the Marine, so a
-	// spawned enemy can see and fight the Marine instead of spawning behind cover.
-	static const float YawOffsets[] = { 0.0f, 30.0f, -30.0f, 60.0f, -60.0f, 90.0f, -90.0f, 180.0f };
+	// Use the same safe-spot check as boss Drone adds: a clear path, a clear sight line
+	// to the Marine, the same floor level, no wall or cover overlap, no nearby pawn,
+	// and space from other living enemies.
 	static const float Distances[] = { 350.0f, 500.0f };
-	bool bFoundClearSpot = false;
-	for (const float Distance : Distances)
-	{
-		for (const float YawOffset : YawOffsets)
-		{
-			const FVector Direction = FRotator(0.0f, BaseYaw + YawOffset, 0.0f).Vector().GetSafeNormal2D();
-			FVector Candidate = Start + Direction * Distance;
-			Candidate.Z = Start.Z;
-
-			FHitResult Hit;
-			FCollisionQueryParams PathParams(SCENE_QUERY_STAT(SRSpawnEnemyTrace), false, NearMarine);
-			if (World->LineTraceSingleByChannel(Hit, Start + FVector(0.0f, 0.0f, 35.0f),
-				Candidate + FVector(0.0f, 0.0f, 35.0f), ECC_Visibility, PathParams))
-			{
-				continue;
-			}
-			if (World->LineTraceSingleByChannel(Hit, Candidate + FVector(0.0f, 0.0f, 50.0f),
-				Start + FVector(0.0f, 0.0f, 50.0f), ECC_Visibility, PathParams))
-			{
-				continue;
-			}
-			SpawnLocation = Candidate;
-			bFoundClearSpot = true;
-			break;
-		}
-		if (bFoundClearSpot)
-		{
-			break;
-		}
-	}
-
-	if (!bFoundClearSpot)
-	{
-		// Pull the spot back to the first blocker so the enemy does not spawn inside geometry.
-		FHitResult Hit;
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(SRSpawnEnemyTrace), false, NearMarine);
-		if (Forward.SizeSquared() > 0.0f
-			&& World->LineTraceSingleByChannel(Hit, Start + FVector(0.0f, 0.0f, 35.0f), SpawnLocation + FVector(0.0f, 0.0f, 35.0f), ECC_Visibility, Params))
-		{
-			SpawnLocation = Hit.ImpactPoint - Forward * 90.0f;
-		}
-		SpawnLocation.Z = Start.Z;
-	}
-
-	OutLocation = SpawnLocation;
-	return true;
+	const UCapsuleComponent* EnemyCapsule = GetDefault<ASREnemyCharacter>()->GetCapsuleComponent();
+	const float EnemyRadius = EnemyCapsule ? EnemyCapsule->GetScaledCapsuleRadius() : 42.0f;
+	const float EnemyHalfHeight = EnemyCapsule ? EnemyCapsule->GetScaledCapsuleHalfHeight() : 96.0f;
+	return ASREnemyCharacter::FindSafeSpawnSpotNear(World, Start, BaseYaw, MakeArrayView(Distances),
+		EnemyRadius, EnemyHalfHeight, NearMarine, OutLocation);
 }
 
 ASREnemyCharacter* ASRGameMode::SpawnEnemyNear(ASRMarineCharacter* NearMarine)
@@ -267,9 +231,67 @@ ASRAlienWaveSpawner* ASRGameMode::StartAlienEncounter(ASRMarineCharacter* Starte
 	return Spawner;
 }
 
+void ASRGameMode::NotifyAlienEncounterCleared(ASRAlienWaveSpawner* Encounter)
+{
+	if (!HasAuthority() || !Encounter || RewardedEncounters.Contains(Encounter))
+	{
+		return;
+	}
+	RewardedEncounters.Add(Encounter);
+
+	const USRTunables& Settings = USRTunables::Get();
+	const int32 RewardExperience = FMath::Max(0, Settings.EncounterClearExperience);
+	const int32 RewardCurrency = FMath::Max(0, Settings.EncounterClearCurrency);
+	LastMissionRewardExperience = RewardExperience;
+	LastMissionRewardCurrency = RewardCurrency;
+	ClearedEncounterCount += 1;
+	bHasMissionResult = true;
+	LastMissionResult = FString::Printf(TEXT("Robot Alien encounter cleared: +%d XP, +%d credits"),
+		RewardExperience, RewardCurrency);
+
+	int32 RewardedPlayers = 0;
+	if (UWorld* World = GetWorld())
+	{
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			APlayerController* PC = It->Get();
+			if (!IsValid(PC))
+			{
+				continue;
+			}
+			if (ASRPlayerState* MarinePlayerState = PC->GetPlayerState<ASRPlayerState>())
+			{
+				MarinePlayerState->AddExperience(RewardExperience);
+				++RewardedPlayers;
+			}
+			if (ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(PC->GetPawn()))
+			{
+				Marine->SetStationNotice(FString::Printf(TEXT("MISSION COMPLETE: +%d XP  +%d CREDITS"),
+					RewardExperience, RewardCurrency), 6.0f);
+			}
+		}
+	}
+
+	FSRMarineProfileStore& ProfileStore = FSRMarineProfileStore::Get();
+	ProfileStore.AddExperience(RewardExperience);
+	ProfileStore.AddCurrency(RewardCurrency);
+	const FSRMarineProfile& Profile = ProfileStore.GetProfile();
+	UE_LOG(LogAetherwakeEmpires, Log,
+		TEXT("[Mission] %s cleared: +%d XP, +%d credits to %d Marine(s); profile xp=%d rank=%d skillPoints=%d currency=%d"),
+		*Encounter->GetName(), RewardExperience, RewardCurrency, RewardedPlayers,
+		Profile.Experience, Profile.Rank, Profile.SkillPoints, Profile.Currency);
+}
+
 void ASRGameMode::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Load the saved Marine profile at startup so unlocks, loadout, XP, rank, skill points,
+	// and currency are ready before the first Marine spawns.
+	const FSRMarineProfile& MarineProfile = FSRMarineProfileStore::Get().GetProfile();
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[MarineProfile] loaded version %d: experience=%d rank=%d skillPoints=%d currency=%d unlocks=%d"),
+		MarineProfile.Version, MarineProfile.Experience, MarineProfile.Rank, MarineProfile.SkillPoints,
+		MarineProfile.Currency, MarineProfile.Unlocks.Num());
 
 	// Station preview: build one station in the level. -SRStationBuild -SRStationSeed=7
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRStationBuild")) && HasAuthority())

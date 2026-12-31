@@ -37,6 +37,26 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Encounter")
 	ASRAlienWaveSpawner* StartAlienEncounter(ASRMarineCharacter* Starter);
 
+	/** Called by the encounter spawner when the final wave clears. Grants the M5 progress reward. */
+	UFUNCTION(BlueprintCallable, Category = "Encounter")
+	void NotifyAlienEncounterCleared(ASRAlienWaveSpawner* Encounter);
+
+	/** True after an encounter clears until the next map load. */
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	bool HasMissionResult() const { return bHasMissionResult; }
+
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	int32 GetLastMissionRewardExperience() const { return LastMissionRewardExperience; }
+
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	int32 GetLastMissionRewardCurrency() const { return LastMissionRewardCurrency; }
+
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	int32 GetClearedEncounterCount() const { return ClearedEncounterCount; }
+
+	UFUNCTION(BlueprintPure, Category = "Mission")
+	const FString& GetLastMissionResult() const { return LastMissionResult; }
+
 	/** Scales a base enemy count for the number of connected players. */
 	UFUNCTION(BlueprintPure, Category = "Enemy")
 	int32 GetScaledEnemyCount(int32 BaseCount) const;
@@ -44,17 +64,32 @@ public:
 	/** Counts connected player controllers, optionally ignoring one that is logging out. */
 	int32 CountConnectedPlayers(const AController* IgnoredController = nullptr) const;
 
+	/** Applies the co-op multipliers for the current player count to every enemy. */
+	void RefreshEnemyCoopScaling(AController* IgnoredController = nullptr);
+
+	/** Forces a player count for tests that cannot add real player controllers. */
+	void SetPlayerCountOverrideForTest(int32 PlayerCount) { PlayerCountOverrideForTest = FMath::Max(0, PlayerCount); }
+
 protected:
 	/** Cycles alien robot and pirate archetypes so each spawn shows a different rig. */
 	int32 EnemySpawnSerial = 0;
+
+	/** Test-only player count override; 0 uses the real connected player controllers. */
+	int32 PlayerCountOverrideForTest = 0;
+
+	/** Mission result from the last cleared encounter, for the M5 meta loop. */
+	bool bHasMissionResult = false;
+	int32 LastMissionRewardExperience = 0;
+	int32 LastMissionRewardCurrency = 0;
+	int32 ClearedEncounterCount = 0;
+	FString LastMissionResult;
+	/** Encounters already rewarded, so repeated ticks cannot grant twice. */
+	TSet<TWeakObjectPtr<ASRAlienWaveSpawner>> RewardedEncounters;
 
 	virtual void BeginPlay() override;
 	virtual void PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
 	virtual void PostLogin(APlayerController* NewPlayer) override;
 	virtual void Logout(AController* Exiting) override;
-
-	/** Applies the co-op multipliers for the current player count to every enemy. */
-	void RefreshEnemyCoopScaling(AController* IgnoredController = nullptr);
 
 	/** Finds a clear spawn spot near the Marine, using the yaw offset around its aim. */
 	bool FindEnemySpawnLocationNear(const ASRMarineCharacter* NearMarine, float BaseYawOffsetDegrees, FVector& OutLocation) const;

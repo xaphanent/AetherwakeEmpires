@@ -1,7 +1,8 @@
 # Clean-checkout verification for AetherwakeEmpires.
 # Creates a fresh tracked-only worktree at HEAD, builds it, runs the Utility Intelligence
 # self-test, the station seed gate, the station impact check, the station corridor capture,
-# and the Light, Medium, and Heavy headless weapon hold captures.
+# the two-player join/leave co-op scaling check, the two-player boss check, the two-client
+# boss and encounter check, and the Light, Medium, and Heavy headless weapon hold captures.
 # Fails if any command, report, or log shows a failure, or a material, Nanite, C4459, or C4996 warning.
 $ErrorActionPreference = "Continue"
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
@@ -28,7 +29,14 @@ $EngineLogNames = @(
     "StationCorridorCapture.log",
     "WeaponHoldCapture_Light.log",
     "WeaponHoldCapture_Medium.log",
-    "WeaponHoldCapture_Heavy.log"
+    "WeaponHoldCapture_Heavy.log",
+    "NetCoopScaleHost.log",
+    "NetCoopScaleClient.log",
+    "NetBossHost.log",
+    "NetBossClient.log",
+    "NetBossTwoClientHost.log",
+    "NetBossTwoClient1.log",
+    "NetBossTwoClient2.log"
 )
 
 function Add-Failure([string]$Message) {
@@ -171,6 +179,30 @@ try {
         $SeedScript = Join-Path $Worktree "Scripts\run_station_seeds.ps1"
         Invoke-CommandStep "Station seed gate" $SeedScript @() (Join-Path $LogDir "station_seeds.log")
         Test-PassReport "Station seed gate" (Join-Path $Worktree "Saved\StationSeedReport.txt")
+
+        $CoopScaleScript = Join-Path $Worktree "Scripts\run_net_coop_scale_test.ps1"
+        Invoke-CommandStep "Two-player join/leave co-op scaling" $CoopScaleScript @() (Join-Path $LogDir "net_coop_scale.log")
+        Test-PassReport "Co-op scaling host" (Join-Path $Worktree "Saved\NetCoopScaleHostReport.txt")
+        $CoopClientReports = @(1..3 | Where-Object { Test-Path (Join-Path $Worktree "Saved\NetCoopScaleClient${_}Report.txt") } | ForEach-Object { "NetCoopScaleClient${_}Report.txt" })
+        if ($CoopClientReports.Count -eq 0) {
+            $CoopClientReports = @("NetCoopScaleClientReport.txt")
+        } elseif ($CoopClientReports.Count -ne 3) {
+            Add-Failure "Co-op scaling expected 3 client reports, found $($CoopClientReports.Count)"
+        }
+        foreach ($CoopClientReport in $CoopClientReports) {
+            Test-PassReport "Co-op scaling client ($CoopClientReport)" (Join-Path $Worktree "Saved\$CoopClientReport")
+        }
+
+        $BossScript = Join-Path $Worktree "Scripts\run_net_boss_test.ps1"
+        Invoke-CommandStep "Two-player boss and Drone adds" $BossScript @() (Join-Path $LogDir "net_boss.log")
+        Test-PassReport "Two-player boss host" (Join-Path $Worktree "Saved\NetBossHostReport.txt")
+        Test-PassReport "Two-player boss client" (Join-Path $Worktree "Saved\NetBossClientReport.txt")
+
+        $BossTwoClientScript = Join-Path $Worktree "Scripts\run_net_boss_two_client_test.ps1"
+        Invoke-CommandStep "Two-client boss and encounter" $BossTwoClientScript @() (Join-Path $LogDir "net_boss_two_client.log")
+        Test-PassReport "Two-client boss host" (Join-Path $Worktree "Saved\NetBossHostReport.txt")
+        Test-PassReport "Two-client boss client 1" (Join-Path $Worktree "Saved\NetBossClient1Report.txt")
+        Test-PassReport "Two-client boss client 2" (Join-Path $Worktree "Saved\NetBossClient2Report.txt")
 
         $HoldScript = Join-Path $Worktree "Scripts\run_weapon_hold_capture.ps1"
         Invoke-CommandStep "Headless weapon hold captures" $HoldScript @("-Tiers", "Light,Medium,Heavy", "-Headless") (Join-Path $LogDir "weapon_hold.log")

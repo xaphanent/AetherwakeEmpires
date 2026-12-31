@@ -14,7 +14,8 @@ enum class ESRAlienEncounterState : uint8
 	Inactive,
 	WaitingForWave,
 	InWave,
-	Cleared
+	Cleared,
+	Defeated
 };
 
 /** One wave of Robot Alien enemies. The Boss wave adds one boss and scales the rest as escorts. */
@@ -81,6 +82,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Encounter")
 	bool IsBossActive() const;
 
+	/** True when all Marines died during an active wave. */
+	UFUNCTION(BlueprintPure, Category = "Encounter")
+	bool IsEncounterDefeated() const { return EncounterState == ESRAlienEncounterState::Defeated; }
+
 	UFUNCTION(BlueprintPure, Category = "Encounter")
 	ESRAlienEncounterState GetEncounterState() const { return EncounterState; }
 
@@ -116,6 +121,9 @@ public:
 	/** Test hook: force the player count used for wave scaling. Zero uses live players. */
 	void SetPlayerCountOverrideForTest(int32 PlayerCount) { PlayerCountOverrideForTest = FMath::Max(0, PlayerCount); }
 
+	/** Test hook: treat every Marine as dead so the defeat state can be checked in one world. */
+	void SetNoLivingMarinesForTest(bool bNoLiving) { bNoLivingMarinesForTest = bNoLiving; }
+
 	/** Default Robot Alien waves: Contact, Escort and Boss. */
 	static TArray<FSRAlienWave> MakeDefaultWaves();
 
@@ -127,6 +135,7 @@ protected:
 	int32 GetScalingPlayerCount() const;
 	TArray<ASRMarineCharacter*> GetLivingMarines(ASRMarineCharacter* Fallback) const;
 	ASREnemyCharacter* FindEncounterBoss() const;
+	bool HasLivingMarines() const;
 
 	UFUNCTION()
 	void OnRep_EncounterState();
@@ -150,4 +159,5 @@ protected:
 	TWeakObjectPtr<ASREnemyCharacter> BossEnemy;
 	TWeakObjectPtr<ASRMarineCharacter> StarterMarine;
 	int32 PlayerCountOverrideForTest = 0;
+	bool bNoLivingMarinesForTest = false;
 };

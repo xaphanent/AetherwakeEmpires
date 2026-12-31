@@ -4,6 +4,7 @@
 #include "GameFramework/Character.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "AI/SRDifficulty.h"
+#include "AI/SRBossMemory.h"
 #include "AI/SRUtilityTypes.h"
 #include "SRTypes.h"
 #include "Weapons/SRWeaponMountHelper.h"
@@ -11,6 +12,7 @@
 
 class ASRAlienWaveSpawner;
 class ASRCoverActor;
+class ASRMarineCharacter;
 class ASRWeaponBase;
 class UAnimSequence;
 class UMaterialInstanceDynamic;
@@ -75,7 +77,8 @@ enum class ESRBossAbility : uint8
 	None,
 	Volley,
 	Shockwave,
-	DeployDrones
+	DeployDrones,
+	AcidPool
 };
 
 /** Tuning for one boss phase. */
@@ -110,6 +113,9 @@ struct FSRBossPhaseProfile
 
 	UPROPERTY(BlueprintReadOnly, Category = "Boss")
 	bool bUnlocksShockwave = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Boss")
+	bool bUnlocksAcidPool = false;
 };
 
 /** Base combat numbers for one enemy archetype before difficulty and co-op scaling. */
@@ -279,6 +285,22 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Boss", meta = (ClampMin = "0.02"))
 	float BossVolleyInterval = 0.12f;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Boss", meta = (ClampMin = "50.0"))
+	float BossAcidRadius = 320.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Enemy|Boss", meta = (ClampMin = "0.0"))
+	float BossAcidWarningTime = 1.1f;
+
+	/** MiniBoss area attack warning. */
+	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Boss")
+	bool bBossAcidWarningActive = false;
+
+	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Boss")
+	float BossAcidWarningRemaining = 0.0f;
+
+	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Boss")
+	FVector BossAcidTargetLocation = FVector::ZeroVector;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Boss")
 	ESRBossAbility ActiveBossAbility = ESRBossAbility::None;
 
@@ -328,6 +350,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Difficulty")
 	void ApplyCoopScaling(int32 PlayerCount);
 
+	/** Finds a floor-level spot around a point with a clear path, no wall or cover overlap,
+	 *  no nearby pawn, and space from other living enemies. Shared by wave spawns and boss adds. */
+	static bool FindSafeSpawnSpotNear(const UWorld* World, const FVector& AroundLocation, float BaseYaw,
+		TArrayView<const float> Distances, float Radius, float HalfHeight, const AActor* IgnoreActor, FVector& OutLocation);
+
 	UFUNCTION(BlueprintPure, Category = "Difficulty")
 	int32 GetAppliedCoopPlayers() const { return AppliedCoopPlayers; }
 
@@ -358,6 +385,46 @@ public:
 	/** Ends the Shockwave warning now and applies the shockwave damage. */
 	UFUNCTION(BlueprintCallable, Category = "Enemy|Boss")
 	bool CompleteBossShockwaveWarning();
+
+	/** Ends the MiniBoss Acid Pool warning now and applies the area damage. */
+	UFUNCTION(BlueprintCallable, Category = "Enemy|Boss")
+	bool CompleteBossAcidWarning();
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	bool IsBossAcidWarningActive() const { return bBossAcidWarningActive; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	float GetBossAcidWarningRemaining() const { return BossAcidWarningRemaining; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	FVector GetBossAcidTargetLocation() const { return BossAcidTargetLocation; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	float GetBossAcidRadius() const { return BossAcidRadius; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	int32 GetBossMemoryDefeats() const { return BossMemoryDefeats; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	ESRBossFightTactic GetBossPreferredTactic() const { return BossPreferredTactic; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	float GetBossAdaptationCooldownScale() const { return BossAdaptationCooldownScale; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	float GetBossAdaptationDamageScale() const { return BossAdaptationDamageScale; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	float GetBossAdaptationAccuracyScale() const { return BossAdaptationAccuracyScale; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	float GetBossAdaptationMoveSpeedScale() const { return BossAdaptationMoveSpeedScale; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	float GetBossAdaptationRadiusScale() const { return BossAdaptationRadiusScale; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	FString GetBossAdaptationSummary() const;
 
 	/** Sets the current combat target for scripted or test use. */
 	UFUNCTION(BlueprintCallable, Category = "Enemy|Combat")
@@ -578,7 +645,10 @@ protected:
 	bool FindBossAddSpawnLocation(int32 Index, int32 Count, FVector& OutLocation) const;
 	void ClearBossAdds();
 	void ApplyBossShockwaveDamage();
-	int32 CountActivePlayers() const;
+	void ApplyBossAcidDamage();
+	ASRMarineCharacter* ResolvePlayerAttacker(const AController* EventInstigator, const AActor* DamageCauser) const;
+	void ApplyBossMemoryProfile(ESREnemyArchetype Archetype);
+	void RecordBossFightDefeat();
 	void ResolveEnemyMesh();
 	void ResolveEnemyWeapon();
 	void ApplyEnemyDeathVisuals();
@@ -628,6 +698,22 @@ protected:
 	float NextBossAbilityTime = 0.0f;
 	float NextBossVolleyShotTime = 0.0f;
 	float BossShockwaveImpactTime = 0.0f;
+	float BossAcidImpactTime = 0.0f;
+	float BossFightStartTime = -1.0f;
+	float BossFightTotalDamage = 0.0f;
+	float BossFightCloseDamage = 0.0f;
+	float BossFightFarDamage = 0.0f;
+	float BossFightCoverDamage = 0.0f;
+	float BossFightKillDistance = 0.0f;
+	TSet<TWeakObjectPtr<ASRMarineCharacter>> BossFightAttackers;
+	FSRBossFightMemory BossFightMemory;
+	ESRBossFightTactic BossPreferredTactic = ESRBossFightTactic::None;
+	int32 BossMemoryDefeats = 0;
+	float BossAdaptationCooldownScale = 1.0f;
+	float BossAdaptationDamageScale = 1.0f;
+	float BossAdaptationAccuracyScale = 1.0f;
+	float BossAdaptationMoveSpeedScale = 1.0f;
+	float BossAdaptationRadiusScale = 1.0f;
 	TArray<TWeakObjectPtr<ASREnemyCharacter>> BossSummonedAdds;
 	int32 BossVolleyShotsRemaining = 0;
 	int32 BossPhaseTransitionCount = 0;
