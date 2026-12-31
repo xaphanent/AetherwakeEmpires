@@ -2129,9 +2129,11 @@ Robot Alien encounter and wave spawner added on 12-30:
   INCOMING - GET BEHIND COVER" label and timer bar, and the damage lands when the warning ends
   (`CompleteBossShockwaveWarning`). `ApplyBossShockwaveDamage` now traces from the boss to each
   target on Visibility, ignoring pawns, so walls, cover and closed doors block the shockwave
-  while other enemies do not. The self-test now checks the warning (no damage before it ends)
+  while other enemies do not. The self-test checks the warning (no damage before it ends)
   and a cover piece blocking one Marine while an open Marine in range still takes damage.
-  Last run: build **Succeeded**, `Scripts/run_utility_selftest.ps1` **PASS (73 checks, 0 failed)**.
+  The trace now also checks at 45 cm above the boss feet, so low 90 cm cover blocks the
+  shockwave too, with a low-cover self-test.
+  Last run: build **Succeeded**, `Scripts/run_utility_selftest.ps1` **PASS (76 checks, 0 failed)**.
 - Boss Drone add spawn and cleanup added on 12-30: `SpawnBossAdds` now uses
   `FindBossAddSpawnLocation` to try ring offsets from 220 to 460 cm, require a same-level floor,
   a clear line from the boss, no capsule overlap with walls or cover, and clearance from every
@@ -2167,9 +2169,12 @@ Robot Alien encounter and wave spawner added on 12-30:
   Last run: build **Succeeded**, host **PASS (10 checks, 0 failed)**, client **PASS (4 checks, 0 failed)**.
 - Four-player wave spawn check added on 12-31: `SRUtilitySelfTest` starts a fresh
   `ASRAlienWaveSpawner` wave 1 with 4 players and checks that 13 enemies spawn (base 5
-  scaled by 2.5), compared with the existing 2-player wave check of 8 spawns. The self-test
-  now has 75 checks; last run build **Succeeded**, `Scripts/run_utility_selftest.ps1`
-  **PASS (75 checks, 0 failed)**.
+  scaled by 2.5), compared with the existing 2-player wave check of 8 spawns.
+- Low-cover Shockwave check added on 12-31: `ApplyBossShockwaveDamage` now traces at chest
+  height and again at 45 cm above the boss feet. A 90 cm crate now blocks the shockwave.
+  The self-test adds a 90 cm cover case and checks the Marine behind it takes no damage.
+  The self-test now has 76 checks; last run build **Succeeded**,
+  `Scripts/run_utility_selftest.ps1` **PASS (76 checks, 0 failed)**.
 
 ### Derelict grime, blood splats and interior props (done)
 
@@ -2490,8 +2495,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File Scripts/verify_clean_che
 ```
 
 The script creates a temporary tracked-only worktree at `HEAD`, builds it, and runs the
-Utility Intelligence self-test (75 checks, including enemy archetype stats, co-op health
-and count scaling, boss phases and abilities, and the 4-player wave spawn check), the station
+Utility Intelligence self-test (76 checks, including enemy archetype stats, co-op health
+and count scaling, boss phases and abilities, low-cover Shockwave, and the 4-player wave
+spawn check), the station
 seed gate (100 seeds), the station impact check, station corridor capture, and Light, Medium,
 and Heavy headless weapon hold captures. It scans
 the logs for material, Nanite, C4459, and C4996 warnings. A pass exits 0 and removes the

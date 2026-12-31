@@ -1822,7 +1822,17 @@ void ASREnemyCharacter::ApplyBossShockwaveDamage()
 			Params.AddIgnoredActor(*It);
 		}
 		FHitResult Hit;
-		return !World->LineTraceSingleByChannel(Hit, Origin, Target->GetActorLocation(), ECC_Visibility, Params);
+		if (World->LineTraceSingleByChannel(Hit, Origin, Target->GetActorLocation(), ECC_Visibility, Params))
+		{
+			return false;
+		}
+		// Also trace low so short cover (about 90 cm) stops the shockwave.
+		const float FeetZ = Origin.Z - (GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.0f);
+		const float LowZ = FeetZ + 45.0f;
+		const FVector TargetLocation = Target->GetActorLocation();
+		const FVector LowOrigin(Origin.X, Origin.Y, LowZ);
+		const FVector LowTarget(TargetLocation.X, TargetLocation.Y, LowZ);
+		return !World->LineTraceSingleByChannel(Hit, LowOrigin, LowTarget, ECC_Visibility, Params);
 	};
 	if (SRFactionsAreHostile(GetFaction(), ESRFaction::Marines))
 	{

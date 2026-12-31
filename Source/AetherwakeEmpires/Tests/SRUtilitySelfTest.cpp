@@ -672,8 +672,30 @@ void ASRUtilitySelfTest::RunChecks()
 				FString::Printf(TEXT("warning=%d resolved=%d blocked marine %.1f -> %.1f, open marine %.1f -> %.1f"),
 					bBlockedWarning ? 1 : 0, bBlockedResolved ? 1 : 0, BlockedHealthBefore, BlockedHealthAfter,
 					OpenHealthBefore, OpenHealthAfter));
-			if (BlockedMarine) { BlockedMarine->Destroy(); }
 			if (ShockwaveCover) { ShockwaveCover->Destroy(); }
+
+			// A low 90 cm crate between the boss and the marine must also block the shockwave.
+			ASRCoverActor* ShockwaveLowCover = BossWorld ? BossWorld->SpawnActor<ASRCoverActor>(
+				ASRCoverActor::StaticClass(), FVector(-775.0f, 1500.0f, 0.0f), FRotator::ZeroRotator, BossSpawnParams) : nullptr;
+			if (ShockwaveLowCover)
+			{
+				ShockwaveLowCover->CoverHeight = 90.0f;
+				ShockwaveLowCover->CoverHalfWidth = 200.0f;
+				ShockwaveLowCover->CoverDepth = 60.0f;
+				ShockwaveLowCover->RebuildCoverMesh();
+			}
+			const float LowBlockedHealthBefore = BlockedMarine ? BlockedMarine->GetHealth() : 0.0f;
+			const bool bLowCoverUsed = Boss->TryUseBossAbility(ESRBossAbility::Shockwave, true);
+			const bool bLowCoverWarning = Boss->IsBossShockwaveWarningActive();
+			const bool bLowCoverResolved = Boss->CompleteBossShockwaveWarning();
+			const float LowBlockedHealthAfter = BlockedMarine ? BlockedMarine->GetHealth() : 0.0f;
+			Check(BlockedMarine && ShockwaveLowCover && bLowCoverUsed && bLowCoverWarning && bLowCoverResolved
+				&& LowBlockedHealthAfter >= LowBlockedHealthBefore - 0.01f,
+				TEXT("boss shockwave warning cannot damage a Marine through low cover"),
+				FString::Printf(TEXT("warning=%d resolved=%d blocked marine %.1f -> %.1f behind 90 cm cover"),
+					bLowCoverWarning ? 1 : 0, bLowCoverResolved ? 1 : 0, LowBlockedHealthBefore, LowBlockedHealthAfter));
+			if (BlockedMarine) { BlockedMarine->Destroy(); }
+			if (ShockwaveLowCover) { ShockwaveLowCover->Destroy(); }
 
 			const int32 ShotsBeforePhase3Volley = Boss->GetShotsFired();
 			const bool bPhase3Volley = Boss->TryUseBossAbility(ESRBossAbility::Volley, true);
