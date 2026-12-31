@@ -8,16 +8,6 @@
 #include "Misc/Paths.h"
 #include "Player/SRMarineCharacter.h"
 
-float FSRBossFightMemory::GetAverageFightSeconds() const
-{
-	return Defeats > 0 ? TotalFightSeconds / static_cast<float>(Defeats) : 0.0f;
-}
-
-float FSRBossFightMemory::GetAverageKillDistance() const
-{
-	return Defeats > 0 ? TotalKillDistance / static_cast<float>(Defeats) : 0.0f;
-}
-
 float FSRBossFightMemory::GetCloseThreatFraction() const
 {
 	return TotalDamage > 0.0f ? FMath::Clamp(CloseDamage / TotalDamage, 0.0f, 1.0f) : 0.0f;
@@ -66,6 +56,19 @@ FString FSRBossMemoryStore::GetPlayerId(const ASRMarineCharacter* Marine)
 	{
 		if (const APlayerState* PlayerState = Controller->PlayerState)
 		{
+			const FUniqueNetIdRepl& UniqueId = PlayerState->GetUniqueId();
+			if (UniqueId.IsValid() && UniqueId.IsV1())
+			{
+				const FUniqueNetIdPtr NetId = UniqueId.GetUniqueNetId();
+				if (NetId.IsValid() && NetId->IsValid())
+				{
+					const FString Id = NetId->ToString();
+					if (!Id.IsEmpty())
+					{
+						return FString::Printf(TEXT("Id:%s"), *Id);
+					}
+				}
+			}
 			const FString Name = PlayerState->GetPlayerName();
 			if (!Name.IsEmpty())
 			{

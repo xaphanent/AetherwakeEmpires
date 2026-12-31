@@ -29,8 +29,6 @@ struct FSRBossFightMemory
 	float CoverDamage = 0.0f;
 	ESRBossFightTactic LastTactic = ESRBossFightTactic::None;
 
-	float GetAverageFightSeconds() const;
-	float GetAverageKillDistance() const;
 	float GetCloseThreatFraction() const;
 	float GetFarThreatFraction() const;
 	float GetCoverThreatFraction() const;

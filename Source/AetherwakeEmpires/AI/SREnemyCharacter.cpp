@@ -1663,8 +1663,11 @@ void ASREnemyCharacter::UpdateBossAbilities(float Now)
 	const float Distance = FVector::Dist2D(GetActorLocation(), Target->GetActorLocation());
 	if (EnemyArchetype == ESREnemyArchetype::AlienMiniBoss)
 	{
-		// MiniBoss uses Acid Pool to flush players from cover, then fires its Volley.
-		if (PhaseProfile.bUnlocksAcidPool && (Distance <= 1500.0f || BossPreferredTactic == ESRBossFightTactic::CoverFire))
+		// MiniBoss alternates Acid Pool to flush players from cover with a follow-up Volley.
+		const bool bUseAcid = PhaseProfile.bUnlocksAcidPool
+			&& LastBossAbility != ESRBossAbility::AcidPool
+			&& (Distance <= 1500.0f || BossPreferredTactic == ESRBossFightTactic::CoverFire);
+		if (bUseAcid)
 		{
 			TryUseBossAbility(ESRBossAbility::AcidPool, false);
 		}
