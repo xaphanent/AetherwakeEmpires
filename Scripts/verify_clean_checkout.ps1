@@ -62,7 +62,7 @@ function Invoke-CommandStep([string]$Label, [string]$ScriptPath, [string[]]$Scri
     }
 }
 
-function Test-PassReport([string]$Label, [string]$ReportPath) {
+function Test-PassReport([string]$Label, [string]$ReportPath, [int]$ExpectedChecks = 0) {
     if (-not (Test-Path $ReportPath)) {
         Add-Failure "$Label report missing: $ReportPath"
         return
@@ -70,6 +70,9 @@ function Test-PassReport([string]$Label, [string]$ReportPath) {
     $Text = Get-Content -Path $ReportPath -Raw
     if ($Text -notmatch 'RESULT:\s*PASS') {
         Add-Failure "$Label report has no RESULT: PASS"
+    }
+    if ($ExpectedChecks -gt 0 -and $Text -notmatch ("RESULT:\s*PASS\s*\(" + $ExpectedChecks + " checks, 0 failed\)")) {
+        Add-Failure "$Label report does not report RESULT: PASS ($ExpectedChecks checks, 0 failed)"
     }
     if ($Text -match '(?m)^\s*FAIL(?:\s|:)') {
         Add-Failure "$Label report has FAIL lines"
@@ -174,7 +177,7 @@ try {
 
         $UtilityScript = Join-Path $Worktree "Scripts\run_utility_selftest.ps1"
         Invoke-CommandStep "Utility Intelligence self-test" $UtilityScript @() (Join-Path $LogDir "utility_selftest.log")
-        Test-PassReport "Utility Intelligence self-test" (Join-Path $Worktree "Saved\UtilityIntelligenceTestReport.txt")
+        Test-PassReport "Utility Intelligence self-test" (Join-Path $Worktree "Saved\UtilityIntelligenceTestReport.txt") 101
 
         $SeedScript = Join-Path $Worktree "Scripts\run_station_seeds.ps1"
         Invoke-CommandStep "Station seed gate" $SeedScript @() (Join-Path $LogDir "station_seeds.log")
@@ -183,14 +186,9 @@ try {
         $CoopScaleScript = Join-Path $Worktree "Scripts\run_net_coop_scale_test.ps1"
         Invoke-CommandStep "Two-player join/leave co-op scaling" $CoopScaleScript @() (Join-Path $LogDir "net_coop_scale.log")
         Test-PassReport "Co-op scaling host" (Join-Path $Worktree "Saved\NetCoopScaleHostReport.txt")
-        $CoopClientReports = @(1..3 | Where-Object { Test-Path (Join-Path $Worktree "Saved\NetCoopScaleClient${_}Report.txt") } | ForEach-Object { "NetCoopScaleClient${_}Report.txt" })
-        if ($CoopClientReports.Count -eq 0) {
-            $CoopClientReports = @("NetCoopScaleClientReport.txt")
-        } elseif ($CoopClientReports.Count -ne 3) {
-            Add-Failure "Co-op scaling expected 3 client reports, found $($CoopClientReports.Count)"
-        }
-        foreach ($CoopClientReport in $CoopClientReports) {
-            Test-PassReport "Co-op scaling client ($CoopClientReport)" (Join-Path $Worktree "Saved\$CoopClientReport")
+        foreach ($ClientIndex in 1..3) {
+            $CoopClientReport = "NetCoopScaleClient${ClientIndex}Report.txt"
+            Test-PassReport "Co-op scaling client $ClientIndex" (Join-Path $Worktree "Saved\$CoopClientReport")
         }
 
         $BossScript = Join-Path $Worktree "Scripts\run_net_boss_test.ps1"
