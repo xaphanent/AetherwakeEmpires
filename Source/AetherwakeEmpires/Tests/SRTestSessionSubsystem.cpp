@@ -29,6 +29,7 @@
 #include "Tests/SRNetEnemyMoveTest.h"
 #include "Tests/SRNetBossTest.h"
 #include "Tests/SRNetCoopScaleTest.h"
+#include "Tests/SRNetSectorFlowTest.h"
 #include "Tests/SRNetTestSwitch.h"
 #include "Tests/SRProjectileSelfTest.h"
 #include "Tests/SRRockCaptureTest.h"
@@ -136,6 +137,8 @@ namespace
 			TEXT("SRPlasmaWeapon"),
 			TEXT("SRUtilitySelfTest"),
 			TEXT("SRSectorFlowTest"),
+			TEXT("SRNetSectorFlowTest"),
+			TEXT("SRNetSectorFlowObserver"),
 			TEXT("SRLoadoutRestartPrepare"),
 			TEXT("SRLoadoutRestartCheck"),
 			TEXT("SRFactionCombatTest")
@@ -422,6 +425,10 @@ void USRTestSessionSubsystem::SpawnServerHarness(UWorld& World)
 	{
 		Spawn(ASRSectorFlowTest::StaticClass(), TEXT("Sector flow test harness spawned."));
 	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SRNetSectorFlowTest")))
+	{
+		Spawn(ASRNetSectorFlowTest::StaticClass(), TEXT("Co-op sector flow test harness spawned."));
+	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRLoadoutRestartPrepare"))
 		|| FParse::Param(FCommandLine::Get(), TEXT("SRLoadoutRestartCheck")))
 	{
@@ -455,10 +462,11 @@ void USRTestSessionSubsystem::TrySpawnObservers()
 	const bool bEnemyMoveObserver = FParse::Param(FCommandLine::Get(), TEXT("SRNetEnemyMoveObserver"));
 	const bool bBossObserver = FParse::Param(FCommandLine::Get(), TEXT("SRNetBossObserver"));
 	const bool bCoopScaleObserver = FParse::Param(FCommandLine::Get(), TEXT("SRNetCoopScaleObserver"));
+	const bool bSectorFlowObserver = FParse::Param(FCommandLine::Get(), TEXT("SRNetSectorFlowObserver"));
 	if (!bCoverObserver && !bProjectileObserver && !bActiveReloadObserver && !bCustomizationObserver && !bWeaponObserver
 		&& !bBenchObserver && !bStationCrateObserver && !bStationAirlockObserver && !bStationDoorWalkObserver
 		&& !bStationVisualObserver && !bStationCoverObserver && !bEnemyMarkObserver && !bEnemyMoveObserver
-		&& !bBossObserver && !bCoopScaleObserver)
+		&& !bBossObserver && !bCoopScaleObserver && !bSectorFlowObserver)
 	{
 		return;
 	}
@@ -550,5 +558,10 @@ void USRTestSessionSubsystem::TrySpawnObservers()
 		ASRNetCoopScaleObserver::StaticClass(), FTransform::Identity, SpawnParams))
 	{
 		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Co-op join and leave scaling observer spawned on the client."));
+	}
+	if (bSectorFlowObserver && World->SpawnActor<ASRNetSectorFlowObserver>(
+		ASRNetSectorFlowObserver::StaticClass(), FTransform::Identity, SpawnParams))
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("Co-op sector flow observer spawned on the client."));
 	}
 }

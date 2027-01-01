@@ -2,11 +2,12 @@
 # Creates a fresh tracked-only worktree at HEAD, builds it, runs the Utility Intelligence
 # self-test, the station seed gate, the L_Sector default map check, the sector flow check
 # (L_Sector map, station select, room objectives and the live MiniBoss Acid Pool HUD and
-# ground marker check), the saved-loadout restart check (a fresh mission start opens the
-# pre-deploy screen with the saved Marine loadout), the station impact check, the station
-# corridor capture, the two-player join/leave co-op scaling check, the two-player boss
-# check, the two-client boss and encounter check, and the Light, Medium, and Heavy headless
-# weapon hold captures.
+# ground marker check), the two-player co-op sector flow check (L_Sector to L_Station and
+# back for a listen host and a real client), the saved-loadout restart check (a fresh mission
+# start opens the pre-deploy screen with the saved Marine loadout), the station impact check,
+# the station corridor capture, the two-player join/leave co-op scaling check, the two-player
+# boss check, the two-client boss and encounter check, and the Light, Medium, and Heavy
+# headless weapon hold captures.
 # Fails if any command, report, or log shows a failure, or a material, Nanite, C4459, or C4996 warning.
 # On failure, keeps the command logs and every saved test report file in one folder for upload.
 $ErrorActionPreference = "Continue"
@@ -30,6 +31,8 @@ $WarningPatterns = @(
 $EngineLogNames = @(
     "StationSeeds.log",
     "SectorFlowTest.log",
+    "NetSectorFlowHost.log",
+    "NetSectorFlowClient.log",
     "SavedLoadoutRestartPrepare.log",
     "SavedLoadoutRestartCheck.log",
     "AetherwakeEmpires.log",
@@ -182,6 +185,19 @@ function Test-SectorFlowReport([string]$ReportPath) {
     }
 }
 
+function Test-NetSectorFlowReport([string]$Label, [string]$ReportPath, [string[]]$RequiredChecks) {
+    Test-PassReport $Label $ReportPath
+    if (-not (Test-Path -LiteralPath $ReportPath)) {
+        return
+    }
+    $Text = Get-Content -Path $ReportPath -Raw
+    foreach ($RequiredCheck in $RequiredChecks) {
+        if ($Text -notmatch [regex]::Escape($RequiredCheck)) {
+            Add-Failure "$Label report is missing check: $RequiredCheck"
+        }
+    }
+}
+
 function Test-LoadoutRestartReport([string]$ReportPath) {
     Test-PassReport "Saved loadout restart" $ReportPath 4
     if (-not (Test-Path -LiteralPath $ReportPath)) {
@@ -324,6 +340,22 @@ try {
         $SectorFlowScript = Join-Path $Worktree "Scripts\run_sector_flow_test.ps1"
         Invoke-CommandStep "Sector flow check" $SectorFlowScript @() (Join-Path $LogDir "sector_flow.log")
         Test-SectorFlowReport (Join-Path $Worktree "Saved\SectorFlowReport.txt")
+
+        $NetSectorFlowScript = Join-Path $Worktree "Scripts\run_net_sector_flow_test.ps1"
+        Invoke-CommandStep "Two-player co-op sector flow" $NetSectorFlowScript @() (Join-Path $LogDir "net_sector_flow.log")
+        Test-NetSectorFlowReport "Co-op sector flow host" (Join-Path $Worktree "Saved\NetSectorFlowHostReport.txt") @(
+            'PASS  station deploy opens L_Station for the host',
+            'PASS  both players are connected on L_Station after travel',
+            'PASS  host completes every generated station room objective for the mission',
+            'PASS  mission returns the host to L_Sector',
+            'PASS  both players are connected on L_Sector after return travel'
+        )
+        Test-NetSectorFlowReport "Co-op sector flow client" (Join-Path $Worktree "Saved\NetSectorFlowClientReport.txt") @(
+            'PASS  client arrives on L_Station after deploy travel',
+            'PASS  client sees the active mission selected corporate station on L_Station',
+            'PASS  client returns to L_Sector after mission travel',
+            'PASS  client sees the completed mission and objectives on return'
+        )
 
         $LoadoutRestartScript = Join-Path $Worktree "Scripts\run_loadout_restart_test.ps1"
         Invoke-CommandStep "Saved loadout restart check" $LoadoutRestartScript @() (Join-Path $LogDir "loadout_restart.log")

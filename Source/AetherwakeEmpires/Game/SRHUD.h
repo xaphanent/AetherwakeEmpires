@@ -7,6 +7,7 @@
 
 class ASRMarineCharacter;
 class ASRPlayerController;
+class ASRStationObjective;
 
 /** Screen-space layout in pixels for a boss warning label, timer bar and dark backing panel. */
 struct FSRWarningHudLayout
@@ -62,6 +63,7 @@ protected:
 	void DrawStationInteraction(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight);
 	void DrawEncounterStatus(float ScreenWidth, float ScreenHeight);
 	void DrawMissionObjectives();
+	void RefreshMissionObjectives(const UWorld* World, int32 ExpectedTotal);
 	void DrawShockwaveWarning(float ScreenWidth, float ScreenHeight);
 	void DrawAcidWarning(float ScreenWidth, float ScreenHeight);
 	void DrawBenchPanel(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight);
@@ -71,4 +73,6 @@ protected:
 	void DrawLabel(const FString& Text, float X, float Y, const FLinearColor& Colour, float Scale);
 
 	FString DrawnCoverLabel;
+	TArray<TObjectPtr<ASRStationObjective>> CachedMissionObjectives;
+	int32 CachedMissionObjectiveTotal = 0;
 };

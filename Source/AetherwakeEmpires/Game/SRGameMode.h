@@ -72,14 +72,6 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Sector")
 	bool AreStationObjectivesComplete() const;
 
-	/** Server only: marks the active sector quest complete and returns to the sector map. */
-	UFUNCTION(BlueprintCallable, Category = "Sector")
-	void CompleteSectorMission();
-
-	/** Server only: opens the sector map. */
-	UFUNCTION(BlueprintCallable, Category = "Sector")
-	void ReturnToSectorMap();
-
 	/** True after an encounter clears until the next map load. */
 	UFUNCTION(BlueprintPure, Category = "Mission")
 	bool HasMissionResult() const { return bHasMissionResult; }
@@ -138,6 +130,12 @@ protected:
 
 	/** Completes the sector mission only when encounter and all station objectives are done. */
 	bool TryCompleteSectorMission();
+
+	/** Server only: marks the active sector quest complete and returns to the sector map. */
+	void CompleteSectorMission();
+
+	/** Server only: timer callback that opens the sector map. */
+	void ReturnToSectorMap();
 
 	FTimerHandle SectorReturnTimerHandle;
 	bool bSectorEncounterCleared = false;

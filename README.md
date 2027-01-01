@@ -81,6 +81,19 @@ Play the station map in a window:
 .\Scripts\run_editor.ps1 -Map "/Game/Maps/L_Station"
 ```
 
+Open the Unreal editor on `/Game/Maps/L_Station` from PowerShell, Command Prompt, or an Explorer double-click:
+
+```powershell
+.\Scripts\run_unreal.ps1 editor
+.\Scripts\run_unreal.cmd editor
+```
+
+Play the map from either shell:
+
+```powershell
+.\Scripts\run_unreal.ps1 game
+```
+
 From Git Bash, start Unreal with `Scripts/run_unreal.sh`:
 
 ```bash
@@ -89,7 +102,8 @@ Scripts/run_unreal.sh editor   # open the editor on /Game/Maps/L_Station
 ```
 
 Do not type a `/Game/...` map on a Git Bash command line directly. Git Bash changes it into a Windows path
-under its own folder, and Unreal then reports that the map could not be found.
+under its own folder, and Unreal then reports that the map could not be found. Use one of the launchers
+above, or disable that rewrite with `MSYS2_ARG_CONV_EXCL='*'` before the Unreal command.
 
 Rebuild the map asset after a seed or start change:
 

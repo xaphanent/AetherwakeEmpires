@@ -342,26 +342,22 @@ void ASRHUD::DrawStationInteraction(const ASRMarineCharacter* Marine, float Scre
 	}
 }
 
-void ASRHUD::DrawMissionObjectives()
+void ASRHUD::RefreshMissionObjectives(const UWorld* World, int32 ExpectedTotal)
 {
-	const UWorld* World = GetWorld();
+	CachedMissionObjectives.Reset();
+	CachedMissionObjectiveTotal = ExpectedTotal;
 	if (!World)
 	{
 		return;
 	}
-	TArray<ASRStationObjective*> Objectives;
 	for (TActorIterator<ASRStationObjective> It(World); It; ++It)
 	{
 		if (IsValid(*It))
 		{
-			Objectives.Add(*It);
+			CachedMissionObjectives.Add(*It);
 		}
 	}
-	if (Objectives.Num() == 0)
-	{
-		return;
-	}
-	Objectives.Sort([](const ASRStationObjective& A, const ASRStationObjective& B)
+	CachedMissionObjectives.Sort([](const ASRStationObjective& A, const ASRStationObjective& B)
 	{
 		if (A.GetRoomIndex() != B.GetRoomIndex())
 		{
@@ -369,6 +365,35 @@ void ASRHUD::DrawMissionObjectives()
 		}
 		return A.GetObjectiveId().ToString() < B.GetObjectiveId().ToString();
 	});
+}
+
+void ASRHUD::DrawMissionObjectives()
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	const ASRSectorGameState* SectorState = World->GetGameState<ASRSectorGameState>();
+	const int32 ExpectedTotal = SectorState ? SectorState->GetObjectivesTotal() : 0;
+	bool bCacheValid = CachedMissionObjectiveTotal == ExpectedTotal
+		&& CachedMissionObjectives.Num() == ExpectedTotal;
+	for (int32 Index = 0; bCacheValid && Index < CachedMissionObjectives.Num(); ++Index)
+	{
+		if (!IsValid(CachedMissionObjectives[Index]))
+		{
+			bCacheValid = false;
+		}
+	}
+	if (!bCacheValid)
+	{
+		RefreshMissionObjectives(World, ExpectedTotal);
+	}
+	if (CachedMissionObjectives.Num() == 0)
+	{
+		return;
+	}
+	const TArray<TObjectPtr<ASRStationObjective>>& Objectives = CachedMissionObjectives;
 	int32 Completed = 0;
 	for (const ASRStationObjective* Objective : Objectives)
 	{

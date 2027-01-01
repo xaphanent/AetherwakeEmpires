@@ -24,6 +24,28 @@
 #include "Station/SRStationGenerator.h"
 #include "Station/SRStationLayout.h"
 
+namespace
+{
+	/** Opens a map for travel and keeps the listen server open for connected clients. */
+	void SRTravelToMap(ASRGameMode* GameMode, FName MapName)
+	{
+		UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
+		if (!World)
+		{
+			return;
+		}
+		if (World->GetNetMode() == NM_ListenServer)
+		{
+			// OpenLevel uses SetClientTravel, which does not notify connected clients.
+			// ServerTravel sends them to the new map and keeps the listen socket open.
+			const FString URL = FString::Printf(TEXT("%s?listen"), *MapName.ToString());
+			World->ServerTravel(URL, true, false);
+			return;
+		}
+		UGameplayStatics::OpenLevel(GameMode, MapName);
+	}
+}
+
 ASRGameMode::ASRGameMode()
 {
 	DefaultPawnClass = ASRMarineCharacter::StaticClass();
@@ -142,7 +164,7 @@ void ASRGameMode::RequestStationDeploy(int32 StationIndex)
 
 	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[Sector] deploying to %s (%s, seed %d, corporate=%d); quest active"),
 		*Station->DisplayName, *Station->Id.ToString(), Station->Seed, Station->bCorporate ? 1 : 0);
-	UGameplayStatics::OpenLevel(this, Station->MapName);
+	SRTravelToMap(this, Station->MapName);
 }
 
 void ASRGameMode::RegisterStationObjectives(int32 Total)
@@ -249,7 +271,7 @@ void ASRGameMode::ReturnToSectorMap()
 		return;
 	}
 	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[Sector] returning to the sector map."));
-	UGameplayStatics::OpenLevel(this, SRSector::GetSectorMapName());
+	SRTravelToMap(this, SRSector::GetSectorMapName());
 }
 
 int32 ASRGameMode::CountConnectedPlayers(const AController* IgnoredController) const
