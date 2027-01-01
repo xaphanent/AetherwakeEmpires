@@ -7,6 +7,7 @@
 class ASRGameMode;
 class ASRMarineCharacter;
 class ASRPlayerController;
+class ASREnemyCharacter;
 
 /**
  * Headless M6 sector flow check started on /Game/Maps/L_Sector with -SRSectorFlowTest.
@@ -41,6 +42,8 @@ protected:
 
 	void BackupProfile();
 	void RestoreProfile();
+	ASREnemyCharacter* FindLiveMiniBoss() const;
+	ASRMarineCharacter* FindLiveMarine() const;
 
 	float StageStartTime = -1.0f;
 	float AcidWarningHealth = 0.0f;

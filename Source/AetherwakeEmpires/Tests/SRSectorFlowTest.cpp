@@ -284,7 +284,7 @@ void ASRSectorFlowTest::Tick(float DeltaSeconds)
 		}
 
 		// A real MiniBoss fight on the returned sector map. The normal AI must pick Acid Pool.
-		ASRMarineCharacter* Marine = PC ? Cast<ASRMarineCharacter>(PC->GetPawn()) : nullptr;
+		ASRMarineCharacter* Marine = FindLiveMarine();
 		ASREnemyCharacter* MiniBoss = GameMode && Marine
 			? GameMode->SpawnEnemyOfArchetypeNear(Marine, ESREnemyArchetype::AlienMiniBoss, 0.0f, 0.0f)
 			: nullptr;
@@ -313,17 +313,8 @@ void ASRSectorFlowTest::Tick(float DeltaSeconds)
 			Finish();
 			return;
 		}
-		ASREnemyCharacter* MiniBoss = nullptr;
-		for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
-		{
-			if (IsValid(*It) && It->IsAlive())
-			{
-				MiniBoss = *It;
-				break;
-			}
-		}
-		ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(GetWorld()->GetFirstPlayerController()
-			? GetWorld()->GetFirstPlayerController()->GetPawn() : nullptr);
+		ASREnemyCharacter* MiniBoss = FindLiveMiniBoss();
+		ASRMarineCharacter* Marine = FindLiveMarine();
 		if (!MiniBoss || !Marine || !Marine->IsAlive())
 		{
 			Check(false, TEXT("real MiniBoss fight stays active on L_Sector"),
@@ -380,17 +371,8 @@ void ASRSectorFlowTest::Tick(float DeltaSeconds)
 			Finish();
 			return;
 		}
-		ASREnemyCharacter* MiniBoss = nullptr;
-		for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
-		{
-			if (IsValid(*It) && It->IsAlive())
-			{
-				MiniBoss = *It;
-				break;
-			}
-		}
-		ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(GetWorld()->GetFirstPlayerController()
-			? GetWorld()->GetFirstPlayerController()->GetPawn() : nullptr);
+		ASREnemyCharacter* MiniBoss = FindLiveMiniBoss();
+		ASRMarineCharacter* Marine = FindLiveMarine();
 		if (!MiniBoss || !Marine)
 		{
 			Check(false, TEXT("Acid Pool warning resolves on L_Sector"), TEXT("boss or Marine missing"));
@@ -419,6 +401,28 @@ void ASRSectorFlowTest::Tick(float DeltaSeconds)
 		MiniBoss->Destroy();
 		Finish();
 	}
+}
+
+ASREnemyCharacter* ASRSectorFlowTest::FindLiveMiniBoss() const
+{
+	if (!GetWorld())
+	{
+		return nullptr;
+	}
+	for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
+	{
+		if (IsValid(*It) && It->IsAlive() && It->GetEnemyArchetype() == ESREnemyArchetype::AlienMiniBoss)
+		{
+			return *It;
+		}
+	}
+	return nullptr;
+}
+
+ASRMarineCharacter* ASRSectorFlowTest::FindLiveMarine() const
+{
+	APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	return PC ? Cast<ASRMarineCharacter>(PC->GetPawn()) : nullptr;
 }
 
 void ASRSectorFlowTest::Check(bool bCondition, const FString& Step, const FString& Detail)

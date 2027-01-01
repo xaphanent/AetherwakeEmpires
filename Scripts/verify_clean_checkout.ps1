@@ -3,9 +3,10 @@
 # self-test, the station seed gate, the L_Sector default map check, the sector flow check
 # (L_Sector map, station select, room objectives and the live MiniBoss Acid Pool HUD and
 # ground marker check), the saved-loadout restart check (a fresh mission start opens the
-# pre-deploy screen with the saved Marine loadout), the station impact check, the station corridor capture,
-# the two-player join/leave co-op scaling check, the two-player boss check, the two-client
-# boss and encounter check, and the Light, Medium, and Heavy headless weapon hold captures.
+# pre-deploy screen with the saved Marine loadout), the station impact check, the station
+# corridor capture, the two-player join/leave co-op scaling check, the two-player boss
+# check, the two-client boss and encounter check, and the Light, Medium, and Heavy headless
+# weapon hold captures.
 # Fails if any command, report, or log shows a failure, or a material, Nanite, C4459, or C4996 warning.
 # On failure, keeps the command logs and every saved test report file in one folder for upload.
 $ErrorActionPreference = "Continue"
