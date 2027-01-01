@@ -1,7 +1,8 @@
 # Clean-checkout verification for AetherwakeEmpires.
 # Creates a fresh tracked-only worktree at HEAD, builds it, runs the Utility Intelligence
-# self-test, the station seed gate, the sector flow check (L_Sector map, station select and
-# room objectives), the station impact check, the station corridor capture,
+# self-test, the station seed gate, the L_Sector default map check, the sector flow check
+# (L_Sector map, station select, room objectives and the live MiniBoss Acid Pool HUD and
+# ground marker check), the station impact check, the station corridor capture,
 # the two-player join/leave co-op scaling check, the two-player boss check, the two-client
 # boss and encounter check, and the Light, Medium, and Heavy headless weapon hold captures.
 # Fails if any command, report, or log shows a failure, or a material, Nanite, C4459, or C4996 warning.
@@ -158,6 +159,44 @@ function Test-CorridorReport([string]$ReportPath) {
     }
 }
 
+function Test-SectorFlowReport([string]$ReportPath) {
+    Test-PassReport "Sector flow" $ReportPath 28
+    if (-not (Test-Path -LiteralPath $ReportPath)) {
+        return
+    }
+    $Text = Get-Content -Path $ReportPath -Raw
+    $RequiredChecks = @(
+        'PASS: real MiniBoss AI uses Acid Pool during a live fight on L_Sector',
+        'PASS: Acid Pool warning shows on the HUD during a live MiniBoss fight on L_Sector',
+        'PASS: Acid Pool ground marker shows the danger area on the L_Sector floor',
+        'PASS: Acid Pool warning hurts the Marine and clears the marker on L_Sector'
+    )
+    foreach ($RequiredCheck in $RequiredChecks) {
+        if ($Text -notmatch [regex]::Escape($RequiredCheck)) {
+            Add-Failure "Sector flow report is missing check: $RequiredCheck"
+        }
+    }
+}
+
+function Test-SectorDefaultMap([string]$Root) {
+    $MapAsset = Join-Path $Root "Content\Maps\L_Sector.umap"
+    if (-not (Test-Path -LiteralPath $MapAsset)) {
+        Add-Failure "L_Sector map asset missing: $MapAsset"
+    }
+    $EngineConfig = Join-Path $Root "Config\DefaultEngine.ini"
+    if (-not (Test-Path -LiteralPath $EngineConfig)) {
+        Add-Failure "Engine config missing: $EngineConfig"
+        return
+    }
+    $Match = Select-String -LiteralPath $EngineConfig -Pattern '^\s*GameDefaultMap\s*=\s*(.+?)\s*$' | Select-Object -First 1
+    $DefaultMap = if ($Match -and $Match.Matches.Count -gt 0) { $Match.Matches[0].Groups[1].Value.Trim() } else { "" }
+    if ($DefaultMap -ne "/Game/Maps/L_Sector") {
+        Add-Failure "GameDefaultMap is not /Game/Maps/L_Sector (found: '$DefaultMap')"
+        return
+    }
+    Write-Host "PASS: L_Sector default map is set in Config/DefaultEngine.ini and Content/Maps/L_Sector.umap exists."
+}
+
 function Test-WarningLine([string]$Line) {
     foreach ($Pattern in $WarningPatterns) {
         if ($Line -match $Pattern) {
@@ -215,6 +254,10 @@ try {
     }
     $WorktreeAdded = $true
 
+    Write-Host ""
+    Write-Host "=== L_Sector default map check ==="
+    Test-SectorDefaultMap $Worktree
+
     $BuildLog = Join-Path $LogDir "build.log"
     $FailuresBeforeBuild = $Failures.Count
     $BuildScript = Join-Path $Worktree "Scripts\build.ps1"
@@ -247,7 +290,7 @@ try {
 
         $SectorFlowScript = Join-Path $Worktree "Scripts\run_sector_flow_test.ps1"
         Invoke-CommandStep "Sector flow check" $SectorFlowScript @() (Join-Path $LogDir "sector_flow.log")
-        Test-PassReport "Sector flow" (Join-Path $Worktree "Saved\SectorFlowReport.txt")
+        Test-SectorFlowReport (Join-Path $Worktree "Saved\SectorFlowReport.txt")
 
         $CoopScaleScript = Join-Path $Worktree "Scripts\run_net_coop_scale_test.ps1"
         Invoke-CommandStep "Two-player join/leave co-op scaling" $CoopScaleScript @() (Join-Path $LogDir "net_coop_scale.log")

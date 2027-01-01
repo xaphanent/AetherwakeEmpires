@@ -2615,7 +2615,7 @@ The sector map controls are `Left` / `Right` for station select, `Enter` to depl
 
 Each generated station room holds one replicated objective actor (`Station/SRStationObjective.h/.cpp`) tied to its room role: Bridge command uplink, Engineering power, Medical supplies, Hangar airlock, Barracks lockers, Cargo manifest, Armory cache, Galley stores and Reactor stabilization. The station generator places one objective in each room from the current layout, away from cover, doors and fixtures, so a different generated room set changes the mission objective list. The HUD shows the objective checklist and an `[E]` prompt at the beacon. The mission completes only when all room objectives are complete and the encounter is cleared.
 
-Run `Scripts/run_sector_flow_test.ps1` to check the map, station select, deploy, active quest, corporate station build, per-room objectives, objective gating, quest completion and return to the sector map. It writes `Saved/SectorFlowReport.txt`.
+Run `Scripts/run_sector_flow_test.ps1` to check the map, station select, deploy, active quest, corporate station build, per-room objectives, objective gating, quest completion and return to the sector map. On the returned `L_Sector` map it also starts a live MiniBoss fight and checks that the AI selects Acid Pool, the HUD warning shows, the floor marker uses the target area, and the impact damages the Marine and clears the marker. It writes `Saved/SectorFlowReport.txt`.
 
 ## Clean-checkout limits
 
@@ -2631,8 +2631,9 @@ and count scaling, boss phases and abilities, distinct MiniBoss Acid Pool and Bo
 attack sets, the Acid Pool HUD warning cue and world danger-area marker, normal MiniBoss Acid Pool to Volley alternation, per-player saved boss memory with V1 and V2 player keys and target-specific adaptation, low-cover Shockwave, the join during a boss
 wave check, and the 4-player wave
 spawn check), the station
-seed gate (100 seeds), the sector flow check (L_Sector map, station select and room
-objectives), the station impact check, station corridor capture, the M4 co-op
+seed gate (100 seeds), the sector flow check (L_Sector map, station select, room
+objectives and the live MiniBoss Acid Pool HUD and ground marker check), the station impact
+check, station corridor capture, the M4 co-op
 behavior gate, and Light, Medium,
 and Heavy headless weapon hold captures. The M4 co-op behavior gate runs the two-player boss
 check (`Scripts/run_net_boss_test.ps1`, covering wave enemy count scaling, boss phases,

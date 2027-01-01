@@ -65,6 +65,8 @@ Run the headless sector flow check:
 .\Scripts\run_sector_flow_test.ps1
 ```
 
+The check also starts a live MiniBoss fight on the returned `L_Sector` map and verifies the Acid Pool HUD warning, the floor danger marker, and the impact damage.
+
 ## Station map
 
 The station map is `/Game/Maps/L_Station`. The map holds one station generator and one PlayerStart.

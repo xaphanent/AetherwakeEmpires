@@ -11,8 +11,9 @@ class ASRPlayerController;
 /**
  * Headless M6 sector flow check started on /Game/Maps/L_Sector with -SRSectorFlowTest.
  * It checks the sector map and station select, deploys to the corporate station, checks the
- * active quest and corporate station build, completes the mission, and checks the return to
- * the sector map with the quest marked complete.
+ * active quest and corporate station build, completes the mission, checks the return to
+ * the sector map with the quest marked complete, and then runs a live MiniBoss fight on
+ * L_Sector to check the Acid Pool HUD warning, floor marker and impact damage.
  */
 UCLASS()
 class AETHERWAKEEMPIRES_API ASRSectorFlowTest : public AActor
@@ -42,4 +43,5 @@ protected:
 	void RestoreProfile();
 
 	float StageStartTime = -1.0f;
+	float AcidWarningHealth = 0.0f;
 };

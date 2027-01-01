@@ -2,11 +2,13 @@
 
 #include "AetherwakeEmpires.h"
 #include "AI/SRAlienWaveSpawner.h"
+#include "AI/SREnemyCharacter.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Game/SRGameMode.h"
 #include "Game/SRPlayerController.h"
 #include "Game/SRSectorGameState.h"
+#include "Game/SRHUD.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
@@ -275,6 +277,146 @@ void ASRSectorFlowTest::Tick(float DeltaSeconds)
 			TEXT("replicated mission objective progress is complete on return"),
 			FString::Printf(TEXT("completed=%d/%d"), SectorState ? SectorState->GetObjectivesCompleted() : -1,
 				SectorState ? SectorState->GetObjectivesTotal() : -1));
+		if (Failures > 0)
+		{
+			Finish();
+			return;
+		}
+
+		// A real MiniBoss fight on the returned sector map. The normal AI must pick Acid Pool.
+		ASRMarineCharacter* Marine = PC ? Cast<ASRMarineCharacter>(PC->GetPawn()) : nullptr;
+		ASREnemyCharacter* MiniBoss = GameMode && Marine
+			? GameMode->SpawnEnemyOfArchetypeNear(Marine, ESREnemyArchetype::AlienMiniBoss, 0.0f, 0.0f)
+			: nullptr;
+		if (!MiniBoss)
+		{
+			Check(false, TEXT("live MiniBoss spawns on L_Sector for the Acid Pool warning check"),
+				FString::Printf(TEXT("marine=%s gameMode=%s"), Marine ? *Marine->GetName() : TEXT("none"),
+					GameMode ? *GameMode->GetName() : TEXT("none")));
+			Finish();
+			return;
+		}
+		StageStartTime = Now;
+		RunStage = 3;
+		UE_LOG(LogAetherwakeEmpires, Warning,
+			TEXT("[SectorFlow] live MiniBoss fight on L_Sector: spawned %s near %s; waiting for AI Acid Pool."),
+			*MiniBoss->GetName(), *Marine->GetName());
+		return;
+	}
+
+	if (RunStage == 3)
+	{
+		if (Now - StageStartTime > 15.0f)
+		{
+			Check(false, TEXT("real MiniBoss fight starts the Acid Pool warning on L_Sector"),
+				FString::Printf(TEXT("no Acid Pool warning after %.1f s"), Now - StageStartTime));
+			Finish();
+			return;
+		}
+		ASREnemyCharacter* MiniBoss = nullptr;
+		for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
+		{
+			if (IsValid(*It) && It->IsAlive())
+			{
+				MiniBoss = *It;
+				break;
+			}
+		}
+		ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(GetWorld()->GetFirstPlayerController()
+			? GetWorld()->GetFirstPlayerController()->GetPawn() : nullptr);
+		if (!MiniBoss || !Marine || !Marine->IsAlive())
+		{
+			Check(false, TEXT("real MiniBoss fight stays active on L_Sector"),
+				FString::Printf(TEXT("boss=%s marine=%s"), MiniBoss ? *MiniBoss->GetName() : TEXT("none"),
+					Marine ? *Marine->GetName() : TEXT("none")));
+			Finish();
+			return;
+		}
+		if (!MiniBoss->IsBossAcidWarningActive() || MiniBoss->GetActiveBossAbility() != ESRBossAbility::AcidPool)
+		{
+			return;
+		}
+
+		Check(MiniBoss->GetLastBossAbility() == ESRBossAbility::AcidPool && MiniBoss->GetBossAbilityUseCount() > 0,
+			TEXT("real MiniBoss AI uses Acid Pool during a live fight on L_Sector"),
+			FString::Printf(TEXT("ability=%s uses=%d distance=%.0f"),
+				*UEnum::GetValueAsString(MiniBoss->GetLastBossAbility()), MiniBoss->GetBossAbilityUseCount(),
+				FVector::Dist2D(MiniBoss->GetActorLocation(), Marine->GetActorLocation())));
+
+		FString HudLabel;
+		float HudFraction = 0.0f;
+		const bool bHudWarning = ASRHUD::GetActiveAcidWarning(GetWorld(), HudLabel, HudFraction);
+		Check(bHudWarning && HudLabel.Contains(TEXT("ACID POOL INCOMING")) && HudFraction > 0.0f && HudFraction <= 1.0f,
+			TEXT("Acid Pool warning shows on the HUD during a live MiniBoss fight on L_Sector"),
+			FString::Printf(TEXT("label=\"%s\" fraction=%.2f remaining=%.2f s"),
+				*HudLabel, HudFraction, MiniBoss->GetBossAcidWarningRemaining()));
+
+		const FVector CueLocation = MiniBoss->GetBossAcidWarningCueLocation();
+		const float CueRadius = MiniBoss->GetBossAcidWarningCueRadius();
+		const FVector TargetLocation = MiniBoss->GetBossAcidTargetLocation();
+		const float BaseRadius = MiniBoss->GetBossAcidRadius();
+		const bool bWorldCue = MiniBoss->IsBossAcidWarningCueVisible()
+			&& FVector::Dist2D(CueLocation, TargetLocation) <= 5.0f
+			&& CueRadius >= BaseRadius - 1.0f && CueRadius <= BaseRadius * 1.6f
+			&& CueLocation.Z >= -10.0f && CueLocation.Z <= 10.0f;
+		Check(bWorldCue, TEXT("Acid Pool ground marker shows the danger area on the L_Sector floor"),
+			FString::Printf(TEXT("visible=%d cue=(%.0f,%.0f,%.0f) target=(%.0f,%.0f,%.0f) radius=%.0f"),
+				MiniBoss->IsBossAcidWarningCueVisible() ? 1 : 0,
+				CueLocation.X, CueLocation.Y, CueLocation.Z,
+				TargetLocation.X, TargetLocation.Y, TargetLocation.Z, CueRadius));
+
+		AcidWarningHealth = Marine->GetHealth();
+		StageStartTime = Now;
+		RunStage = 4;
+		return;
+	}
+
+	if (RunStage == 4)
+	{
+		if (Now - StageStartTime > 10.0f)
+		{
+			Check(false, TEXT("Acid Pool warning resolves on L_Sector"),
+				FString::Printf(TEXT("warning did not resolve after %.1f s"), Now - StageStartTime));
+			Finish();
+			return;
+		}
+		ASREnemyCharacter* MiniBoss = nullptr;
+		for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
+		{
+			if (IsValid(*It) && It->IsAlive())
+			{
+				MiniBoss = *It;
+				break;
+			}
+		}
+		ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(GetWorld()->GetFirstPlayerController()
+			? GetWorld()->GetFirstPlayerController()->GetPawn() : nullptr);
+		if (!MiniBoss || !Marine)
+		{
+			Check(false, TEXT("Acid Pool warning resolves on L_Sector"), TEXT("boss or Marine missing"));
+			Finish();
+			return;
+		}
+		if (MiniBoss->IsBossAcidWarningActive())
+		{
+			AcidWarningHealth = Marine->GetHealth();
+			return;
+		}
+
+		const float HealthAfter = Marine->GetHealth();
+		FString ClearedLabel;
+		float ClearedFraction = 0.0f;
+		const bool bHudCleared = !ASRHUD::GetActiveAcidWarning(GetWorld(), ClearedLabel, ClearedFraction);
+		const bool bCueCleared = !MiniBoss->IsBossAcidWarningCueVisible();
+		const bool bResolved = Marine->IsAlive()
+			&& MiniBoss->GetLastBossAbility() == ESRBossAbility::AcidPool
+			&& HealthAfter < AcidWarningHealth - 0.5f
+			&& bHudCleared && bCueCleared;
+		Check(bResolved, TEXT("Acid Pool warning hurts the Marine and clears the marker on L_Sector"),
+			FString::Printf(TEXT("health %.1f -> %.1f hudCleared=%d markerCleared=%d last=%s"),
+				AcidWarningHealth, HealthAfter, bHudCleared ? 1 : 0, bCueCleared ? 1 : 0,
+				*UEnum::GetValueAsString(MiniBoss->GetLastBossAbility())));
+		MiniBoss->Destroy();
 		Finish();
 	}
 }
