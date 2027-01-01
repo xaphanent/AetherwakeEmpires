@@ -3547,45 +3547,6 @@ TArray<FVector> ASRStationGenerator::GetLootCrateWorldLocations() const
 	return Locations;
 }
 
-int32 ASRStationGenerator::GetStationObjectiveCount() const
-{
-	int32 Count = 0;
-	for (const ASRStationObjective* Objective : StationObjectives)
-	{
-		if (IsValid(Objective))
-		{
-			++Count;
-		}
-	}
-	return Count;
-}
-
-int32 ASRStationGenerator::GetCompletedStationObjectiveCount() const
-{
-	int32 Count = 0;
-	for (const ASRStationObjective* Objective : StationObjectives)
-	{
-		if (IsValid(Objective) && Objective->IsCompleted())
-		{
-			++Count;
-		}
-	}
-	return Count;
-}
-
-TArray<FVector> ASRStationGenerator::GetStationObjectiveWorldLocations() const
-{
-	TArray<FVector> Locations;
-	for (const ASRStationObjective* Objective : StationObjectives)
-	{
-		if (IsValid(Objective))
-		{
-			Locations.Add(Objective->GetActorLocation());
-		}
-	}
-	return Locations;
-}
-
 void ASRStationGenerator::SpawnWeaponBench(const FVector& LocalLocation)
 {
 	UWorld* World = GetWorld();

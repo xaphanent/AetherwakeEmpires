@@ -2173,7 +2173,7 @@ ASRStationObjective* ASRMarineCharacter::FindNearbyStationObjective() const
 		return nullptr;
 	}
 	ASRStationObjective* Best = nullptr;
-	float BestDistanceSq = FMath::Square(ASRStationObjective::InteractRadiusCm + 40.0f);
+	float BestDistanceSq = FMath::Square(ASRStationObjective::InteractRadiusCm);
 	for (TActorIterator<ASRStationObjective> It(World); It; ++It)
 	{
 		if (It->IsCompleted())

@@ -147,7 +147,7 @@ bool ASRStationObjective::CanInteract(const ASRMarineCharacter* Marine) const
 		return false;
 	}
 	return FVector::DistSquared(Marine->GetActorLocation(), GetActorLocation())
-		<= FMath::Square(InteractRadiusCm + 40.0f);
+		<= FMath::Square(InteractRadiusCm);
 }
 
 bool ASRStationObjective::Complete(ASRMarineCharacter* Marine)

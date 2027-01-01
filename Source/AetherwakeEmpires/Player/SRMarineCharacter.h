@@ -115,10 +115,6 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Marine")
 	bool IsFlashBlinded() const;
 
-	/** Remaining flashbang blindness, in seconds. Server-authoritative and replicated. */
-	UFUNCTION(BlueprintPure, Category = "Marine")
-	float GetFlashBlindRemaining() const { return FlashBlindRemaining; }
-
 	UFUNCTION(BlueprintPure, Category = "Marine")
 	bool IsInCover() const;
 

@@ -39,8 +39,8 @@ public:
 	virtual void BeginPlay() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-	/** Distance in cm at which a Marine can complete the objective. */
-	static constexpr float InteractRadiusCm = 280.0f;
+	/** Distance in cm at which a Marine can find and complete the objective. */
+	static constexpr float InteractRadiusCm = 320.0f;
 
 	/** Server: set the definition and room data before the first network update. */
 	void InitObjective(SRStation::ERoomRole InRole, int32 InRoomIndex);

@@ -215,9 +215,6 @@ public:
 
 	/** One mission objective per generated room on an active sector mission. */
 	const TArray<TObjectPtr<ASRStationObjective>>& GetStationObjectives() const { return StationObjectives; }
-	int32 GetStationObjectiveCount() const;
-	int32 GetCompletedStationObjectiveCount() const;
-	TArray<FVector> GetStationObjectiveWorldLocations() const;
 
 	/** Enterable ASRCoverActor actors spawned for the layout cover pieces. */
 	const TArray<TObjectPtr<ASRCoverActor>>& GetCoverActors() const { return CoverActors; }

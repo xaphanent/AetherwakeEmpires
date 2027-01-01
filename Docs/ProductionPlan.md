@@ -2609,7 +2609,7 @@ and both capture audits have 0 audit failures.
 
 ## M6 sector map start
 
-`/Game/Maps/L_Sector` is the default game map. It is a small hub room built by `Scripts/Python/build_sector_level.py`. The C++ sector flow uses `Sector/SRSectorState.h/.cpp` for the station list and persistent quest state, `Game/SRSectorGameState.h/.cpp` for the replicated HUD state, `ASRGameMode::RequestStationDeploy` for travel, and `ASRGameMode::CompleteSectorMission` for the return trip. `ASRGameMode::NotifyAlienEncounterCleared` completes the active sector quest and opens `L_Sector` after 1.5 s. The selected station's corporate flag applies to the station generator on `L_Station`.
+`/Game/Maps/L_Sector` is the default game map. It is a small hub room built by `Scripts/Python/build_sector_level.py`. The C++ sector flow uses `Sector/SRSectorState.h/.cpp` for the station list and persistent quest state, `Game/SRSectorGameState.h/.cpp` for the replicated HUD state, `ASRGameMode::RequestStationDeploy` for travel, and `ASRGameMode::CompleteSectorMission` for the return trip. `ASRGameMode::NotifyAlienEncounterCleared` records the encounter clear. `TryCompleteSectorMission` completes the active sector quest and opens `L_Sector` after 1.5 s when every room objective is also complete. The selected station's corporate flag applies to the station generator on `L_Station`.
 
 The sector map controls are `Left` / `Right` for station select, `Enter` to deploy and `H` for the pre-deploy loadout. The two station choices are Relay Station K-7 (derelict) and Relay Station K-9 (corporate); both open `L_Station` for this minimal pass. The single quest is `Clear the Relay Station`. It starts when the player deploys and requires a cleared Robot Alien encounter plus every generated room objective, then the quest status stays `COMPLETE` on the returned sector map.
 
@@ -2631,7 +2631,8 @@ and count scaling, boss phases and abilities, distinct MiniBoss Acid Pool and Bo
 attack sets, the Acid Pool HUD warning cue and world danger-area marker, normal MiniBoss Acid Pool to Volley alternation, per-player saved boss memory with V1 and V2 player keys and target-specific adaptation, low-cover Shockwave, the join during a boss
 wave check, and the 4-player wave
 spawn check), the station
-seed gate (100 seeds), the station impact check, station corridor capture, the M4 co-op
+seed gate (100 seeds), the sector flow check (L_Sector map, station select and room
+objectives), the station impact check, station corridor capture, the M4 co-op
 behavior gate, and Light, Medium,
 and Heavy headless weapon hold captures. The M4 co-op behavior gate runs the two-player boss
 check (`Scripts/run_net_boss_test.ps1`, covering wave enemy count scaling, boss phases,

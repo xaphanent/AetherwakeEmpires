@@ -47,12 +47,6 @@ void ASRSectorFlowTest::Tick(float DeltaSeconds)
 		return;
 	}
 	const float Now = GetWorld()->GetTimeSeconds();
-	if (StageStartTime < 0.0f)
-	{
-		StageStartTime = Now;
-		return;
-	}
-
 	const FString MapName = UWorld::RemovePIEPrefix(GetWorld()->GetMapName());
 	if (RunStage == 0)
 	{
@@ -206,15 +200,8 @@ void ASRSectorFlowTest::Tick(float DeltaSeconds)
 			ASRStationObjective* Objective = Objectives[Index];
 			Marine->SetActorLocation(Objective->GetActorLocation() + FVector(0.0f, 0.0f, 100.0f));
 			Marine->RefreshStationInteraction();
-			if (Index == 0)
-			{
-				// First interaction uses the server request path, like a real E press.
-				Marine->Server_InteractStationObjective_Implementation();
-			}
-			else
-			{
-				Objective->Complete(Marine);
-			}
+			// Each interaction uses the server request path, like a real E press.
+			Marine->Server_InteractStationObjective_Implementation();
 			if (!Objective->IsCompleted() || GameMode->GetStationObjectiveCompletedCount() != Index + 1)
 			{
 				bCompletedAll = false;
@@ -288,7 +275,6 @@ void ASRSectorFlowTest::Tick(float DeltaSeconds)
 			TEXT("replicated mission objective progress is complete on return"),
 			FString::Printf(TEXT("completed=%d/%d"), SectorState ? SectorState->GetObjectivesCompleted() : -1,
 				SectorState ? SectorState->GetObjectivesTotal() : -1));
-		RestoreProfile();
 		Finish();
 	}
 }

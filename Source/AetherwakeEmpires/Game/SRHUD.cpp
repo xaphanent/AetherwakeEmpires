@@ -108,7 +108,7 @@ void ASRHUD::DrawHUD()
 	DrawHints(Width, Height);
 	DrawStationInteraction(Marine, Width, Height);
 	DrawEncounterStatus(Width, Height);
-	DrawMissionObjectives(Width, Height);
+	DrawMissionObjectives();
 	DrawShockwaveWarning(Width, Height);
 	DrawAcidWarning(Width, Height);
 
@@ -324,7 +324,7 @@ void ASRHUD::DrawStationInteraction(const ASRMarineCharacter* Marine, float Scre
 	{
 		if (!Objective->IsCompleted()
 			&& FVector::DistSquared(Marine->GetActorLocation(), Objective->GetActorLocation())
-				<= FMath::Square(ASRStationObjective::InteractRadiusCm + 40.0f))
+				<= FMath::Square(ASRStationObjective::InteractRadiusCm))
 		{
 			DrawLabel(FString::Printf(TEXT("[E] %s - %s"), *Objective->GetPromptText(), *Objective->GetRoomName().ToUpper()),
 				ScreenWidth * 0.5f - 260.0f, ScreenHeight * 0.64f, FLinearColor(0.92f, 1.0f, 0.62f), 1.15f);
@@ -342,7 +342,7 @@ void ASRHUD::DrawStationInteraction(const ASRMarineCharacter* Marine, float Scre
 	}
 }
 
-void ASRHUD::DrawMissionObjectives(float ScreenWidth, float ScreenHeight)
+void ASRHUD::DrawMissionObjectives()
 {
 	const UWorld* World = GetWorld();
 	if (!World)

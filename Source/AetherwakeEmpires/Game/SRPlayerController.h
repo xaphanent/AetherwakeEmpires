@@ -120,12 +120,14 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 
 private:
 	void RefreshPendingFromMarine();
 	TArray<FName> GetSelectablePaletteIds() const;
 	TArray<FName> GetSelectableWeaponIds() const;
 
+	bool bPendingInitialLoadoutOpen = false;
 	bool bLoadoutScreenOpen = false;
 	int32 PendingLoadoutPreset = 1;
 	FName PendingLoadoutOutfit;

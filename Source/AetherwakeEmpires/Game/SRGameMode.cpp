@@ -113,7 +113,7 @@ void ASRGameMode::SyncSectorGameState()
 	{
 		const FSRSectorRuntimeState& State = FSRSectorRuntimeState::Get();
 		SectorState->ApplySectorState(State.SelectedStationIndex, State.QuestStatus,
-			State.ActiveStationId, State.LastMissionSummary, State.ObjectivesTotal, State.ObjectivesCompleted);
+			State.LastMissionSummary, State.ObjectivesTotal, State.ObjectivesCompleted);
 	}
 }
 

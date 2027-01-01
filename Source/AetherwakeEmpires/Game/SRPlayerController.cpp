@@ -36,7 +36,26 @@ void ASRPlayerController::BeginPlay()
 		bSectorSelectionTouched = false;
 		return;
 	}
-	OpenLoadoutScreen();
+	// The Marine applies its saved loadout in its own BeginPlay. Wait for that so the
+	// initial screen starts from the restored armor, outfit, palette and weapon.
+	bPendingInitialLoadoutOpen = true;
+}
+
+void ASRPlayerController::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (!bPendingInitialLoadoutOpen)
+	{
+		return;
+	}
+	if (const ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(GetPawn()))
+	{
+		if (Marine->HasActorBegunPlay())
+		{
+			bPendingInitialLoadoutOpen = false;
+			OpenLoadoutScreen();
+		}
+	}
 }
 
 void ASRPlayerController::Server_StopMarineFiring_Implementation(int32 FireSeq, float HoldSeconds)

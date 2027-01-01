@@ -168,4 +168,5 @@ def write_report(start):
 
 
 if __name__ == "__main__":
-    build()
+    if not build():
+        raise RuntimeError("Sector level build failed")

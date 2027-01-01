@@ -34,7 +34,7 @@ protected:
 	void DrawHints(float ScreenWidth, float ScreenHeight);
 	void DrawStationInteraction(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight);
 	void DrawEncounterStatus(float ScreenWidth, float ScreenHeight);
-	void DrawMissionObjectives(float ScreenWidth, float ScreenHeight);
+	void DrawMissionObjectives();
 	void DrawShockwaveWarning(float ScreenWidth, float ScreenHeight);
 	void DrawAcidWarning(float ScreenWidth, float ScreenHeight);
 	void DrawBenchPanel(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight);

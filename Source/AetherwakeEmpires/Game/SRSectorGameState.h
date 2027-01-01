@@ -23,9 +23,6 @@ public:
 	ESRSectorQuestStatus GetQuestStatus() const { return QuestStatus; }
 
 	UFUNCTION(BlueprintPure, Category = "Sector")
-	FName GetActiveStationId() const { return ActiveStationId; }
-
-	UFUNCTION(BlueprintPure, Category = "Sector")
 	const FString& GetLastMissionSummary() const { return LastMissionSummary; }
 
 	UFUNCTION(BlueprintPure, Category = "Objective")
@@ -36,8 +33,7 @@ public:
 
 	/** Server only: copies the authoritative sector state to this replicated actor. */
 	void ApplySectorState(int32 InSelectedStationIndex, ESRSectorQuestStatus InQuestStatus,
-		FName InActiveStationId, const FString& InLastMissionSummary, int32 InObjectivesTotal,
-		int32 InObjectivesCompleted);
+		const FString& InLastMissionSummary, int32 InObjectivesTotal, int32 InObjectivesCompleted);
 
 protected:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Sector")
@@ -45,9 +41,6 @@ protected:
 
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Sector")
 	ESRSectorQuestStatus QuestStatus = ESRSectorQuestStatus::NotStarted;
-
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Sector")
-	FName ActiveStationId = NAME_None;
 
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Sector")
 	FString LastMissionSummary;
