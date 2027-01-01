@@ -14,7 +14,6 @@ class AETHERWAKEEMPIRES_API ASRNetSectorFlowClientRelay : public AActor
 
 public:
 	ASRNetSectorFlowClientRelay();
-	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	void Init(ASRNetSectorFlowTest* InHostTest);
 

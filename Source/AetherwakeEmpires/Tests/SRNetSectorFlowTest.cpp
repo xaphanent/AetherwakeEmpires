@@ -51,11 +51,6 @@ ASRNetSectorFlowClientRelay::ASRNetSectorFlowClientRelay()
 	SetReplicates(true);
 }
 
-void ASRNetSectorFlowClientRelay::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
-{
-	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-}
-
 void ASRNetSectorFlowClientRelay::Init(ASRNetSectorFlowTest* InHostTest)
 {
 	HostTest = InHostTest;
@@ -580,8 +575,6 @@ void ASRNetSectorFlowTest::Tick(float DeltaSeconds)
 			}
 			return;
 		}
-		Check(true, TEXT("client acknowledges the returned L_Sector state"),
-			FString::Printf(TEXT("acked=%d"), ClientAckedStage));
 		Finish(NetSectorHostExitDelaySeconds);
 	}
 }
@@ -767,7 +760,6 @@ void ASRNetSectorFlowObserver::Tick(float DeltaSeconds)
 
 	ASRSectorGameState* SectorState = World->GetGameState<ASRSectorGameState>();
 	ASRPlayerController* PC = Cast<ASRPlayerController>(LocalPC);
-	const FSRSectorRuntimeState& State = FSRSectorRuntimeState::Get();
 
 	if (ClientStage == 0)
 	{
@@ -794,6 +786,31 @@ void ASRNetSectorFlowObserver::Tick(float DeltaSeconds)
 
 	if (ClientStage == 1)
 	{
+		int32 ObjectiveActors = 0;
+		TSet<FName> ObjectiveIds;
+		bool bObjectiveActorsValid = true;
+		for (TActorIterator<ASRStationObjective> It(World); It; ++It)
+		{
+			const ASRStationObjective* Objective = *It;
+			if (!IsValid(Objective))
+			{
+				continue;
+			}
+			++ObjectiveActors;
+			ObjectiveIds.Add(Objective->GetObjectiveId());
+			if (Objective->IsCompleted() || Objective->GetObjectiveId().IsNone()
+				|| Objective->GetObjectiveTitle().IsEmpty() || Objective->GetPromptText().IsEmpty()
+				|| Objective->GetRoomName().IsEmpty() || Objective->GetRoomIndex() < 0)
+			{
+				bObjectiveActorsValid = false;
+			}
+		}
+		const int32 ExpectedObjectives = SectorState ? SectorState->GetObjectivesTotal() : 0;
+		if ((ObjectiveActors != ExpectedObjectives || ObjectiveIds.Num() != ObjectiveActors || !bObjectiveActorsValid)
+			&& MapTime < NetSectorClientMapTimeoutSeconds - 5.0f)
+		{
+			return;
+		}
 		Check(MapName == TEXT("L_Station"), TEXT("client arrives on L_Station after deploy travel"), MapName);
 		Check(PC && LocalPC->GetPawn() != nullptr, TEXT("client keeps a local controller and pawn on L_Station"),
 			FString::Printf(TEXT("pc=%s pawn=%s"), LocalPC ? *LocalPC->GetName() : TEXT("none"),
@@ -810,6 +827,11 @@ void ASRNetSectorFlowObserver::Tick(float DeltaSeconds)
 			TEXT("client sees the replicated station objective total on L_Station"),
 			FString::Printf(TEXT("objectives=%d/%d"), SectorState ? SectorState->GetObjectivesCompleted() : -1,
 				SectorState ? SectorState->GetObjectivesTotal() : -1));
+		Check(ExpectedObjectives > 0 && ObjectiveActors == ExpectedObjectives
+			&& ObjectiveIds.Num() == ObjectiveActors && bObjectiveActorsValid,
+			TEXT("client sees every replicated station objective actor on L_Station"),
+			FString::Printf(TEXT("actors=%d expected=%d uniqueIds=%d valid=%d"), ObjectiveActors,
+				ExpectedObjectives, ObjectiveIds.Num(), bObjectiveActorsValid ? 1 : 0));
 		Check(PC && PC->GetSectorSelectedStationIndex() == 1,
 			TEXT("client controller keeps the corporate station on L_Station"),
 			FString::Printf(TEXT("index=%d"), PC ? PC->GetSectorSelectedStationIndex() : -1));
