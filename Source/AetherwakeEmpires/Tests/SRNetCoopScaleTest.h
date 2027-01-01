@@ -41,6 +41,13 @@ public:
 	ASREnemyCharacter* GetBossEnemy() const { return BossEnemy; }
 	ASREnemyCharacter* GetDeadEscort() const { return DeadEscort; }
 	ASRAlienWaveSpawner* GetBossEncounter() const { return BossEncounter; }
+	ASRAlienWaveSpawner* GetNormalEncounter() const { return NormalEncounter; }
+	ASREnemyCharacter* GetNormalEnemy() const { return NormalEnemy; }
+	float GetPublishedNormalDuoMaxHealth() const { return PublishedNormalDuoMaxHealth; }
+	float GetPublishedNormalFraction() const { return PublishedNormalFraction; }
+	const TArray<TObjectPtr<ASREnemyCharacter>>& GetNormalWaveEnemies() const { return NormalWaveEnemies; }
+	int32 GetPublishedNormalWaveLiving() const { return PublishedNormalWaveLiving; }
+	int32 GetPublishedNormalScaledCount() const { return PublishedNormalScaledCount; }
 	ESRBossPhase GetPublishedBossPhase() const { return PublishedBossPhase; }
 	float GetPublishedBossDuoMaxHealth() const { return PublishedBossDuoMaxHealth; }
 	float GetPublishedBossFraction() const { return PublishedBossFraction; }
@@ -77,6 +84,27 @@ protected:
 	TObjectPtr<ASRAlienWaveSpawner> BossEncounter;
 
 	UPROPERTY(Replicated)
+	TObjectPtr<ASRAlienWaveSpawner> NormalEncounter;
+
+	UPROPERTY(Replicated)
+	TObjectPtr<ASREnemyCharacter> NormalEnemy;
+
+	UPROPERTY(Replicated)
+	TArray<TObjectPtr<ASREnemyCharacter>> NormalWaveEnemies;
+
+	UPROPERTY(Replicated)
+	float PublishedNormalDuoMaxHealth = 0.0f;
+
+	UPROPERTY(Replicated)
+	float PublishedNormalFraction = 0.0f;
+
+	UPROPERTY(Replicated)
+	int32 PublishedNormalWaveLiving = 0;
+
+	UPROPERTY(Replicated)
+	int32 PublishedNormalScaledCount = 0;
+
+	UPROPERTY(Replicated)
 	ESRBossPhase PublishedBossPhase = ESRBossPhase::None;
 
 	UPROPERTY(Replicated)
@@ -111,6 +139,8 @@ protected:
 	float TotalTime = 0.0f;
 	float StateTime = 0.0f;
 	float BaselineFraction = 0.0f;
+	float NormalBaselineFraction = 0.0f;
+	int32 NormalWaveLivingSolo = 0;
 	float BossBaselineFraction = 0.0f;
 	int32 CompletedCycles = 0;
 	int32 State = 0;
@@ -141,6 +171,7 @@ protected:
 	void LogStep(const FString& Step, const FString& Detail);
 	void Finish();
 	void AckStage(int32 Stage);
+	float ExpectedHealth(const ASREnemyCharacter* Enemy, int32 Players) const;
 
 	UPROPERTY()
 	TObjectPtr<ASRNetCoopScaleTest> HostTest;

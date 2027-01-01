@@ -853,6 +853,25 @@ ASREnemyCharacter::ASREnemyCharacter()
 		EnemyMesh->SetStaticMesh(FallbackCylinder.Object);
 	}
 
+	AcidWarningCueMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("AcidWarningCueMesh"));
+	AcidWarningCueMesh->SetupAttachment(GetCapsuleComponent());
+	AcidWarningCueMesh->SetMobility(EComponentMobility::Movable);
+	AcidWarningCueMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	AcidWarningCueMesh->SetGenerateOverlapEvents(false);
+	AcidWarningCueMesh->SetCastShadow(false);
+	AcidWarningCueMesh->SetReceivesDecals(false);
+	AcidWarningCueMesh->SetVisibility(false);
+	if (FallbackCylinder.Succeeded())
+	{
+		AcidWarningCueMesh->SetStaticMesh(FallbackCylinder.Object);
+	}
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> AcidCueMaterial(
+		TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	if (AcidCueMaterial.Succeeded())
+	{
+		AcidWarningCueMesh->SetMaterial(0, AcidCueMaterial.Object);
+	}
+
 	UtilityBrain = CreateDefaultSubobject<USRUtilityBrainComponent>(TEXT("UtilityBrain"));
 	UtilityBrain->bAutoEvaluate = true;
 	UtilityBrain->bAutoFindPlayerMarines = true;
@@ -880,6 +899,7 @@ void ASREnemyCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	DOREPLIFETIME(ASREnemyCharacter, bBossAcidWarningActive);
 	DOREPLIFETIME(ASREnemyCharacter, BossAcidWarningRemaining);
 	DOREPLIFETIME(ASREnemyCharacter, BossAcidTargetLocation);
+	DOREPLIFETIME(ASREnemyCharacter, BossAcidWarningRadius);
 	DOREPLIFETIME(ASREnemyCharacter, MaxHealth);
 	DOREPLIFETIME(ASREnemyCharacter, Health);
 }
@@ -895,6 +915,11 @@ void ASREnemyCharacter::BeginPlay()
 		ApplyArchetypeProfile(EnemyArchetype);
 	}
 	ResolveEnemyMesh();
+	if (AcidWarningCueMesh)
+	{
+		AcidWarningCueMaterial = AcidWarningCueMesh->CreateAndSetMaterialInstanceDynamic(0);
+		UpdateBossWarningCueVisuals();
+	}
 	if (UtilityBrain && !HasAuthority())
 	{
 		UtilityBrain->SetComponentTickEnabled(false);
@@ -936,6 +961,7 @@ void ASREnemyCharacter::Tick(float DeltaSeconds)
 		UpdateCombatState(DeltaSeconds);
 		UpdateUtilityContext();
 	}
+	UpdateBossWarningCueVisuals();
 	UpdateEnemyAnimation(DeltaSeconds);
 }
 
@@ -1369,6 +1395,8 @@ void ASREnemyCharacter::ApplyArchetypeProfile(ESREnemyArchetype Archetype)
 	bBossAcidWarningActive = false;
 	BossAcidWarningRemaining = 0.0f;
 	BossAcidTargetLocation = FVector::ZeroVector;
+	BossAcidWarningRadius = 0.0f;
+	UpdateBossWarningCueVisuals();
 	BossSummonedAdds.Reset();
 	BossVolleyShotsRemaining = 0;
 	BossPhaseTransitionCount = 0;
@@ -1378,6 +1406,7 @@ void ASREnemyCharacter::ApplyArchetypeProfile(ESREnemyArchetype Archetype)
 	NextBossVolleyShotTime = 0.0f;
 	BossFightStartTime = -1.0f;
 	BossFightPlayerStats.Reset();
+	BossFightPlayerLegacyIds.Reset();
 	BossAdaptedPlayerId.Reset();
 	ApplyBossMemoryProfile(Archetype);
 	RefreshCombatStats();
@@ -1426,7 +1455,9 @@ void ASREnemyCharacter::RefreshBossPhase()
 		BossShockwaveImpactTime = 0.0f;
 		bBossAcidWarningActive = false;
 		BossAcidWarningRemaining = 0.0f;
+		BossAcidWarningRadius = 0.0f;
 		ActiveBossAbility = ESRBossAbility::None;
+		UpdateBossWarningCueVisuals();
 		ForceNetUpdate();
 		return;
 	}
@@ -1568,6 +1599,8 @@ bool ASREnemyCharacter::TryUseBossAbility(ESRBossAbility Ability, bool bIgnoreCo
 		BossAcidImpactTime = Now + WarningTime;
 		bBossAcidWarningActive = true;
 		BossAcidWarningRemaining = WarningTime;
+		BossAcidWarningRadius = FMath::Max(50.0f, BossAcidRadius * BossAdaptationRadiusScale);
+		UpdateBossWarningCueVisuals();
 		ForceNetUpdate();
 		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Boss] %s Acid Pool warning started at %s: impact in %.2f s."),
 			*GetName(), *TargetLocation.ToCompactString(), WarningTime);
@@ -1945,10 +1978,64 @@ bool ASREnemyCharacter::CompleteBossAcidWarning()
 	}
 	bBossAcidWarningActive = false;
 	BossAcidWarningRemaining = 0.0f;
+	BossAcidWarningRadius = 0.0f;
 	ActiveBossAbility = ESRBossAbility::None;
+	UpdateBossWarningCueVisuals();
 	ForceNetUpdate();
 	ApplyBossAcidDamage();
 	return true;
+}
+
+void ASREnemyCharacter::UpdateBossWarningCueVisuals()
+{
+	if (!AcidWarningCueMesh)
+	{
+		return;
+	}
+	const bool bShowCue = IsAlive() && bBossAcidWarningActive;
+	AcidWarningCueMesh->SetVisibility(bShowCue, true);
+	bBossAcidWarningCueVisible = bShowCue;
+	if (!bShowCue)
+	{
+		BossAcidWarningCueLocation = FVector::ZeroVector;
+		BossAcidWarningCueRadius = 0.0f;
+		return;
+	}
+	UWorld* World = GetWorld();
+	const float Radius = BossAcidWarningRadius > 0.0f
+		? BossAcidWarningRadius
+		: FMath::Max(50.0f, BossAcidRadius * BossAdaptationRadiusScale);
+	FVector CueLocation = BossAcidTargetLocation;
+	bool bFoundGround = false;
+	if (World)
+	{
+		const FVector TraceStart = BossAcidTargetLocation + FVector(0.0f, 0.0f, 50.0f);
+		const FVector TraceEnd = BossAcidTargetLocation - FVector(0.0f, 0.0f, 1000.0f);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(SRAcidWarningGround), false, this);
+		FHitResult Hit;
+		if (World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_Visibility, Params))
+		{
+			CueLocation.Z = Hit.ImpactPoint.Z + 2.0f;
+			bFoundGround = true;
+		}
+	}
+	if (!bFoundGround)
+	{
+		CueLocation.Z = BossAcidTargetLocation.Z - 94.0f;
+	}
+	const float ScaleXY = Radius / 50.0f;
+	AcidWarningCueMesh->SetWorldLocation(CueLocation, false, nullptr, ETeleportType::TeleportPhysics);
+	AcidWarningCueMesh->SetWorldRotation(FRotator::ZeroRotator);
+	AcidWarningCueMesh->SetWorldScale3D(FVector(ScaleXY, ScaleXY, 0.025f));
+	BossAcidWarningCueLocation = CueLocation;
+	BossAcidWarningCueRadius = Radius;
+	if (AcidWarningCueMaterial)
+	{
+		const float Time = World ? World->GetRealTimeSeconds() : 0.0f;
+		const float Pulse = 0.55f + 0.45f * FMath::Abs(FMath::Sin(Time * 12.0f));
+		AcidWarningCueMaterial->SetVectorParameterValue(TEXT("Color"),
+			FLinearColor(0.35f * Pulse, 1.0f * Pulse, 0.15f * Pulse));
+	}
 }
 
 void ASREnemyCharacter::ApplyBossAcidDamage()
@@ -2015,7 +2102,8 @@ void ASREnemyCharacter::ApplyBossMemoryProfile(ESREnemyArchetype Archetype)
 		return;
 	}
 	BossAdaptedPlayerId = FSRBossMemoryStore::GetPlayerId(TargetMarine);
-	BossFightMemory = FSRBossMemoryStore::Get().GetMemory(Archetype, BossAdaptedPlayerId);
+	BossFightMemory = FSRBossMemoryStore::Get().GetMemory(Archetype, BossAdaptedPlayerId,
+		FSRBossMemoryStore::GetLegacyPlayerId(TargetMarine));
 	BossMemoryDefeats = BossFightMemory.Defeats;
 	BossPreferredTactic = BossFightMemory.GetDominantTactic();
 	if (BossMemoryDefeats <= 0)
@@ -2085,8 +2173,10 @@ void ASREnemyCharacter::RecordBossFightDefeat()
 	for (const TPair<FString, FSRBossFightMemory>& Pair : BossFightPlayerStats)
 	{
 		const FSRBossFightMemory& Fight = Pair.Value;
-		const FSRBossFightMemory Updated = FSRBossMemoryStore::Get().RecordDefeat(EnemyArchetype, Pair.Key, PlayerCount, FightSeconds,
-			Fight.TotalKillDistance, Fight.TotalDamage, Fight.CloseDamage, Fight.FarDamage, Fight.CoverDamage);
+		const FString* LegacyPlayerId = BossFightPlayerLegacyIds.Find(Pair.Key);
+		const FSRBossFightMemory Updated = FSRBossMemoryStore::Get().RecordDefeat(EnemyArchetype, Pair.Key, PlayerCount,
+			FightSeconds, Fight.TotalKillDistance, Fight.TotalDamage, Fight.CloseDamage, Fight.FarDamage, Fight.CoverDamage,
+			LegacyPlayerId ? *LegacyPlayerId : FString());
 		UE_LOG(LogAetherwakeEmpires, Warning,
 			TEXT("[Boss] %s recorded defeat #%d by player %s (%d player(s), %.1f s): tactic %s, damage total %.1f close %.1f far %.1f cover %.1f."),
 			*GetName(), Updated.Defeats, *Pair.Key, PlayerCount, FightSeconds, *UEnum::GetValueAsString(Updated.LastTactic),
@@ -2104,6 +2194,7 @@ void ASREnemyCharacter::RecordBossFightDefeat()
 	BossAdaptedPlayerId = ChosenPlayerId;
 	BossFightStartTime = -1.0f;
 	BossFightPlayerStats.Reset();
+	BossFightPlayerLegacyIds.Reset();
 }
 
 void ASREnemyCharacter::RefreshCombatStats()
@@ -2310,6 +2401,7 @@ float ASREnemyCharacter::TakeDamage(float DamageAmount, const FDamageEvent& Dama
 			}
 			const float Distance = FVector::Dist2D(GetActorLocation(), Attacker->GetActorLocation());
 			const FString PlayerId = FSRBossMemoryStore::GetPlayerId(Attacker);
+			BossFightPlayerLegacyIds.FindOrAdd(PlayerId) = FSRBossMemoryStore::GetLegacyPlayerId(Attacker);
 			FSRBossFightMemory& Fight = BossFightPlayerStats.FindOrAdd(PlayerId);
 			Fight.TotalDamage += Mitigated;
 			if (Distance <= 700.0f)

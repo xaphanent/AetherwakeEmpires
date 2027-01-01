@@ -25,6 +25,9 @@ public:
 	/** The cover label the HUD drew on its last frame (empty when it drew none). */
 	const FString& GetDrawnCoverLabel() const { return DrawnCoverLabel; }
 
+	/** Acid Pool warning text and remaining fraction for the HUD; false when no warning is active. */
+	static bool GetActiveAcidWarning(const UWorld* World, FString& OutLabel, float& OutFraction);
+
 protected:
 	void DrawCrosshair(float CentreX, float CentreY, const ASRMarineCharacter* Marine);
 	void DrawStatus(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight);
@@ -32,6 +35,7 @@ protected:
 	void DrawStationInteraction(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight);
 	void DrawEncounterStatus(float ScreenWidth, float ScreenHeight);
 	void DrawShockwaveWarning(float ScreenWidth, float ScreenHeight);
+	void DrawAcidWarning(float ScreenWidth, float ScreenHeight);
 	void DrawBenchPanel(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight);
 	void DrawLoadoutScreen(const ASRPlayerController* PC, const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight);
 	void DrawBar(float X, float Y, float Width, float Height, float Fraction, const FLinearColor& FillColour);

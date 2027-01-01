@@ -46,10 +46,15 @@ public:
 	static FString GetPlayerId(const ASRMarineCharacter* Marine);
 	/** Player state key used for boss memory. Duplicate display names stay separate by player id. */
 	static FString GetPlayerId(const APlayerState* PlayerState, const FString& FallbackName);
+	/** Old display-name key, used to find records saved before the player-key change. */
+	static FString GetLegacyPlayerId(const ASRMarineCharacter* Marine);
+	static FString GetLegacyPlayerId(const APlayerState* PlayerState, const FString& FallbackName);
 
-	FSRBossFightMemory GetMemory(ESREnemyArchetype Archetype, const FString& PlayerId);
+	FSRBossFightMemory GetMemory(ESREnemyArchetype Archetype, const FString& PlayerId,
+		const FString& LegacyPlayerId = FString());
 	FSRBossFightMemory RecordDefeat(ESREnemyArchetype Archetype, const FString& PlayerId, int32 PlayerCount,
-		float FightSeconds, float KillDistance, float TotalDamage, float CloseDamage, float FarDamage, float CoverDamage);
+		float FightSeconds, float KillDistance, float TotalDamage, float CloseDamage, float FarDamage, float CoverDamage,
+		const FString& LegacyPlayerId = FString());
 	TArray<FString> GetPlayerIds(ESREnemyArchetype Archetype);
 	FString GetSavePath() const;
 	void ResetForTest(bool bDeleteSaveFile = true);

@@ -2166,23 +2166,33 @@ Robot Alien encounter and wave spawner added on 12-30:
   to 100, damage returns to 15, and the fraction stays 0.600 with 60 health. A second Trooper
   is killed before the client joins: PostLogin raises its max health from 100 to 150 and
   Logout returns it to 100, while its health stays 0 and it stays dead on host and client.
-  The host also clears waves 1 and 2 of a real wave encounter so the boss wave is live while
-  alone, damages the AlienBoss to Phase2 (deploying Drone adds) and kills one escort. When the
-  client joins, the host checks the boss stays in Phase2 with health 950 -> 1425 and fraction
-  0.560, the dead escort stays dead with max health 55 -> 83, and the boss wave living count
-  is 6. The host runs three clients through this boss wave join and leave, one after another;
-  each joins, sees the Phase2 boss at 1425 health with fraction 0.560, the wave enemy count
-  of 6, the 2-player scaled boss wave count of 8, and the dead escort at 83 max health
-  staying dead, then leaves and the host checks
-  solo values again. For the second and third joins (a reconnect to the same boss fight after
-  an earlier client left), the host also checks the reconnect keeps the boss in Phase2 at 1425
-  health with fraction 0.560, the living enemy count of 6, and the dead escort at 83 max
-  health staying dead. The three client reports are saved as `NetCoopScaleClient1Report.txt`,
-  `NetCoopScaleClient2Report.txt`, and `NetCoopScaleClient3Report.txt`.
-  Each client also runs one focused check that combines the enemy count, Phase2 boss state and
-  health, and the dead enemies staying dead after a join or reconnect.
-  The runner accepts `-LagMs`, `-HostLagMs`, `-LossPct`, and `-HostLossPct`; the host applies `-SRHostLag`/`-SRHostLoss` and each client applies `-SRLag`/`-SRLoss` with `Net PktLag` and `Net PktLoss`. With 150 ms lag and 30% loss on both links, host **PASS (37 checks, 0 failed)** and clients 1, 2, and 3 each **PASS (9 checks, 0 failed)**.
-  Last run: build **Succeeded**, host **PASS (37 checks, 0 failed)**, clients 1, 2, and 3 each **PASS (9 checks, 0 failed)**, including the focused join or reconnect boss-wave check.
+  The host also starts a real normal Contact wave while alone, damages one Trooper in it to
+  60% health and kills one other enemy, leaving 4 living enemies and a 2-player scaled count
+  of 8. When the client joins, the host checks the normal wave stays active at living count 4
+  and the damaged Trooper rises 100 -> 150 max health with fraction 0.600. The client checks
+  its replicated normal-wave enemy copies: all living copies have 2-player health, the
+  damaged Trooper shows 150 max health and 90 health (0.600), and 4 living copies match the
+  wave remaining count and the 2-player scaled count of 8. After the client leaves, the host
+  checks the normal wave returns to 1-player health and stays active at living count 4 with
+  scaled count 5. The host also clears waves 1 and 2 of a real wave encounter so the boss wave
+  is live while alone, damages the AlienBoss to Phase2 (deploying Drone adds) and kills one
+  escort. When the client joins, the host checks the boss stays in Phase2 with health
+  950 -> 1425 and fraction 0.560, the dead escort stays dead with max health 55 -> 83, and the
+  boss wave living count is 6. The host runs three clients through this normal-wave and boss
+  join and leave, one after another; each joins, sees the normal-wave count and health, the
+  Phase2 boss at 1425 health with fraction 0.560, the boss wave enemy count of 6, the
+  2-player scaled boss wave count of 8, and the dead escort at 83 max health staying dead,
+  then leaves and the host checks solo values again. For the second and third joins (a
+  reconnect to the same active normal wave and boss fight after an earlier client left), the
+  host also checks the reconnect keeps the normal wave active with count 4 and 2-player
+  health, keeps the boss in Phase2 at 1425 health with fraction 0.560, the living boss-wave
+  enemy count of 6, and the dead escort at 83 max health staying dead. The three client
+  reports are saved as `NetCoopScaleClient1Report.txt`, `NetCoopScaleClient2Report.txt`, and
+  `NetCoopScaleClient3Report.txt`. Each client also runs focused checks that combine the
+  normal-wave count and health, and the boss-wave enemy count, Phase2 boss state and health,
+  and the dead enemies staying dead after a join or reconnect.
+  The runner accepts `-LagMs`, `-HostLagMs`, `-LossPct`, and `-HostLossPct`; the host applies `-SRHostLag`/`-SRHostLoss` and each client applies `-SRLag`/`-SRLoss` with `Net PktLag` and `Net PktLoss`.
+  Last run: build **Succeeded**, host **PASS (46 checks, 0 failed)**, clients 1, 2, and 3 each **PASS (11 checks, 0 failed)**, including normal-wave count and health checks for the late join and reconnects.
 - Four-player wave spawn check added on 12-31: `SRUtilitySelfTest` starts a fresh
   `ASRAlienWaveSpawner` wave 1 with 4 players and checks that 13 enemies spawn (base 5
   scaled by 2.5), compared with the existing 2-player wave check of 8 spawns.
@@ -2223,9 +2233,12 @@ Robot Alien encounter and wave spawner added on 12-30:
   of the player the boss targets, a far-range defeat lowering the real aim error and next
   ability time, a cover defeat making an Acid Pool hit beyond the base radius, MiniBoss
   alternating Acid Pool and Volley, separate records for two co-op players with the same
-  display name, and unique net id player keys; it now has **108 checks**.
-  Last run: build **Succeeded**, `Scripts/run_utility_selftest.ps1`
-  **PASS (108 checks, 0 failed)**. Take Cover self-test
+  display name, unique net id player keys, and a fallback to old name-keyed records when the
+  new key has no record; V2 account ids also key separate records for same-name co-op players;
+  the HUD shows an Acid Pool warning cue during the warning and a
+  world ground marker shows the danger area before it hits; normal ability updates alternate
+  Acid Pool with a follow-up Volley; it now has **113 checks**. Last run: build **Succeeded**,
+  `Scripts/run_utility_selftest.ps1` **PASS (113 checks, 0 failed)**. Take Cover self-test
   reliability: `ASREnemyCharacter::EvaluateDecisionNow` now refreshes the utility context before
   scoring, so a manual decision uses current health, damage and cover state instead of the last
   enemy-tick cache. The Take Cover movement checks allow 8 s under load while still requiring
@@ -2603,9 +2616,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File Scripts/verify_clean_che
 ```
 
 The script creates a temporary tracked-only worktree at `HEAD`, builds it, and runs the
-Utility Intelligence self-test (108 checks, including enemy archetype stats, co-op health
+Utility Intelligence self-test (113 checks, including enemy archetype stats, co-op health
 and count scaling, boss phases and abilities, distinct MiniBoss Acid Pool and Boss Shockwave
-attack sets, per-player saved boss memory and target-specific adaptation, low-cover Shockwave, the join during a boss
+attack sets, the Acid Pool HUD warning cue and world danger-area marker, normal MiniBoss Acid Pool to Volley alternation, per-player saved boss memory with V1 and V2 player keys and target-specific adaptation, low-cover Shockwave, the join during a boss
 wave check, and the 4-player wave
 spawn check), the station
 seed gate (100 seeds), the station impact check, station corridor capture, the M4 co-op
@@ -2614,8 +2627,9 @@ and Heavy headless weapon hold captures. The M4 co-op behavior gate runs the two
 check (`Scripts/run_net_boss_test.ps1`, covering wave enemy count scaling, boss phases,
 ability locks, Shockwave, DeployDrones, Drone adds, and boss death, with the host report and
 client report checked), the join/leave co-op scaling test (`Scripts/run_net_coop_scale_test.ps1`,
-one host and three clients in turn through a live boss wave, including the reconnect
-boss-fight check, with the host report and all client reports checked), and the two-client
+one host and three clients in turn through a live normal wave and boss wave, including the
+normal-wave late-join and reconnect checks and the reconnect boss-fight check, with the host
+report and all client reports checked), and the two-client
 boss and encounter test (`Scripts/run_net_boss_two_client_test.ps1`, with the host report and
 both client reports checked). It scans the logs, including the co-op scaling, two-player
 boss, and two-client boss engine logs, for material, Nanite, C4459, and C4996 warnings. A pass exits 0 and removes the

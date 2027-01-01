@@ -27,6 +27,19 @@ namespace
 	constexpr float CoopScaleClientWaitSeconds = 5.0f;
 	constexpr float CoopScaleDamageFraction = 0.40f;
 	constexpr int32 CoopScaleClientCycles = 3;
+
+	float ExpectedEnemyHealth(const ASREnemyCharacter* Enemy, int32 Players)
+	{
+		if (!Enemy)
+		{
+			return -1.0f;
+		}
+		const USRDifficultySettings& Settings = USRDifficultySettings::Get();
+		const FSRDifficultyProfile Difficulty = Settings.GetProfile(Enemy->GetAppliedDifficulty());
+		const FSREnemyArchetypeProfile Archetype = ASREnemyCharacter::GetArchetypeProfile(Enemy->GetEnemyArchetype());
+		const FSRCoopScalingProfile Coop = Settings.GetCoopScaling(Players);
+		return FMath::Max(1.0f, FMath::RoundToFloat(Archetype.Health * FMath::Max(0.1f, Difficulty.EnemyHealthMultiplier) * Coop.HealthMultiplier));
+	}
 }
 
 ASRNetCoopScaleTest::ASRNetCoopScaleTest()
@@ -46,6 +59,13 @@ void ASRNetCoopScaleTest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	DOREPLIFETIME(ASRNetCoopScaleTest, BossEnemy);
 	DOREPLIFETIME(ASRNetCoopScaleTest, DeadEscort);
 	DOREPLIFETIME(ASRNetCoopScaleTest, BossEncounter);
+	DOREPLIFETIME(ASRNetCoopScaleTest, NormalEncounter);
+	DOREPLIFETIME(ASRNetCoopScaleTest, NormalEnemy);
+	DOREPLIFETIME(ASRNetCoopScaleTest, NormalWaveEnemies);
+	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedNormalDuoMaxHealth);
+	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedNormalFraction);
+	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedNormalWaveLiving);
+	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedNormalScaledCount);
 	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedBossPhase);
 	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedBossDuoMaxHealth);
 	DOREPLIFETIME(ASRNetCoopScaleTest, PublishedBossFraction);
@@ -140,15 +160,7 @@ APlayerController* ASRNetCoopScaleTest::FindRemoteController() const
 
 float ASRNetCoopScaleTest::ExpectedHealth(const ASREnemyCharacter* Enemy, int32 Players) const
 {
-	if (!Enemy)
-	{
-		return -1.0f;
-	}
-	const USRDifficultySettings& Settings = USRDifficultySettings::Get();
-	const FSRDifficultyProfile Difficulty = Settings.GetProfile(Enemy->GetAppliedDifficulty());
-	const FSREnemyArchetypeProfile Archetype = ASREnemyCharacter::GetArchetypeProfile(Enemy->GetEnemyArchetype());
-	const FSRCoopScalingProfile Coop = Settings.GetCoopScaling(Players);
-	return FMath::Max(1.0f, FMath::RoundToFloat(Archetype.Health * FMath::Max(0.1f, Difficulty.EnemyHealthMultiplier) * Coop.HealthMultiplier));
+	return ExpectedEnemyHealth(Enemy, Players);
 }
 
 float ASRNetCoopScaleTest::ExpectedDamage(const ASREnemyCharacter* Enemy, int32 Players) const
@@ -264,6 +276,44 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 			DeadEnemy->TakeDamage((DeadEnemy->GetMaxHealth() + 1000.0f) / DeadArmorFactor,
 				FDamageEvent(), nullptr, nullptr);
 		}
+		// Start a real normal wave that stays active through every client join: damage one
+		// wave enemy and kill another so late joiners must see the reduced living count.
+		FActorSpawnParameters NormalSpawnParams;
+		NormalSpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		NormalEncounter = World->SpawnActor<ASRAlienWaveSpawner>(ASRAlienWaveSpawner::StaticClass(),
+			HostMarine->GetActorLocation(), FRotator::ZeroRotator, NormalSpawnParams);
+		if (NormalEncounter)
+		{
+			NormalEncounter->InterWaveDelay = 0.0f;
+			NormalEncounter->FirstAttackDelay = 30.0f;
+			NormalEncounter->StartEncounter(HostMarine);
+			NormalWaveEnemies.Reset();
+			for (TActorIterator<ASREnemyCharacter> It(World); It; ++It)
+			{
+				if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == NormalEncounter)
+				{
+					It->bAlwaysRelevant = true;
+					HoldEnemyStill(*It);
+					NormalWaveEnemies.Add(*It);
+				}
+			}
+			if (NormalWaveEnemies.Num() >= 2)
+			{
+				NormalEnemy = NormalWaveEnemies[0];
+				const float NormalArmor = FMath::Max(0.05f, 1.0f - NormalEnemy->GetArmorDamageResistance());
+				NormalEnemy->TakeDamage((NormalEnemy->GetMaxHealth() * CoopScaleDamageFraction) / NormalArmor,
+					FDamageEvent(), nullptr, nullptr);
+				ASREnemyCharacter* DeadNormal = NormalWaveEnemies.Last();
+				if (DeadNormal != NormalEnemy)
+				{
+					DeadNormal->bAlwaysRelevant = true;
+					HoldEnemyStill(DeadNormal);
+					DeadNormal->TakeDamage(DeadNormal->GetMaxHealth() * 20.0f + 1000.0f,
+						FDamageEvent(), nullptr, nullptr);
+				}
+				NormalEncounter->Tick(0.0f);
+			}
+		}
 		// Start a real wave encounter and clear waves 1 and 2 so the boss wave is live
 		// while only the host is connected. Damage the boss to Phase2 so it deploys
 		// Drone adds, and kill one escort so the joining client must see it dead.
@@ -324,19 +374,23 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 				DeadEscort->TakeDamage(DeadEscort->GetMaxHealth() * 20.0f + 1000.0f,
 					FDamageEvent(), nullptr, nullptr);
 				BossEncounter->Tick(0.0f);
-				// Keep every boss-wave actor relevant so the late-joining client receives it.
+				// Keep every boss-wave actor relevant and still so the late-joining client receives it
+				// and the host Marine survives until the client connects.
 				for (TActorIterator<ASREnemyCharacter> It(World); It; ++It)
 				{
 					if (IsValid(*It) && It->GetEncounterSpawner() == BossEncounter)
 					{
 						It->bAlwaysRelevant = true;
+						HoldEnemyStill(*It);
 					}
 				}
 			}
 		}
-		LogStep(TEXT("solo enemies spawned"), FString::Printf(TEXT("enemy=%s maxHealth=%.0f health=%.0f damage=%.1f dead=%s boss=%s bossPhase=%s escortDead=%s"),
+		LogStep(TEXT("solo enemies spawned"), FString::Printf(TEXT("enemy=%s maxHealth=%.0f health=%.0f damage=%.1f dead=%s normal=%s normalLiving=%d boss=%s bossPhase=%s escortDead=%s"),
 			*TargetEnemy->GetName(), TargetEnemy->GetMaxHealth(), TargetEnemy->GetHealth(), TargetEnemy->GetAttackDamage(),
-			DeadEnemy ? *DeadEnemy->GetName() : TEXT("none"), BossEnemy ? *BossEnemy->GetName() : TEXT("none"),
+			DeadEnemy ? *DeadEnemy->GetName() : TEXT("none"), NormalEnemy ? *NormalEnemy->GetName() : TEXT("none"),
+			NormalEncounter ? NormalEncounter->GetRemainingEnemies() : 0,
+			BossEnemy ? *BossEnemy->GetName() : TEXT("none"),
 			BossEnemy ? *UEnum::GetValueAsString(BossEnemy->GetBossPhase()) : TEXT("none"),
 			DeadEscort ? *DeadEscort->GetName() : TEXT("none")));
 		State = 1;
@@ -371,6 +425,25 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 			FString::Printf(TEXT("alive=%d health=%.1f maxHealth=%.0f expected=%.0f coop=%d"),
 				DeadEnemy && DeadEnemy->IsAlive() ? 1 : 0, DeadEnemy ? DeadEnemy->GetHealth() : -1.0f,
 				DeadEnemy ? DeadEnemy->GetMaxHealth() : 0.0f, ExpectedDeadMax, DeadEnemy ? DeadEnemy->GetAppliedCoopPlayers() : 0));
+		const float ExpectedNormalSoloMax = NormalEnemy ? ExpectedHealth(NormalEnemy, 1) : 0.0f;
+		NormalBaselineFraction = NormalEnemy && NormalEnemy->GetMaxHealth() > 0.0f
+			? FMath::Clamp(NormalEnemy->GetHealth() / NormalEnemy->GetMaxHealth(), 0.0f, 1.0f) : 0.0f;
+		NormalWaveLivingSolo = NormalEncounter ? NormalEncounter->GetRemainingEnemies() : 0;
+		const int32 NormalWaveScaledSolo = NormalEncounter ? NormalEncounter->GetScaledWaveEnemyCount(0) : 0;
+		const bool bNormalSoloOk = NormalEnemy && NormalEnemy->IsAlive()
+			&& NormalEnemy->GetAppliedCoopPlayers() == 1
+			&& FMath::IsNearlyEqual(NormalEnemy->GetMaxHealth(), ExpectedNormalSoloMax, 0.01f)
+			&& FMath::IsNearlyEqual(NormalBaselineFraction, 1.0f - CoopScaleDamageFraction, 0.02f)
+			&& NormalEncounter && NormalEncounter->IsEncounterActive()
+			&& NormalEncounter->GetEncounterState() == ESRAlienEncounterState::InWave
+			&& NormalEncounter->GetCurrentWaveNumber() == 1
+			&& NormalWaveLivingSolo > 0 && NormalWaveLivingSolo < NormalWaveScaledSolo;
+		Check(bNormalSoloOk, TEXT("host solo normal wave is active with 1-player count and health"),
+			FString::Printf(TEXT("enemy=%s state=%s coop=%d maxHealth=%.0f expected=%.0f fraction=%.3f living=%d scaled=%d base=5"),
+				NormalEnemy ? *NormalEnemy->GetName() : TEXT("none"),
+				NormalEncounter ? *UEnum::GetValueAsString(NormalEncounter->GetEncounterState()) : TEXT("none"),
+				NormalEnemy ? NormalEnemy->GetAppliedCoopPlayers() : 0, NormalEnemy ? NormalEnemy->GetMaxHealth() : 0.0f,
+				ExpectedNormalSoloMax, NormalBaselineFraction, NormalWaveLivingSolo, NormalWaveScaledSolo));
 		const float ExpectedBossSoloMax = BossEnemy ? ExpectedHealth(BossEnemy, 1) : 0.0f;
 		BossBaselineFraction = BossEnemy && BossEnemy->GetMaxHealth() > 0.0f
 			? FMath::Clamp(BossEnemy->GetHealth() / BossEnemy->GetMaxHealth(), 0.0f, 1.0f) : 0.0f;
@@ -448,6 +521,28 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 			FString::Printf(TEXT("alive=%d health=%.1f maxHealth=%.0f expected=%.0f coop=%d"),
 				DeadEnemy && DeadEnemy->IsAlive() ? 1 : 0, DeadEnemy ? DeadEnemy->GetHealth() : -1.0f,
 				DeadEnemy ? DeadEnemy->GetMaxHealth() : 0.0f, ExpectedDeadDuoMax, DeadEnemy ? DeadEnemy->GetAppliedCoopPlayers() : 0));
+		const float ExpectedNormalDuoMax = NormalEnemy ? ExpectedHealth(NormalEnemy, 2) : 0.0f;
+		const float NormalDuoFraction = NormalEnemy && NormalEnemy->GetMaxHealth() > 0.0f
+			? FMath::Clamp(NormalEnemy->GetHealth() / NormalEnemy->GetMaxHealth(), 0.0f, 1.0f) : 0.0f;
+		const int32 NormalWaveLiving = NormalEncounter ? NormalEncounter->GetRemainingEnemies() : 0;
+		const int32 NormalScaledCount = NormalEncounter ? NormalEncounter->GetScaledWaveEnemyCount(0) : 0;
+		const int32 ExpectedNormalScaledCount = USRDifficultySettings::Get().GetCoopEnemyCount(5, 2);
+		const bool bNormalDuoOk = NormalEnemy && NormalEnemy->IsAlive()
+			&& NormalEnemy->GetAppliedCoopPlayers() == 2
+			&& ExpectedNormalDuoMax > ExpectedHealth(NormalEnemy, 1)
+			&& FMath::IsNearlyEqual(NormalEnemy->GetMaxHealth(), ExpectedNormalDuoMax, 0.01f)
+			&& FMath::IsNearlyEqual(NormalDuoFraction, NormalBaselineFraction, 0.01f)
+			&& NormalEncounter && NormalEncounter->IsEncounterActive()
+			&& NormalEncounter->GetEncounterState() == ESRAlienEncounterState::InWave
+			&& NormalEncounter->GetCurrentWaveNumber() == 1
+			&& NormalWaveLiving == NormalWaveLivingSolo && NormalWaveLiving > 0
+			&& NormalScaledCount == ExpectedNormalScaledCount && NormalScaledCount > NormalWaveLiving;
+		Check(bNormalDuoOk, TEXT("PostLogin raises normal-wave enemy health and keeps its fraction and count"),
+			FString::Printf(TEXT("enemy maxHealth %.0f -> %.0f (expected %.0f) fraction %.3f -> %.3f state=%s living=%d scaled=%d expectedScaled=%d"),
+				ExpectedHealth(NormalEnemy, 1), NormalEnemy ? NormalEnemy->GetMaxHealth() : 0.0f, ExpectedNormalDuoMax,
+				NormalBaselineFraction, NormalDuoFraction,
+				NormalEncounter ? *UEnum::GetValueAsString(NormalEncounter->GetEncounterState()) : TEXT("none"),
+				NormalWaveLiving, NormalScaledCount, ExpectedNormalScaledCount));
 		const int32 BossWaveLiving = BossEncounter ? BossEncounter->GetRemainingEnemies() : 0;
 		const int32 BossWaveBaseCount = 5;
 		const int32 BossWaveScaledCount = BossEncounter
@@ -501,7 +596,23 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 					BossEnemy ? BossEnemy->GetMaxHealth() : 0.0f, ExpectedBossDuoMax,
 					BossWaveLiving, PublishedBossWaveLiving,
 					DeadEscort && DeadEscort->IsAlive() ? 1 : 0, DeadEscort ? DeadEscort->GetHealth() : -1.0f));
+			const bool bNormalReconnectOk = bNormalDuoOk && NormalEncounter
+				&& NormalEncounter->GetRemainingEnemies() == NormalWaveLivingSolo
+				&& NormalEnemy && NormalEnemy->IsAlive()
+				&& FMath::IsNearlyEqual(NormalEnemy->GetMaxHealth(), ExpectedNormalDuoMax, 0.01f)
+				&& FMath::IsNearlyEqual(NormalEnemy->GetHealth() / FMath::Max(1.0f, NormalEnemy->GetMaxHealth()), NormalBaselineFraction, 0.01f);
+			Check(bNormalReconnectOk,
+				TEXT("reconnecting client during a normal wave keeps count, state and 2-player health"),
+				FString::Printf(TEXT("players=%d state=%s living=%d expected=%d enemyHealth=%.0f expected=%.0f fraction=%.3f expected=%.3f"),
+					Players, NormalEncounter ? *UEnum::GetValueAsString(NormalEncounter->GetEncounterState()) : TEXT("none"),
+					NormalEncounter ? NormalEncounter->GetRemainingEnemies() : -1, NormalWaveLivingSolo,
+					NormalEnemy ? NormalEnemy->GetMaxHealth() : 0.0f, ExpectedNormalDuoMax,
+					NormalDuoFraction, NormalBaselineFraction));
 		}
+		PublishedNormalDuoMaxHealth = ExpectedNormalDuoMax;
+		PublishedNormalFraction = NormalBaselineFraction;
+		PublishedNormalWaveLiving = NormalWaveLiving;
+		PublishedNormalScaledCount = NormalScaledCount;
 		PublishedBossDuoMaxHealth = ExpectedBossDuoMax;
 		PublishedDeadEscortDuoMax = ExpectedDeadEscortDuoMax;
 		PublishedBossWaveLiving = BossWaveLiving;
@@ -521,7 +632,7 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 		{
 			break;
 		}
-		Check(ClientAckStage >= 1, TEXT("client observes the 2-player enemy health on its copy"),
+		Check(ClientAckStage >= 1, TEXT("client observes 2-player enemy and normal-wave scaling on its copy"),
 			FString::Printf(TEXT("ack=%d waited=%.2fs"), ClientAckStage, StateTime));
 		PublishedStage = 2;
 		State = 4;
@@ -572,6 +683,26 @@ void ASRNetCoopScaleTest::Tick(float DeltaSeconds)
 			FString::Printf(TEXT("alive=%d health=%.1f maxHealth=%.0f expected=%.0f coop=%d"),
 				DeadEnemy && DeadEnemy->IsAlive() ? 1 : 0, DeadEnemy ? DeadEnemy->GetHealth() : -1.0f,
 				DeadEnemy ? DeadEnemy->GetMaxHealth() : 0.0f, ExpectedDeadSoloMax, DeadEnemy ? DeadEnemy->GetAppliedCoopPlayers() : 0));
+		const float ExpectedNormalSoloAfter = NormalEnemy ? ExpectedHealth(NormalEnemy, 1) : 0.0f;
+		const float NormalFractionAfter = NormalEnemy && NormalEnemy->GetMaxHealth() > 0.0f
+			? FMath::Clamp(NormalEnemy->GetHealth() / NormalEnemy->GetMaxHealth(), 0.0f, 1.0f) : 0.0f;
+		const int32 NormalLivingAfter = NormalEncounter ? NormalEncounter->GetRemainingEnemies() : -1;
+		const int32 NormalScaledSoloAfter = NormalEncounter ? NormalEncounter->GetScaledWaveEnemyCount(0) : 0;
+		const bool bNormalSoloAfterOk = NormalEnemy && NormalEnemy->IsAlive()
+			&& NormalEnemy->GetAppliedCoopPlayers() == 1
+			&& FMath::IsNearlyEqual(NormalEnemy->GetMaxHealth(), ExpectedNormalSoloAfter, 0.01f)
+			&& NormalEnemy->GetMaxHealth() < PublishedNormalDuoMaxHealth - 0.5f
+			&& FMath::IsNearlyEqual(NormalFractionAfter, NormalBaselineFraction, 0.01f)
+			&& NormalEncounter && NormalEncounter->IsEncounterActive()
+			&& NormalEncounter->GetEncounterState() == ESRAlienEncounterState::InWave
+			&& NormalLivingAfter == PublishedNormalWaveLiving && NormalLivingAfter > 0
+			&& NormalScaledSoloAfter == USRDifficultySettings::Get().GetCoopEnemyCount(5, 1)
+			&& NormalScaledSoloAfter < PublishedNormalScaledCount;
+		Check(bNormalSoloAfterOk, TEXT("Logout returns normal-wave health and keeps the active wave count"),
+			FString::Printf(TEXT("state=%s maxHealth=%.0f expected=%.0f fraction=%.3f living=%d expected=%d scaled=%d duoScaled=%d"),
+				NormalEncounter ? *UEnum::GetValueAsString(NormalEncounter->GetEncounterState()) : TEXT("none"),
+				NormalEnemy ? NormalEnemy->GetMaxHealth() : 0.0f, ExpectedNormalSoloAfter, NormalFractionAfter,
+				NormalLivingAfter, PublishedNormalWaveLiving, NormalScaledSoloAfter, PublishedNormalScaledCount));
 		++CompletedCycles;
 		if (CompletedCycles >= CoopScaleClientCycles)
 		{
@@ -648,6 +779,11 @@ void ASRNetCoopScaleObserver::Finish()
 	{
 		UKismetSystemLibrary::QuitGame(this, PC, EQuitPreference::Quit, false);
 	}
+}
+
+float ASRNetCoopScaleObserver::ExpectedHealth(const ASREnemyCharacter* Enemy, int32 Players) const
+{
+	return ExpectedEnemyHealth(Enemy, Players);
 }
 
 void ASRNetCoopScaleObserver::AckStage(int32 Stage)
@@ -738,14 +874,52 @@ void ASRNetCoopScaleObserver::Tick(float DeltaSeconds)
 		const int32 BossWaveLiving = HostTest->GetPublishedBossWaveLiving();
 		const int32 BossScaledCount = HostTest->GetPublishedBossScaledCount();
 		const int32 ExpectedBossScaledCount = USRDifficultySettings::Get().GetCoopEnemyCount(5, 2);
+		ASRAlienWaveSpawner* NormalWave = HostTest->GetNormalEncounter();
+		ASREnemyCharacter* NormalEnemy = HostTest->GetNormalEnemy();
+		const float NormalDuoMax = HostTest->GetPublishedNormalDuoMaxHealth();
+		const float NormalFraction = HostTest->GetPublishedNormalFraction();
+		const int32 NormalWaveLiving = HostTest->GetPublishedNormalWaveLiving();
+		const int32 NormalScaledCount = HostTest->GetPublishedNormalScaledCount();
+		const int32 ExpectedNormalScaledCount = USRDifficultySettings::Get().GetCoopEnemyCount(5, 2);
+		const TArray<TObjectPtr<ASREnemyCharacter>>& NormalCopies = HostTest->GetNormalWaveEnemies();
+		TSet<ASREnemyCharacter*> NormalCopySet;
+		int32 ClientNormalWaveLiving = 0;
+		int32 NormalHealthMismatches = 0;
+		for (const TObjectPtr<ASREnemyCharacter>& Entry : NormalCopies)
+		{
+			ASREnemyCharacter* Copy = Entry;
+			if (!IsValid(Copy) || !Copy->IsAlive())
+			{
+				continue;
+			}
+			NormalCopySet.Add(Copy);
+			++ClientNormalWaveLiving;
+			if (!FMath::IsNearlyEqual(Copy->GetMaxHealth(), ExpectedHealth(Copy, 2), 0.01f))
+			{
+				++NormalHealthMismatches;
+			}
+		}
 		int32 ClientBossWaveLiving = 0;
 		for (TActorIterator<ASREnemyCharacter> It(GetWorld()); It; ++It)
 		{
-			if (IsValid(*It) && It->IsAlive() && *It != Enemy)
+			if (IsValid(*It) && It->IsAlive() && *It != Enemy && !NormalCopySet.Contains(*It))
 			{
 				++ClientBossWaveLiving;
 			}
 		}
+		const float NormalNowMax = NormalEnemy ? NormalEnemy->GetMaxHealth() : 0.0f;
+		const float NormalNowFraction = NormalEnemy && NormalNowMax > 0.0f
+			? NormalEnemy->GetHealth() / NormalNowMax : 0.0f;
+		const bool bNormalHealthReady = NormalEnemy && NormalEnemy->IsAlive()
+			&& FMath::IsNearlyEqual(NormalNowMax, NormalDuoMax, 0.01f)
+			&& FMath::IsNearlyEqual(NormalNowFraction, NormalFraction, 0.01f)
+			&& NormalCopies.Num() >= NormalWaveLiving && NormalHealthMismatches == 0;
+		const bool bNormalCountReady = NormalWave && NormalWave->IsEncounterActive()
+			&& NormalWave->GetEncounterState() == ESRAlienEncounterState::InWave
+			&& NormalWave->GetRemainingEnemies() == NormalWaveLiving
+			&& ClientNormalWaveLiving == NormalWaveLiving && NormalWaveLiving > 0
+			&& NormalScaledCount == ExpectedNormalScaledCount && NormalScaledCount > ClientNormalWaveLiving;
+		const bool bNormalReady = bNormalHealthReady && bNormalCountReady;
 		const float BossNowMax = Boss ? Boss->GetMaxHealth() : 0.0f;
 		const float BossNowFraction = Boss && BossNowMax > 0.0f ? Boss->GetHealth() / BossNowMax : 0.0f;
 		const bool bBossReady = Boss && Boss->IsAlive() && Boss->GetBossPhase() == BossPhase
@@ -757,7 +931,7 @@ void ASRNetCoopScaleObserver::Tick(float DeltaSeconds)
 			&& ClientBossWaveLiving == BossWaveLiving && BossWaveLiving > 0
 			&& BossScaledCount == ExpectedBossScaledCount && BossScaledCount > ClientBossWaveLiving;
 		const bool bReady = Enemy && FMath::IsNearlyEqual(EnemyMax, DuoMax, 0.01f)
-			&& FMath::IsNearlyEqual(EnemyHealth, DuoHealth, 0.5f) && bDeadReady && bBossReady;
+			&& FMath::IsNearlyEqual(EnemyHealth, DuoHealth, 0.5f) && bDeadReady && bBossReady && bNormalReady;
 		if (!bReady && WaitTime < CoopScaleClientWaitSeconds)
 		{
 			return;
@@ -775,6 +949,17 @@ void ASRNetCoopScaleObserver::Tick(float DeltaSeconds)
 			FString::Printf(TEXT("dead=%s alive=%d health=%.1f maxHealth=%.0f expected=%.0f"),
 				DeadEnemy ? *DeadEnemy->GetName() : TEXT("none"), DeadEnemy && DeadEnemy->IsAlive() ? 1 : 0,
 				DeadEnemy ? DeadEnemy->GetHealth() : -1.0f, DeadEnemy ? DeadEnemy->GetMaxHealth() : 0.0f, DuoMax));
+		Check(bNormalHealthReady,
+			TEXT("joining client sees the normal-wave enemy with 2-player health and kept fraction"),
+			FString::Printf(TEXT("enemy=%s alive=%d maxHealth=%.0f expected=%.0f fraction=%.3f expected=%.3f copies=%d mismatches=%d"),
+				NormalEnemy ? *NormalEnemy->GetName() : TEXT("none"), NormalEnemy && NormalEnemy->IsAlive() ? 1 : 0,
+				NormalNowMax, NormalDuoMax, NormalNowFraction, NormalFraction, NormalCopies.Num(), NormalHealthMismatches));
+		Check(bNormalCountReady,
+			TEXT("joining client sees the normal-wave count and 2-player scaled count"),
+			FString::Printf(TEXT("state=%s living=%d expected=%d remaining=%d scaled=%d expectedScaled=%d"),
+				NormalWave ? *UEnum::GetValueAsString(NormalWave->GetEncounterState()) : TEXT("none"),
+				ClientNormalWaveLiving, NormalWaveLiving, NormalWave ? NormalWave->GetRemainingEnemies() : -1,
+				NormalScaledCount, ExpectedNormalScaledCount));
 		Check(Boss && Boss->IsAlive() && Boss->GetBossPhase() == BossPhase && BossPhase == ESRBossPhase::Phase2
 			&& FMath::IsNearlyEqual(BossNowMax, BossDuoMax, 0.01f)
 			&& FMath::IsNearlyEqual(BossNowFraction, BossFraction, 0.01f),
@@ -800,7 +985,7 @@ void ASRNetCoopScaleObserver::Tick(float DeltaSeconds)
 				DeadEscort ? DeadEscort->GetHealth() : -1.0f, DeadEscort ? DeadEscort->GetMaxHealth() : 0.0f,
 				DeadEscortDuoMax));
 		const bool bJoinBossWaveOk = Enemy && FMath::IsNearlyEqual(EnemyMax, DuoMax, 0.01f)
-			&& FMath::IsNearlyEqual(EnemyHealth, DuoHealth, 0.5f) && bDeadReady
+			&& FMath::IsNearlyEqual(EnemyHealth, DuoHealth, 0.5f) && bDeadReady && bNormalReady
 			&& Boss && Boss->IsAlive() && Boss->GetBossPhase() == BossPhase && BossPhase == ESRBossPhase::Phase2
 			&& FMath::IsNearlyEqual(BossNowMax, BossDuoMax, 0.01f)
 			&& FMath::IsNearlyEqual(BossNowFraction, BossFraction, 0.01f)

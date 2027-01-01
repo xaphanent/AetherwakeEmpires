@@ -6,6 +6,7 @@
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Online/CoreOnline.h"
 #include "Player/SRMarineCharacter.h"
 
 float FSRBossFightMemory::GetCloseThreatFraction() const
@@ -77,6 +78,16 @@ FString FSRBossMemoryStore::GetPlayerId(const APlayerState* PlayerState, const F
 				}
 			}
 		}
+		else if (UniqueId.IsValid() && UniqueId.IsV2())
+		{
+			const UE::Online::FAccountId AccountId = UniqueId.GetV2();
+			const FString Id = UniqueId.ToString();
+			if (!Id.IsEmpty())
+			{
+				return FString::Printf(TEXT("IdV2:%s:%s"),
+					UE::Online::LexToString(AccountId.GetOnlineServicesType()), *Id);
+			}
+		}
 		FString Name = PlayerState->GetPlayerName();
 		if (Name.IsEmpty())
 		{
@@ -88,6 +99,33 @@ FString FSRBossMemoryStore::GetPlayerId(const APlayerState* PlayerState, const F
 			return FString::Printf(TEXT("PlayerId:%d:%s"), PlayerNumber, *Name);
 		}
 		return Name;
+	}
+	return FallbackName.IsEmpty() ? FString(TEXT("Player")) : FallbackName;
+}
+
+FString FSRBossMemoryStore::GetLegacyPlayerId(const ASRMarineCharacter* Marine)
+{
+	if (!Marine)
+	{
+		return TEXT("Player");
+	}
+	const APlayerState* PlayerState = nullptr;
+	if (const AController* Controller = Marine->GetController())
+	{
+		PlayerState = Controller->PlayerState;
+	}
+	return GetLegacyPlayerId(PlayerState, Marine->GetName());
+}
+
+FString FSRBossMemoryStore::GetLegacyPlayerId(const APlayerState* PlayerState, const FString& FallbackName)
+{
+	if (PlayerState)
+	{
+		const FString Name = PlayerState->GetPlayerName();
+		if (!Name.IsEmpty())
+		{
+			return Name;
+		}
 	}
 	return FallbackName.IsEmpty() ? FString(TEXT("Player")) : FallbackName;
 }
@@ -237,7 +275,8 @@ void FSRBossMemoryStore::SaveToDisk() const
 	FFileHelper::SaveStringToFile(FString::Join(Lines, TEXT("\n")) + TEXT("\n"), *GetSavePath());
 }
 
-FSRBossFightMemory FSRBossMemoryStore::GetMemory(ESREnemyArchetype Archetype, const FString& PlayerId)
+FSRBossFightMemory FSRBossMemoryStore::GetMemory(ESREnemyArchetype Archetype, const FString& PlayerId,
+	const FString& LegacyPlayerId)
 {
 	EnsureLoaded();
 	const uint8 Key = static_cast<uint8>(Archetype);
@@ -247,17 +286,33 @@ FSRBossFightMemory FSRBossMemoryStore::GetMemory(ESREnemyArchetype Archetype, co
 		{
 			return *Memory;
 		}
+		if (!LegacyPlayerId.IsEmpty() && LegacyPlayerId != PlayerId)
+		{
+			if (const FSRBossFightMemory* LegacyMemory = PlayerMemories->Find(LegacyPlayerId))
+			{
+				return *LegacyMemory;
+			}
+		}
 	}
 	return FSRBossFightMemory();
 }
 
 FSRBossFightMemory FSRBossMemoryStore::RecordDefeat(ESREnemyArchetype Archetype, const FString& PlayerId, int32 PlayerCount,
-	float FightSeconds, float KillDistance, float TotalDamage, float CloseDamage, float FarDamage, float CoverDamage)
+	float FightSeconds, float KillDistance, float TotalDamage, float CloseDamage, float FarDamage, float CoverDamage,
+	const FString& LegacyPlayerId)
 {
 	EnsureLoaded();
 	const uint8 Key = static_cast<uint8>(Archetype);
 	const FString SafePlayerId = PlayerId.IsEmpty() ? FString(TEXT("Player")) : PlayerId;
-	FSRBossFightMemory& Memory = Memories.FindOrAdd(Key).FindOrAdd(SafePlayerId);
+	TMap<FString, FSRBossFightMemory>& PlayerMemories = Memories.FindOrAdd(Key);
+	FSRBossFightMemory* FoundMemory = PlayerMemories.Find(SafePlayerId);
+	if (!FoundMemory)
+	{
+		const FSRBossFightMemory* LegacyMemory = !LegacyPlayerId.IsEmpty() && LegacyPlayerId != SafePlayerId
+			? PlayerMemories.Find(LegacyPlayerId) : nullptr;
+		FoundMemory = &PlayerMemories.Add(SafePlayerId, LegacyMemory ? *LegacyMemory : FSRBossFightMemory());
+	}
+	FSRBossFightMemory& Memory = *FoundMemory;
 	++Memory.Defeats;
 	Memory.LastPlayerCount = FMath::Max(1, PlayerCount);
 	Memory.TotalFightSeconds += FMath::Max(0.0f, FightSeconds);

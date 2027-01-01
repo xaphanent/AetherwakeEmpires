@@ -17,6 +17,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Game/SRShootTarget.h"
+#include "Game/SRHUD.h"
 #include "Game/SRPlayerState.h"
 #include "Loadout/SRCustomizationRuntime.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -37,6 +38,30 @@
 
 namespace
 {
+	class FTestAccountIdRegistry : public UE::Online::IOnlineAccountIdRegistry
+	{
+	public:
+		UE::Online::FAccountId AddAccount(const FString& Name)
+		{
+			const uint32 Handle = NextHandle++;
+			Names.Add(Handle, Name);
+			return UE::Online::FAccountId(UE::Online::EOnlineServices::GameDefined_0, Handle);
+		}
+		virtual FString ToString(const UE::Online::FAccountId& AccountId) const override
+		{
+			const FString* Name = Names.Find(AccountId.GetHandle());
+			return Name ? *Name : FString();
+		}
+		virtual FString ToLogString(const UE::Online::FAccountId& AccountId) const override { return ToString(AccountId); }
+		virtual TArray<uint8> ToReplicationData(const UE::Online::FAccountId&) const override { return TArray<uint8>(); }
+		virtual UE::Online::FAccountId FromReplicationData(const TArray<uint8>&) override { return UE::Online::FAccountId(); }
+		virtual UE::Online::FAccountId FromStringData(const FString&) override { return UE::Online::FAccountId(); }
+
+	private:
+		TMap<uint32, FString> Names;
+		uint32 NextHandle = 1;
+	};
+
 	class FTestUniqueNetId : public FUniqueNetId
 	{
 	public:
@@ -125,6 +150,11 @@ void ASRUtilitySelfTest::Tick(float DeltaSeconds)
 	if (BlockedInvestigateStage > 0)
 	{
 		UpdateBlockedInvestigateChecks(DeltaSeconds);
+		return;
+	}
+	if (BossCycleStage > 0)
+	{
+		UpdateBossAbilityCycleChecks(DeltaSeconds);
 		return;
 	}
 	if (ActionStage > 0)
@@ -854,9 +884,24 @@ void ASRUtilitySelfTest::RunChecks()
 				const bool bAcidCue = MiniBoss->IsBossAcidWarningActive()
 					&& MiniBoss->GetBossAcidWarningRemaining() > 0.0f
 					&& MiniBoss->GetActiveBossAbility() == ESRBossAbility::AcidPool;
+				FString HudAcidLabel;
+				float HudAcidFraction = 0.0f;
+				const bool bHudAcidCue = ASRHUD::GetActiveAcidWarning(MemoryWorld, HudAcidLabel, HudAcidFraction);
+				Check(bHudAcidCue && HudAcidLabel.Contains(TEXT("ACID POOL INCOMING"))
+					&& HudAcidFraction > 0.0f && HudAcidFraction <= 1.0f,
+					TEXT("Acid Pool warning cue shows on the HUD"),
+					FString::Printf(TEXT("label=\"%s\" fraction=%.2f remaining=%.2f s"),
+						*HudAcidLabel, HudAcidFraction, MiniBoss->GetBossAcidWarningRemaining()));
+
+				const FVector AcidCueLocation = MiniBoss->GetBossAcidWarningCueLocation();
+				const float AcidCueRadius = MiniBoss->GetBossAcidWarningCueRadius();
+				const bool bAcidWorldCue = MiniBoss->IsBossAcidWarningCueVisible()
+					&& FVector::Dist2D(AcidCueLocation, MiniBoss->GetBossAcidTargetLocation()) <= 5.0f
+					&& FMath::IsNearlyEqual(AcidCueRadius, MiniBoss->GetBossAcidRadius(), 1.0f);
 				const float MarineHealthBefore = MemoryMarine->GetHealth();
 				const bool bAcidResolved = MiniBoss->CompleteBossAcidWarning();
 				const float MarineHealthAfter = MemoryMarine->GetHealth();
+				const bool bAcidWorldCueCleared = !MiniBoss->IsBossAcidWarningCueVisible();
 				Check(bMiniAcid && !bMiniShockwave && !bMiniDeploy && bAcidCue && bAcidResolved
 					&& MarineHealthAfter < MarineHealthBefore - 0.5f
 					&& MiniBoss->GetLastBossAbility() == ESRBossAbility::AcidPool,
@@ -864,6 +909,13 @@ void ASRUtilitySelfTest::RunChecks()
 					FString::Printf(TEXT("acid=%d shockwave=%d deploy=%d warning=%d resolved=%d health %.1f -> %.1f"),
 						bMiniAcid ? 1 : 0, bMiniShockwave ? 1 : 0, bMiniDeploy ? 1 : 0,
 						bAcidCue ? 1 : 0, bAcidResolved ? 1 : 0, MarineHealthBefore, MarineHealthAfter));
+				Check(bAcidWorldCue && bAcidWorldCueCleared,
+					TEXT("Acid Pool warning shows the danger area in the world"),
+					FString::Printf(TEXT("visible=%d cleared=%d cue=(%.0f,%.0f,%.0f) target=(%.0f,%.0f,%.0f) radius=%.0f"),
+						bAcidWorldCue ? 1 : 0, bAcidWorldCueCleared ? 1 : 0,
+						AcidCueLocation.X, AcidCueLocation.Y, AcidCueLocation.Z,
+						MiniBoss->GetBossAcidTargetLocation().X, MiniBoss->GetBossAcidTargetLocation().Y,
+						MiniBoss->GetBossAcidTargetLocation().Z, AcidCueRadius));
 
 				const ESRBossAbility MiniAfterAcid = ASREnemyCharacter::SelectBossAbility(
 					ESREnemyArchetype::AlienMiniBoss, ESRBossPhase::Phase1, ESRBossAbility::AcidPool,
@@ -1143,6 +1195,103 @@ void ASRUtilitySelfTest::RunChecks()
 			}
 			if (FirstState) { FirstState->Destroy(); }
 			if (SecondState) { SecondState->Destroy(); }
+			FSRBossMemoryStore::Get().ResetForTest();
+		}
+
+		// V2 account ids are valid unique ids too. Two co-op players with the same display
+		// name and player number still get separate boss memory records.
+		{
+			FSRBossMemoryStore::Get().ResetForTest();
+			UWorld* V2World = GetWorld();
+			FActorSpawnParameters V2SpawnParams;
+			V2SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			ASRPlayerState* FirstState = V2World ? V2World->SpawnActor<ASRPlayerState>(ASRPlayerState::StaticClass(),
+				FVector::ZeroVector, FRotator::ZeroRotator, V2SpawnParams) : nullptr;
+			ASRPlayerState* SecondState = V2World ? V2World->SpawnActor<ASRPlayerState>(ASRPlayerState::StaticClass(),
+				FVector::ZeroVector, FRotator::ZeroRotator, V2SpawnParams) : nullptr;
+			if (FirstState && SecondState)
+			{
+				FTestAccountIdRegistry V2Registry;
+				UE::Online::FOnlineIdRegistryRegistry::Get().RegisterAccountIdRegistry(
+					UE::Online::EOnlineServices::GameDefined_0, &V2Registry);
+				const UE::Online::FAccountId FirstAccount = V2Registry.AddAccount(TEXT("V2PlayerA"));
+				const UE::Online::FAccountId SecondAccount = V2Registry.AddAccount(TEXT("V2PlayerB"));
+				FUniqueNetIdRepl FirstUniqueId;
+				FUniqueNetIdRepl SecondUniqueId;
+				FirstUniqueId.SetAccountId(FirstAccount);
+				SecondUniqueId.SetAccountId(SecondAccount);
+				FirstState->SetPlayerName(TEXT("Player"));
+				SecondState->SetPlayerName(TEXT("Player"));
+				FirstState->SetUniqueId(FirstUniqueId);
+				SecondState->SetUniqueId(SecondUniqueId);
+				const FString FirstPlayerId = FSRBossMemoryStore::GetPlayerId(FirstState, TEXT("First"));
+				const FString SecondPlayerId = FSRBossMemoryStore::GetPlayerId(SecondState, TEXT("Second"));
+				UE::Online::FOnlineIdRegistryRegistry::Get().UnregisterAccountIdRegistry(
+					UE::Online::EOnlineServices::GameDefined_0);
+				FSRBossMemoryStore::Get().RecordDefeat(ESREnemyArchetype::AlienMiniBoss, FirstPlayerId, 2,
+					10.0f, 500.0f, 100.0f, 100.0f, 0.0f, 0.0f);
+				FSRBossMemoryStore::Get().RecordDefeat(ESREnemyArchetype::AlienMiniBoss, SecondPlayerId, 2,
+					10.0f, 2500.0f, 100.0f, 0.0f, 100.0f, 0.0f);
+				const int32 V2PlayerRecords = FSRBossMemoryStore::Get().GetPlayerIds(ESREnemyArchetype::AlienMiniBoss).Num();
+				Check(FirstState->GetUniqueId().IsV2() && SecondState->GetUniqueId().IsV2()
+					&& FirstPlayerId != SecondPlayerId
+					&& FirstPlayerId.StartsWith(TEXT("IdV2:GameDefined_0:"))
+					&& SecondPlayerId.StartsWith(TEXT("IdV2:GameDefined_0:"))
+					&& FirstPlayerId.Contains(TEXT("V2PlayerA")) && SecondPlayerId.Contains(TEXT("V2PlayerB"))
+					&& V2PlayerRecords == 2,
+					TEXT("Boss memory uses V2 account ids as player keys"),
+					FString::Printf(TEXT("ids=%s/%s records=%d"), *FirstPlayerId, *SecondPlayerId, V2PlayerRecords));
+			}
+			else
+			{
+				Check(false, TEXT("Boss memory uses V2 account ids as player keys"),
+					FString::Printf(TEXT("first=%s second=%s"), FirstState ? TEXT("yes") : TEXT("no"), SecondState ? TEXT("yes") : TEXT("no")));
+			}
+			if (FirstState) { FirstState->Destroy(); }
+			if (SecondState) { SecondState->Destroy(); }
+			FSRBossMemoryStore::Get().ResetForTest();
+		}
+
+		// Saved files from before the player-key change kept records under the display name.
+		// A missing unique-id record falls back to that record, and a new defeat keeps its stats.
+		{
+			FSRBossMemoryStore::Get().ResetForTest();
+			UWorld* LegacyWorld = GetWorld();
+			FActorSpawnParameters LegacySpawnParams;
+			LegacySpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			ASRPlayerState* LegacyState = LegacyWorld ? LegacyWorld->SpawnActor<ASRPlayerState>(ASRPlayerState::StaticClass(),
+				FVector::ZeroVector, FRotator::ZeroRotator, LegacySpawnParams) : nullptr;
+			if (LegacyState)
+			{
+				LegacyState->SetPlayerName(TEXT("LegacyPlayer"));
+				const FUniqueNetIdPtr LegacyNetId = MakeShared<FTestUniqueNetId>(TEXT("UniqueLegacy"));
+				LegacyState->SetUniqueId(FUniqueNetIdRepl(LegacyNetId));
+				const FString LegacyKey = FSRBossMemoryStore::GetLegacyPlayerId(LegacyState, TEXT("Fallback"));
+				const FString NewKey = FSRBossMemoryStore::GetPlayerId(LegacyState, TEXT("Fallback"));
+				FSRBossMemoryStore::Get().RecordDefeat(ESREnemyArchetype::AlienMiniBoss, LegacyKey, 2,
+					10.0f, 500.0f, 100.0f, 100.0f, 0.0f, 0.0f);
+				const FSRBossFightMemory FallbackMemory = FSRBossMemoryStore::Get().GetMemory(
+					ESREnemyArchetype::AlienMiniBoss, NewKey, LegacyKey);
+				const FSRBossFightMemory SavedMemory = FSRBossMemoryStore::Get().RecordDefeat(
+					ESREnemyArchetype::AlienMiniBoss, NewKey, 2, 10.0f, 500.0f, 100.0f, 100.0f, 0.0f, 0.0f, LegacyKey);
+				const FSRBossFightMemory PrimaryMemory = FSRBossMemoryStore::Get().GetMemory(
+					ESREnemyArchetype::AlienMiniBoss, NewKey, LegacyKey);
+				const FSRBossFightMemory OldMemory = FSRBossMemoryStore::Get().GetMemory(
+					ESREnemyArchetype::AlienMiniBoss, LegacyKey);
+				Check(NewKey.StartsWith(TEXT("Id:")) && LegacyKey == TEXT("LegacyPlayer")
+					&& FallbackMemory.Defeats == 1 && FallbackMemory.GetCloseThreatFraction() > 0.99f
+					&& SavedMemory.Defeats == 2 && SavedMemory.GetCloseThreatFraction() > 0.99f
+					&& PrimaryMemory.Defeats == 2 && OldMemory.Defeats == 1,
+					TEXT("Boss memory falls back to old name record and keeps it after a new defeat"),
+					FString::Printf(TEXT("new=%s legacy=%s fallback=%d saved=%d primary=%d old=%d close=%.2f"),
+						*NewKey, *LegacyKey, FallbackMemory.Defeats, SavedMemory.Defeats,
+						PrimaryMemory.Defeats, OldMemory.Defeats, PrimaryMemory.GetCloseThreatFraction()));
+			}
+			else
+			{
+				Check(false, TEXT("Boss memory falls back to old name record and keeps it after a new defeat"), TEXT("no player state"));
+			}
+			if (LegacyState) { LegacyState->Destroy(); }
 			FSRBossMemoryStore::Get().ResetForTest();
 		}
 
@@ -3975,6 +4124,98 @@ void ASRUtilitySelfTest::UpdateBlockedInvestigateChecks(float DeltaSeconds)
 		BlockedInvestigateEnemy->Destroy();
 		BlockedInvestigateEnemy = nullptr;
 		BlockedInvestigateStage = 0;
+		StartBossAbilityCycleChecks();
+	}
+}
+
+void ASRUtilitySelfTest::StartBossAbilityCycleChecks()
+{
+	BossCycleStage = 0;
+	BossCycleTime = 0.0f;
+	BossCycleFirstAbility = ESRBossAbility::None;
+	FSRBossMemoryStore::Get().ResetForTest();
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		Check(false, TEXT("MiniBoss alternates Acid Pool and Volley in normal ability updates"), TEXT("world missing"));
+		Finish();
+		return;
+	}
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	BossCycleTarget = World->SpawnActor<ASRMarineCharacter>(ASRMarineCharacter::StaticClass(),
+		FVector(-1000.0f, 1720.0f, 120.0f), FRotator::ZeroRotator, Params);
+	BossCycleEnemy = World->SpawnActor<ASREnemyCharacter>(ASREnemyCharacter::StaticClass(),
+		FVector(-1000.0f, 1500.0f, 120.0f), FRotator::ZeroRotator, Params);
+	if (!BossCycleEnemy || !BossCycleTarget)
+	{
+		Check(false, TEXT("MiniBoss alternates Acid Pool and Volley in normal ability updates"),
+			FString::Printf(TEXT("spawn failed: enemy=%s target=%s"),
+				BossCycleEnemy ? TEXT("yes") : TEXT("no"), BossCycleTarget ? TEXT("yes") : TEXT("no")));
+		if (BossCycleEnemy) { BossCycleEnemy->Destroy(); BossCycleEnemy = nullptr; }
+		if (BossCycleTarget) { BossCycleTarget->Destroy(); BossCycleTarget = nullptr; }
+		Finish();
+		return;
+	}
+	BossCycleEnemy->SetEnemyArchetype(ESREnemyArchetype::AlienMiniBoss);
+	BossCycleEnemy->BaseAimErrorDegrees = 0.0f;
+	BossCycleEnemy->ApplyDifficultyMode(ESRDifficultyMode::Medium);
+	BossCycleEnemy->ApplyCoopScaling(1);
+	BossCycleEnemy->BossAcidWarningTime = 0.2f;
+	BossCycleEnemy->BossVolleyInterval = 0.05f;
+	BossCycleEnemy->SetCombatTarget(BossCycleTarget);
+	if (USRUtilityBrainComponent* Brain = BossCycleEnemy->GetUtilityBrain())
+	{
+		Brain->bAutoEvaluate = false;
+		Brain->bAutoFindPlayerMarines = false;
+	}
+	BossCycleStage = 1;
+}
+
+void ASRUtilitySelfTest::UpdateBossAbilityCycleChecks(float DeltaSeconds)
+{
+	BossCycleTime += DeltaSeconds;
+	const auto FinishCycle = [this]()
+	{
+		if (BossCycleEnemy) { BossCycleEnemy->Destroy(); BossCycleEnemy = nullptr; }
+		if (BossCycleTarget) { BossCycleTarget->Destroy(); BossCycleTarget = nullptr; }
+		BossCycleStage = 0;
+	};
+	if (!BossCycleEnemy || !BossCycleEnemy->IsAlive() || !BossCycleTarget)
+	{
+		Check(false, TEXT("MiniBoss alternates Acid Pool and Volley in normal ability updates"),
+			TEXT("enemy or target missing"));
+		FinishCycle();
+		Finish();
+		return;
+	}
+	const int32 Uses = BossCycleEnemy->GetBossAbilityUseCount();
+	if (BossCycleFirstAbility == ESRBossAbility::None && Uses >= 1)
+	{
+		BossCycleFirstAbility = BossCycleEnemy->GetLastBossAbility();
+		BossCycleTime = 0.0f;
+	}
+	if (BossCycleFirstAbility != ESRBossAbility::None && Uses >= 2)
+	{
+		const ESRBossAbility SecondAbility = BossCycleEnemy->GetLastBossAbility();
+		Check(BossCycleFirstAbility == ESRBossAbility::AcidPool
+			&& SecondAbility == ESRBossAbility::Volley && Uses == 2,
+			TEXT("MiniBoss alternates Acid Pool and Volley in normal ability updates"),
+			FString::Printf(TEXT("first=%s second=%s uses=%d elapsed=%.2f s"),
+				*UEnum::GetValueAsString(BossCycleFirstAbility),
+				*UEnum::GetValueAsString(SecondAbility), Uses, BossCycleTime));
+		FinishCycle();
+		Finish();
+		return;
+	}
+	if (BossCycleTime > 12.0f)
+	{
+		Check(false, TEXT("MiniBoss alternates Acid Pool and Volley in normal ability updates"),
+			FString::Printf(TEXT("after %.2f s: first=%s last=%s uses=%d active=%s"),
+				BossCycleTime, *UEnum::GetValueAsString(BossCycleFirstAbility),
+				*UEnum::GetValueAsString(BossCycleEnemy->GetLastBossAbility()), Uses,
+				*UEnum::GetValueAsString(BossCycleEnemy->GetActiveBossAbility())));
+		FinishCycle();
 		Finish();
 	}
 }

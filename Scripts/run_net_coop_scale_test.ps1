@@ -1,9 +1,11 @@
 # Two-player join and leave co-op scaling check on L_CoverTest. One host runs three
-# clients through the same boss fight, one after another. The host starts alone, spawns
-# one Trooper and a live boss wave, then each client joins, checks the replicated 2-player
-# health, boss phase, enemy count and dead enemies, acknowledges, and leaves. The host
-# checks that health and damage rise to 2-player values and return to solo values each time,
-# and checks that a reconnecting client keeps the boss, enemy count, health and dead escort.
+# clients through the same normal wave and boss fight, one after another. The host starts
+# alone, spawns one Trooper, a live normal Contact wave and a live boss wave, then each
+# client joins, checks the replicated normal-wave count and health, 2-player enemy health,
+# boss phase, enemy count and dead enemies, acknowledges, and leaves. The host checks that
+# health and damage rise to 2-player values and return to solo values each time, and checks
+# that a late-joining or reconnecting client keeps the normal wave and boss state, counts,
+# health and dead enemies.
 # -Windowed runs both game processes in a real 1280x720 window; without it both run with -nullrhi.
 # -LagMs adds simulated latency to the clients' network packets, in milliseconds.
 # -HostLagMs adds simulated latency to the host's network packets, in milliseconds.

@@ -11,6 +11,7 @@ public class AetherwakeEmpires : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[]
 		{
 			"Core",
+			"CoreOnline",
 			"CoreUObject",
 			"Engine",
 			"InputCore",

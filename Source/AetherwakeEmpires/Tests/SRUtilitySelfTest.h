@@ -10,9 +10,11 @@
  * Saved/UtilityIntelligenceTestReport.txt and quits.
  */
 class ASREnemyCharacter;
+class ASRMarineCharacter;
 class ASRShootTarget;
 class ASRCoverActor;
 class ASRGrenade;
+enum class ESRBossAbility : uint8;
 
 UCLASS()
 class AETHERWAKEEMPIRES_API ASRUtilitySelfTest : public AActor
@@ -44,6 +46,8 @@ protected:
 	void UpdateBlockedTakeCoverChecks(float DeltaSeconds);
 	void StartBlockedInvestigateChecks();
 	void UpdateBlockedInvestigateChecks(float DeltaSeconds);
+	void StartBossAbilityCycleChecks();
+	void UpdateBossAbilityCycleChecks(float DeltaSeconds);
 	void Check(bool bCondition, const FString& Step, const FString& Detail);
 	void Finish();
 
@@ -107,6 +111,12 @@ protected:
 	UPROPERTY()
 	TObjectPtr<ASREnemyCharacter> BlockedInvestigateEnemy;
 
+	UPROPERTY()
+	TObjectPtr<ASREnemyCharacter> BossCycleEnemy;
+
+	UPROPERTY()
+	TObjectPtr<ASRMarineCharacter> BossCycleTarget;
+
 	TArray<FString> Results;
 	int32 Checks = 0;
 	int32 Failures = 0;
@@ -155,4 +165,7 @@ protected:
 	float BlockedInvestigateStartDistance = 0.0f;
 	float BlockedInvestigateMaxDetour = 0.0f;
 	FVector BlockedInvestigateLocation = FVector::ZeroVector;
+	int32 BossCycleStage = 0;
+	float BossCycleTime = 0.0f;
+	ESRBossAbility BossCycleFirstAbility = static_cast<ESRBossAbility>(0);
 };

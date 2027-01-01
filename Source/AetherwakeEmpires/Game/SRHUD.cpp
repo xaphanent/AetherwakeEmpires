@@ -96,6 +96,7 @@ void ASRHUD::DrawHUD()
 	DrawStationInteraction(Marine, Width, Height);
 	DrawEncounterStatus(Width, Height);
 	DrawShockwaveWarning(Width, Height);
+	DrawAcidWarning(Width, Height);
 
 	if (const ASRPlayerController* PC = Cast<ASRPlayerController>(Marine->GetController()))
 	{
@@ -405,6 +406,51 @@ void ASRHUD::DrawShockwaveWarning(float ScreenWidth, float ScreenHeight)
 		FLinearColor(1.0f, 0.28f, 0.18f, Pulse), 1.35f);
 	DrawBar(CenterX - 220.0f, ScreenHeight * 0.66f + 28.0f, 440.0f, 12.0f, Fraction,
 		FLinearColor(1.0f, 0.45f, 0.18f, Pulse));
+}
+
+bool ASRHUD::GetActiveAcidWarning(const UWorld* World, FString& OutLabel, float& OutFraction)
+{
+	OutLabel.Reset();
+	OutFraction = 0.0f;
+	if (!World)
+	{
+		return false;
+	}
+	const ASREnemyCharacter* WarningBoss = nullptr;
+	for (TActorIterator<ASREnemyCharacter> It(World); It; ++It)
+	{
+		if (IsValid(*It) && It->IsAlive() && It->IsBossAcidWarningActive())
+		{
+			WarningBoss = *It;
+			break;
+		}
+	}
+	if (!WarningBoss)
+	{
+		return false;
+	}
+	const float Remaining = FMath::Max(0.0f, WarningBoss->GetBossAcidWarningRemaining());
+	const float Duration = FMath::Max(0.05f, WarningBoss->GetBossAcidWarningTime());
+	OutFraction = FMath::Clamp(Remaining / Duration, 0.0f, 1.0f);
+	OutLabel = TEXT("ACID POOL INCOMING - MOVE OUT");
+	return true;
+}
+
+void ASRHUD::DrawAcidWarning(float ScreenWidth, float ScreenHeight)
+{
+	const UWorld* World = GetWorld();
+	FString Label;
+	float Fraction = 0.0f;
+	if (!World || !GetActiveAcidWarning(World, Label, Fraction))
+	{
+		return;
+	}
+	const float Pulse = 0.65f + 0.35f * FMath::Abs(FMath::Sin(World->GetRealTimeSeconds() * 12.0f));
+	const float CenterX = ScreenWidth * 0.5f;
+	DrawLabel(Label, CenterX - 190.0f, ScreenHeight * 0.74f,
+		FLinearColor(0.55f, 1.0f, 0.25f, Pulse), 1.35f);
+	DrawBar(CenterX - 220.0f, ScreenHeight * 0.74f + 28.0f, 440.0f, 12.0f, Fraction,
+		FLinearColor(0.65f, 1.0f, 0.2f, Pulse));
 }
 
 void ASRHUD::DrawBenchPanel(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight)

@@ -301,6 +301,9 @@ public:
 	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Boss")
 	FVector BossAcidTargetLocation = FVector::ZeroVector;
 
+	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Boss")
+	float BossAcidWarningRadius = 0.0f;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Enemy|Boss")
 	ESRBossAbility ActiveBossAbility = ESRBossAbility::None;
 
@@ -324,6 +327,10 @@ public:
 	/** Visible static body mesh, used when no rigged skeletal mesh is available. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Enemy|Visual")
 	TObjectPtr<UStaticMeshComponent> EnemyMesh;
+
+	/** Ground marker that shows the Acid Pool danger area during the warning. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Enemy|Boss")
+	TObjectPtr<UStaticMeshComponent> AcidWarningCueMesh;
 
 	/** Rigged body mesh with the shared enemy skeleton. Preferred over EnemyMesh. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Enemy|Visual")
@@ -399,6 +406,9 @@ public:
 	bool IsBossAcidWarningActive() const { return bBossAcidWarningActive; }
 
 	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	float GetBossAcidWarningTime() const { return BossAcidWarningTime; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
 	float GetBossAcidWarningRemaining() const { return BossAcidWarningRemaining; }
 
 	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
@@ -406,6 +416,15 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
 	float GetBossAcidRadius() const { return BossAcidRadius; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	bool IsBossAcidWarningCueVisible() const { return bBossAcidWarningCueVisible; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	FVector GetBossAcidWarningCueLocation() const { return BossAcidWarningCueLocation; }
+
+	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
+	float GetBossAcidWarningCueRadius() const { return BossAcidWarningCueRadius; }
 
 	UFUNCTION(BlueprintPure, Category = "Enemy|Boss")
 	int32 GetBossMemoryDefeats() const { return BossMemoryDefeats; }
@@ -658,6 +677,7 @@ protected:
 	void ClearBossAdds();
 	void ApplyBossShockwaveDamage();
 	void ApplyBossAcidDamage();
+	void UpdateBossWarningCueVisuals();
 	ASRMarineCharacter* ResolvePlayerAttacker(const AController* EventInstigator, const AActor* DamageCauser) const;
 	void ApplyBossMemoryProfile(ESREnemyArchetype Archetype);
 	void UpdateBossMemoryForTarget();
@@ -714,6 +734,7 @@ protected:
 	float BossAcidImpactTime = 0.0f;
 	float BossFightStartTime = -1.0f;
 	TMap<FString, FSRBossFightMemory> BossFightPlayerStats;
+	TMap<FString, FString> BossFightPlayerLegacyIds;
 	FString BossAdaptedPlayerId;
 	FSRBossFightMemory BossFightMemory;
 	ESRBossFightTactic BossPreferredTactic = ESRBossFightTactic::None;
@@ -751,6 +772,13 @@ protected:
 	uint8 ReplicatedEnemyAnimState = 0;
 
 	/** Dynamic materials used only while the short white hit flash is active. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> AcidWarningCueMaterial;
+
+	bool bBossAcidWarningCueVisible = false;
+	FVector BossAcidWarningCueLocation = FVector::ZeroVector;
+	float BossAcidWarningCueRadius = 0.0f;
+
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> DamageFlashMaterials;
 
