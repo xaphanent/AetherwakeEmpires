@@ -1,6 +1,10 @@
 #include "Game/SRPlayerController.h"
 
 #include "Game/SRPlayerState.h"
+#include "Game/SRGameMode.h"
+#include "Game/SRSectorGameState.h"
+#include "Sector/SRSectorState.h"
+#include "Engine/World.h"
 #include "Loadout/SRCustomizationRuntime.h"
 #include "Loadout/SRLoadoutDataAsset.h"
 #include "Player/SRMarineCharacter.h"
@@ -25,7 +29,13 @@ void ASRPlayerController::BeginPlay()
 	SetInputMode(FInputModeGameOnly());
 	bShowMouseCursor = false;
 
-	// The loadout screen opens before the deploy and closes on confirm.
+	// The sector map is the hub. Its station select screen stays visible; the loadout
+	// screen stays available with H. Mission maps open the pre-deploy loadout as before.
+	if (SRSector::IsSectorMap(GetWorld()))
+	{
+		bSectorSelectionTouched = false;
+		return;
+	}
 	OpenLoadoutScreen();
 }
 
@@ -34,6 +44,76 @@ void ASRPlayerController::Server_StopMarineFiring_Implementation(int32 FireSeq, 
 	if (ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(GetPawn()))
 	{
 		Marine->StopRemoteFiringFromController(FireSeq, HoldSeconds);
+	}
+}
+
+bool ASRPlayerController::IsOnSectorMap() const
+{
+	return SRSector::IsSectorMap(GetWorld());
+}
+
+int32 ASRPlayerController::GetSectorSelectedStationIndex() const
+{
+	const int32 StationCount = SRSector::GetStations().Num();
+	if (StationCount <= 0)
+	{
+		return 0;
+	}
+	if (!bSectorSelectionTouched && GetWorld())
+	{
+		if (const ASRSectorGameState* SectorState = GetWorld()->GetGameState<ASRSectorGameState>())
+		{
+			return FMath::Clamp(SectorState->GetSelectedStationIndex(), 0, StationCount - 1);
+		}
+	}
+	return FMath::Clamp(SectorSelectedStationIndex, 0, StationCount - 1);
+}
+
+void ASRPlayerController::CycleSectorStation(int32 Direction)
+{
+	if (!IsOnSectorMap())
+	{
+		return;
+	}
+	const int32 StationCount = SRSector::GetStations().Num();
+	if (StationCount <= 0)
+	{
+		return;
+	}
+	const int32 Step = Direction >= 0 ? 1 : -1;
+	SectorSelectedStationIndex = (GetSectorSelectedStationIndex() + Step + StationCount) % StationCount;
+	bSectorSelectionTouched = true;
+}
+
+void ASRPlayerController::DeployToSelectedStation()
+{
+	if (!IsOnSectorMap())
+	{
+		return;
+	}
+	if (bLoadoutScreenOpen)
+	{
+		CloseLoadoutScreen();
+	}
+	const int32 StationIndex = GetSectorSelectedStationIndex();
+	if (HasAuthority())
+	{
+		if (ASRGameMode* GameMode = Cast<ASRGameMode>(GetWorld() ? GetWorld()->GetAuthGameMode() : nullptr))
+		{
+			GameMode->RequestStationDeploy(StationIndex);
+		}
+	}
+	else
+	{
+		Server_RequestDeployToStation(StationIndex);
+	}
+}
+
+void ASRPlayerController::Server_RequestDeployToStation_Implementation(int32 StationIndex)
+{
+	if (ASRGameMode* GameMode = Cast<ASRGameMode>(GetWorld() ? GetWorld()->GetAuthGameMode() : nullptr))
+	{
+		GameMode->RequestStationDeploy(StationIndex);
 	}
 }
 

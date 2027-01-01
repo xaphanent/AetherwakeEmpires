@@ -38,6 +38,7 @@ protected:
 		SlideStartWait,
 		SlideAlongCover,
 		Lean,
+		SlideLeftCheck,
 		ExitCover,
 		VaultPrepare,
 		VaultFlight,
@@ -131,6 +132,9 @@ protected:
 	TWeakObjectPtr<ASRCoverActor> DashTarget;
 
 	float SlideStartOffset = 0.0f;
+	FVector SlideStartLocation = FVector::ZeroVector;
+	/** +1 when the slide moves along increasing CoverOffset, -1 when it decreases. */
+	float SlideTravelSign = 1.0f;
 	/** Slide offset samples (absolute time, cm along the face) for the brake numbers. */
 	TArray<float> SlideSampleTimes;
 	TArray<float> SlideSampleOffsets;

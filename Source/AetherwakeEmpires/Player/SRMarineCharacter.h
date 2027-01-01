@@ -9,6 +9,7 @@
 class ASRCoverActor;
 class ASREnemyCharacter;
 class ASRLootCrate;
+class ASRStationObjective;
 class ASRWeaponBase;
 class ASRWeaponBench;
 class UAnimMontage;
@@ -114,6 +115,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Marine")
 	bool IsFlashBlinded() const;
 
+	/** Remaining flashbang blindness, in seconds. Server-authoritative and replicated. */
+	UFUNCTION(BlueprintPure, Category = "Marine")
+	float GetFlashBlindRemaining() const { return FlashBlindRemaining; }
+
 	UFUNCTION(BlueprintPure, Category = "Marine")
 	bool IsInCover() const;
 
@@ -180,12 +185,14 @@ public:
 	int32 GetBenchSelectedLooseSerial() const { return BenchSelectedLooseSerial; }
 	ASRWeaponBench* GetNearbyWeaponBench() const { return NearbyWeaponBench.Get(); }
 	ASRLootCrate* GetNearbyLootCrate() const { return NearbyLootCrate.Get(); }
+	ASRStationObjective* GetNearbyStationObjective() const { return NearbyStationObjective.Get(); }
 	const FString& GetStationNotice() const { return StationNotice; }
 	float GetStationNoticeRemaining() const;
 	void SetStationNotice(const FString& Text, float Duration = 4.0f);
 	bool IsNearWeaponBench() const;
 	ASRWeaponBench* FindNearbyWeaponBench() const;
 	ASRLootCrate* FindNearbyLootCrate() const;
+	ASRStationObjective* FindNearbyStationObjective() const;
 	/** Refresh the cached nearest bench and unopened crate around this Marine. */
 	void RefreshStationInteraction();
 
@@ -485,6 +492,10 @@ public:
 	UFUNCTION(Server, Reliable)
 	void Server_UpgradeFirstPart();
 
+	/** Owner request: complete the nearest open station objective with E. */
+	UFUNCTION(Server, Reliable)
+	void Server_InteractStationObjective();
+
 	/** Owner request: search the nearest unopened station crate with E. */
 	UFUNCTION(Server, Reliable)
 	void Server_SearchLootCrate();
@@ -589,6 +600,10 @@ protected:
 	void Input_LoadoutBuySkill(const FInputActionValue& Value);
 	void Input_LoadoutNextQuartermaster(const FInputActionValue& Value);
 	void Input_LoadoutBuyQuartermaster(const FInputActionValue& Value);
+	/** Sector map keys: Left/Right station select, Enter deploy. */
+	void Input_SectorPrevious(const FInputActionValue& Value);
+	void Input_SectorNext(const FInputActionValue& Value);
+	void Input_SectorDeploy(const FInputActionValue& Value);
 	/** Server helper: starts the encounter through the game mode. */
 	void StartAlienEncounterOnServer();
 
@@ -760,7 +775,7 @@ protected:
 	ESRGrenadeType SelectedGrenade = ESRGrenadeType::Frag;
 
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Marine")
-	float FlashBlindEndTime = 0.0f;
+	float FlashBlindRemaining = 0.0f;
 
 	UPROPERTY(ReplicatedUsing = OnRep_Flashlight, BlueprintReadOnly, Category = "Flashlight")
 	bool bFlashlightOn = false;
@@ -904,6 +919,15 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> IA_LoadoutBuyQuartermaster = nullptr;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_SectorPrevious = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_SectorNext = nullptr;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IA_SectorDeploy = nullptr;
+
 	// --------------------------------------------------------------- internals
 	bool bInputMappingReady = false;
 	FVector2D MoveInputRaw = FVector2D::ZeroVector;
@@ -956,4 +980,5 @@ protected:
 	float StationInteractionCooldown = 0.0f;
 	TWeakObjectPtr<ASRWeaponBench> NearbyWeaponBench;
 	TWeakObjectPtr<ASRLootCrate> NearbyLootCrate;
+	TWeakObjectPtr<ASRStationObjective> NearbyStationObjective;
 };

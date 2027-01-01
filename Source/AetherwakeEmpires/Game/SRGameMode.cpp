@@ -4,12 +4,16 @@
 #include "Game/SRPlayerController.h"
 #include "Game/SRShootTarget.h"
 #include "Game/SRPlayerState.h"
+#include "Game/SRSectorGameState.h"
+#include "Sector/SRSectorState.h"
 #include "AI/SRAlienWaveSpawner.h"
 #include "AI/SRDifficulty.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
+#include "TimerManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Player/SRMarineCharacter.h"
@@ -25,6 +29,7 @@ ASRGameMode::ASRGameMode()
 	DefaultPawnClass = ASRMarineCharacter::StaticClass();
 	PlayerControllerClass = ASRPlayerController::StaticClass();
 	PlayerStateClass = ASRPlayerState::StaticClass();
+	GameStateClass = ASRSectorGameState::StaticClass();
 	HUDClass = ASRHUD::StaticClass();
 	bReplicates = true;
 }
@@ -66,6 +71,7 @@ void ASRGameMode::PreLogin(const FString& Options, const FString& Address, const
 void ASRGameMode::PostLogin(APlayerController* NewPlayer)
 {
 	Super::PostLogin(NewPlayer);
+	SyncSectorGameState();
 	if (NewPlayer)
 	{
 		if (ASRPlayerState* MarinePlayerState = NewPlayer->GetPlayerState<ASRPlayerState>())
@@ -80,6 +86,170 @@ void ASRGameMode::Logout(AController* Exiting)
 {
 	Super::Logout(Exiting);
 	RefreshEnemyCoopScaling(Exiting);
+}
+
+bool ASRGameMode::IsSectorMap() const
+{
+	return SRSector::IsSectorMap(GetWorld());
+}
+
+bool ASRGameMode::IsMissionMap() const
+{
+	return SRSector::IsMissionMap(GetWorld());
+}
+
+bool ASRGameMode::IsSectorMissionActive() const
+{
+	return FSRSectorRuntimeState::Get().QuestStatus == ESRSectorQuestStatus::Active;
+}
+
+void ASRGameMode::SyncSectorGameState()
+{
+	if (!HasAuthority() || !GetWorld())
+	{
+		return;
+	}
+	if (ASRSectorGameState* SectorState = GetWorld()->GetGameState<ASRSectorGameState>())
+	{
+		const FSRSectorRuntimeState& State = FSRSectorRuntimeState::Get();
+		SectorState->ApplySectorState(State.SelectedStationIndex, State.QuestStatus,
+			State.ActiveStationId, State.LastMissionSummary, State.ObjectivesTotal, State.ObjectivesCompleted);
+	}
+}
+
+void ASRGameMode::RequestStationDeploy(int32 StationIndex)
+{
+	if (!HasAuthority() || !SRSector::IsSectorMap(GetWorld()))
+	{
+		return;
+	}
+	const FSRSectorStationDefinition* Station = SRSector::GetStation(StationIndex);
+	if (!Station)
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[Sector] ignored deploy request for invalid station index %d"), StationIndex);
+		return;
+	}
+
+	FSRSectorRuntimeState& State = FSRSectorRuntimeState::Get();
+	State.SelectedStationIndex = StationIndex;
+	State.QuestStatus = ESRSectorQuestStatus::Active;
+	State.ActiveStationId = Station->Id;
+	State.LastMissionSummary.Reset();
+	State.ObjectivesTotal = 0;
+	State.ObjectivesCompleted = 0;
+	bSectorEncounterCleared = false;
+	SyncSectorGameState();
+
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[Sector] deploying to %s (%s, seed %d, corporate=%d); quest active"),
+		*Station->DisplayName, *Station->Id.ToString(), Station->Seed, Station->bCorporate ? 1 : 0);
+	UGameplayStatics::OpenLevel(this, Station->MapName);
+}
+
+void ASRGameMode::RegisterStationObjectives(int32 Total)
+{
+	if (!HasAuthority() || !SRSector::IsMissionMap(GetWorld()))
+	{
+		return;
+	}
+	FSRSectorRuntimeState& State = FSRSectorRuntimeState::Get();
+	if (State.QuestStatus != ESRSectorQuestStatus::Active)
+	{
+		return;
+	}
+	State.ObjectivesTotal = FMath::Max(0, Total);
+	State.ObjectivesCompleted = 0;
+	SyncSectorGameState();
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[Sector] mission has %d station room objective(s)."), State.ObjectivesTotal);
+}
+
+void ASRGameMode::NotifyStationObjectiveCompleted()
+{
+	if (!HasAuthority() || !SRSector::IsMissionMap(GetWorld()))
+	{
+		return;
+	}
+	FSRSectorRuntimeState& State = FSRSectorRuntimeState::Get();
+	if (State.QuestStatus != ESRSectorQuestStatus::Active || State.ObjectivesTotal <= 0)
+	{
+		return;
+	}
+	State.ObjectivesCompleted = FMath::Min(State.ObjectivesTotal, State.ObjectivesCompleted + 1);
+	SyncSectorGameState();
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[Sector] station objective %d / %d complete."),
+		State.ObjectivesCompleted, State.ObjectivesTotal);
+	TryCompleteSectorMission();
+}
+
+int32 ASRGameMode::GetStationObjectiveTotal() const
+{
+	return FSRSectorRuntimeState::Get().ObjectivesTotal;
+}
+
+int32 ASRGameMode::GetStationObjectiveCompletedCount() const
+{
+	return FSRSectorRuntimeState::Get().ObjectivesCompleted;
+}
+
+bool ASRGameMode::AreStationObjectivesComplete() const
+{
+	const FSRSectorRuntimeState& State = FSRSectorRuntimeState::Get();
+	return State.ObjectivesTotal > 0 && State.ObjectivesCompleted >= State.ObjectivesTotal;
+}
+
+bool ASRGameMode::TryCompleteSectorMission()
+{
+	if (!HasAuthority() || !SRSector::IsMissionMap(GetWorld()))
+	{
+		return false;
+	}
+	const FSRSectorRuntimeState& State = FSRSectorRuntimeState::Get();
+	if (State.QuestStatus != ESRSectorQuestStatus::Active || !bSectorEncounterCleared || !AreStationObjectivesComplete())
+	{
+		return false;
+	}
+	CompleteSectorMission();
+	return true;
+}
+
+void ASRGameMode::CompleteSectorMission()
+{
+	if (!HasAuthority() || !SRSector::IsMissionMap(GetWorld()))
+	{
+		return;
+	}
+	FSRSectorRuntimeState& State = FSRSectorRuntimeState::Get();
+	if (State.QuestStatus != ESRSectorQuestStatus::Active)
+	{
+		return;
+	}
+
+	State.QuestStatus = ESRSectorQuestStatus::Completed;
+	State.ActiveStationId = NAME_None;
+	State.LastMissionSummary = LastMissionResult;
+	if (State.ObjectivesTotal > 0)
+	{
+		State.LastMissionSummary += FString::Printf(TEXT(" | Objectives %d/%d"),
+			State.ObjectivesCompleted, State.ObjectivesTotal);
+	}
+	SyncSectorGameState();
+
+	constexpr float ReturnDelaySeconds = 1.5f;
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[Sector] quest complete; returning to the sector map in %.1f s"), ReturnDelaySeconds);
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(SectorReturnTimerHandle, this, &ASRGameMode::ReturnToSectorMap,
+			ReturnDelaySeconds, false);
+	}
+}
+
+void ASRGameMode::ReturnToSectorMap()
+{
+	if (!HasAuthority() || SRSector::IsSectorMap(GetWorld()))
+	{
+		return;
+	}
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("[Sector] returning to the sector map."));
+	UGameplayStatics::OpenLevel(this, SRSector::GetSectorMapName());
 }
 
 int32 ASRGameMode::CountConnectedPlayers(const AController* IgnoredController) const
@@ -214,7 +384,7 @@ ASRAlienWaveSpawner* ASRGameMode::FindAlienEncounter() const
 ASRAlienWaveSpawner* ASRGameMode::StartAlienEncounter(ASRMarineCharacter* Starter)
 {
 	UWorld* World = GetWorld();
-	if (!World || !HasAuthority())
+	if (!World || !HasAuthority() || SRSector::IsSectorMap(World))
 	{
 		return nullptr;
 	}
@@ -278,8 +448,12 @@ void ASRGameMode::NotifyAlienEncounterCleared(ASRAlienWaveSpawner* Encounter)
 			}
 			if (ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(PC->GetPawn()))
 			{
-				Marine->SetStationNotice(FString::Printf(TEXT("MISSION COMPLETE: +%d XP  +%d CREDITS"),
-					RewardExperience, RewardCurrency), 6.0f);
+				const bool bWaitForObjectives = IsSectorMissionActive() && IsMissionMap() && !AreStationObjectivesComplete();
+				Marine->SetStationNotice(bWaitForObjectives
+					? FString::Printf(TEXT("ENCOUNTER CLEARED: +%d XP  +%d CREDITS - COMPLETE STATION OBJECTIVES"),
+						RewardExperience, RewardCurrency)
+					: FString::Printf(TEXT("MISSION COMPLETE: +%d XP  +%d CREDITS"),
+						RewardExperience, RewardCurrency), 6.0f);
 			}
 		}
 	}
@@ -291,11 +465,18 @@ void ASRGameMode::NotifyAlienEncounterCleared(ASRAlienWaveSpawner* Encounter)
 		TEXT("[Mission] %s cleared: +%d XP, +%d credits to %d Marine(s); profile xp=%d rank=%d skillPoints=%d currency=%d"),
 		*Encounter->GetName(), RewardExperience, RewardCurrency, RewardedPlayers,
 		Profile.Experience, Profile.Rank, Profile.SkillPoints, Profile.Currency);
+
+	if (IsMissionMap())
+	{
+		bSectorEncounterCleared = true;
+		TryCompleteSectorMission();
+	}
 }
 
 void ASRGameMode::BeginPlay()
 {
 	Super::BeginPlay();
+	SyncSectorGameState();
 
 	// Load the saved Marine profile at startup so unlocks, loadout, XP, rank, skill points,
 	// and currency are ready before the first Marine spawns.
@@ -338,7 +519,7 @@ void ASRGameMode::BeginPlay()
 	}
 
 	// Simple shooting range on the west wall: five bright boards, no art assets.
-	if (HasAuthority())
+	if (HasAuthority() && !SRSector::IsSectorMap(GetWorld()))
 	{
 		static const float TargetY[] = { -1000.0f, -500.0f, 0.0f, 500.0f, 1000.0f };
 		FActorSpawnParameters SpawnParams;

@@ -41,6 +41,45 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Encounter")
 	void NotifyAlienEncounterCleared(ASRAlienWaveSpawner* Encounter);
 
+	// ------------------------------------------------------------------- sector
+	UFUNCTION(BlueprintPure, Category = "Sector")
+	bool IsSectorMap() const;
+
+	UFUNCTION(BlueprintPure, Category = "Sector")
+	bool IsMissionMap() const;
+
+	UFUNCTION(BlueprintPure, Category = "Sector")
+	bool IsSectorMissionActive() const;
+
+	/** Server only: selects a station, starts the quest and opens its mission map. */
+	UFUNCTION(BlueprintCallable, Category = "Sector")
+	void RequestStationDeploy(int32 StationIndex);
+
+	/** Server only: records the generated station objective total for this mission. */
+	UFUNCTION(BlueprintCallable, Category = "Sector")
+	void RegisterStationObjectives(int32 Total);
+
+	/** Called by a completed station objective. Updates progress and tries to finish the mission. */
+	UFUNCTION(BlueprintCallable, Category = "Sector")
+	void NotifyStationObjectiveCompleted();
+
+	UFUNCTION(BlueprintPure, Category = "Sector")
+	int32 GetStationObjectiveTotal() const;
+
+	UFUNCTION(BlueprintPure, Category = "Sector")
+	int32 GetStationObjectiveCompletedCount() const;
+
+	UFUNCTION(BlueprintPure, Category = "Sector")
+	bool AreStationObjectivesComplete() const;
+
+	/** Server only: marks the active sector quest complete and returns to the sector map. */
+	UFUNCTION(BlueprintCallable, Category = "Sector")
+	void CompleteSectorMission();
+
+	/** Server only: opens the sector map. */
+	UFUNCTION(BlueprintCallable, Category = "Sector")
+	void ReturnToSectorMap();
+
 	/** True after an encounter clears until the next map load. */
 	UFUNCTION(BlueprintPure, Category = "Mission")
 	bool HasMissionResult() const { return bHasMissionResult; }
@@ -93,4 +132,13 @@ protected:
 
 	/** Finds a clear spawn spot near the Marine, using the yaw offset around its aim. */
 	bool FindEnemySpawnLocationNear(const ASRMarineCharacter* NearMarine, float BaseYawOffsetDegrees, FVector& OutLocation) const;
+
+	/** Copies the server sector state to the replicated game state. */
+	void SyncSectorGameState();
+
+	/** Completes the sector mission only when encounter and all station objectives are done. */
+	bool TryCompleteSectorMission();
+
+	FTimerHandle SectorReturnTimerHandle;
+	bool bSectorEncounterCleared = false;
 };

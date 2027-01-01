@@ -16,6 +16,25 @@ public:
 	UFUNCTION(Server, Unreliable)
 	void Server_StopMarineFiring(int32 FireSeq, float HoldSeconds);
 
+	// ----------------------------------------------------------- sector map
+	/** True when the current map is the sector map. */
+	UFUNCTION(BlueprintPure, Category = "Sector")
+	bool IsOnSectorMap() const;
+
+	/** Move the local station selection by Direction (+1 or -1), wrapping at the ends. */
+	UFUNCTION(BlueprintCallable, Category = "Sector")
+	void CycleSectorStation(int32 Direction = 1);
+
+	/** Ask the server to deploy to the selected station. */
+	UFUNCTION(BlueprintCallable, Category = "Sector")
+	void DeployToSelectedStation();
+
+	UFUNCTION(BlueprintPure, Category = "Sector")
+	int32 GetSectorSelectedStationIndex() const;
+
+	UFUNCTION(Server, Reliable)
+	void Server_RequestDeployToStation(int32 StationIndex);
+
 	// ------------------------------------------------------ pre-deploy loadout
 	/** Open the pre-deploy loadout screen, starting from the Marine's current loadout. */
 	UFUNCTION(BlueprintCallable, Category = "Loadout")
@@ -114,4 +133,6 @@ private:
 	FName PendingLoadoutWeapon;
 	int32 SelectedSkillIndex = 0;
 	int32 SelectedQuartermasterIndex = 0;
+	int32 SectorSelectedStationIndex = 0;
+	bool bSectorSelectionTouched = false;
 };

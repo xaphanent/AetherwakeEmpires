@@ -48,6 +48,7 @@
 #include "Tests/SRStationCorridorCaptureTest.h"
 #include "Tests/SRStationSeedCheck.h"
 #include "Tests/SRStationWalkTest.h"
+#include "Tests/SRSectorFlowTest.h"
 #include "Tests/SRTestMarineCharacter.h"
 #include "Tests/SRUtilitySelfTest.h"
 #include "Tests/SRFactionCombatTest.h"
@@ -133,6 +134,7 @@ namespace
 			TEXT("SRProjectileWeapon"),
 			TEXT("SRPlasmaWeapon"),
 			TEXT("SRUtilitySelfTest"),
+			TEXT("SRSectorFlowTest"),
 			TEXT("SRFactionCombatTest")
 		};
 		for (const TCHAR* Flag : Flags)
@@ -412,6 +414,10 @@ void USRTestSessionSubsystem::SpawnServerHarness(UWorld& World)
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRUtilitySelfTest")))
 	{
 		Spawn(ASRUtilitySelfTest::StaticClass(), TEXT("Utility Intelligence self-test harness spawned."));
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SRSectorFlowTest")))
+	{
+		Spawn(ASRSectorFlowTest::StaticClass(), TEXT("Sector flow test harness spawned."));
 	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRFactionCombatTest")))
 	{

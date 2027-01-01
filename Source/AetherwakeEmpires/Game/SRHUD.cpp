@@ -1,5 +1,7 @@
 #include "Game/SRHUD.h"
 #include "Game/SRPlayerController.h"
+#include "Game/SRSectorGameState.h"
+#include "Sector/SRSectorState.h"
 #include "Loadout/SRCustomizationRuntime.h"
 #include "Loadout/SRLoadoutDataAsset.h"
 #include "Player/SRMarineProfile.h"
@@ -19,6 +21,7 @@
 #include "SRTunables.h"
 #include "SRTypes.h"
 #include "Station/SRLootCrate.h"
+#include "Station/SRStationObjective.h"
 #include "Station/SRWeaponBench.h"
 #include "Weapons/SRActiveReloadComponent.h"
 #include "Weapons/SRImpactEffect.h"
@@ -48,11 +51,21 @@ void ASRHUD::DrawHUD()
 
 	const float Width = Canvas->SizeX;
 	const float Height = Canvas->SizeY;
+	const UWorld* World = Marine->GetWorld();
+
+	if (SRSector::IsSectorMap(World))
+	{
+		if (const ASRPlayerController* PC = Cast<ASRPlayerController>(Marine->GetController()))
+		{
+			DrawSectorMap(PC, Marine, Width, Height);
+			DrawLoadoutScreen(PC, Marine, Width, Height);
+		}
+		return;
+	}
 
 	float CrosshairX = Width * 0.5f;
 	float CrosshairY = Height * 0.5f;
 	const ASRWeaponBase* Weapon = Marine->GetEquippedWeapon();
-	const UWorld* World = Marine->GetWorld();
 	if (World)
 	{
 		// The crosshair follows the eye-line bolt, not the offset camera's centre.
@@ -95,6 +108,7 @@ void ASRHUD::DrawHUD()
 	DrawHints(Width, Height);
 	DrawStationInteraction(Marine, Width, Height);
 	DrawEncounterStatus(Width, Height);
+	DrawMissionObjectives(Width, Height);
 	DrawShockwaveWarning(Width, Height);
 	DrawAcidWarning(Width, Height);
 
@@ -273,8 +287,8 @@ const TCHAR* ASRHUD::GetCoverLabel(ESRCoverState State, bool bRaisedStanding)
 
 void ASRHUD::DrawHints(float ScreenWidth, float ScreenHeight)
 {
-	const FString Hints = TEXT("WASD move  |  MOUSE look  |  LMB fire  |  RMB aim  |  R reload (press again in the green window)  |  SPACE cover / vault / jump  |  SHIFT sprint  |  CTRL slide or roll  |  C crouch  |  G throw grenade (hold to cook)  |  X cycle grenade  |  E/Z catalog weapon  |  1-6 cycle mod slot  |  V upgrade part  |  F flashlight  |  T spawn enemy  |  K alien encounter  |  Y cycle difficulty");
-	DrawLabel(Hints, 40.0f, ScreenHeight - 30.0f, FLinearColor(0.55f, 0.58f, 0.6f), 0.9f);
+	const FString Hints = TEXT("WASD move  |  MOUSE look  |  LMB fire  |  RMB aim  |  R reload (press again in the green window)  |  SPACE cover / vault / jump  |  SHIFT sprint  |  CTRL slide or roll  |  C crouch  |  G throw grenade (hold to cook)  |  X cycle grenade  |  E interact / catalog weapon  |  Z previous weapon  |  1-6 cycle mod slot  |  V upgrade part  |  F flashlight  |  T spawn enemy  |  K alien encounter  |  Y cycle difficulty");
+	DrawLabel(Hints, 40.0f, ScreenHeight - 30.0f, FLinearColor(0.03f, 0.035f, 0.04f, 1.0f), 0.9f);
 }
 
 void ASRHUD::DrawStationInteraction(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight)
@@ -306,6 +320,16 @@ void ASRHUD::DrawStationInteraction(const ASRMarineCharacter* Marine, float Scre
 				ScreenWidth * 0.5f - 260.0f, ScreenHeight * 0.60f, FLinearColor(1.0f, 0.82f, 0.36f), 1.15f);
 		}
 	}
+	if (const ASRStationObjective* Objective = Marine->GetNearbyStationObjective())
+	{
+		if (!Objective->IsCompleted()
+			&& FVector::DistSquared(Marine->GetActorLocation(), Objective->GetActorLocation())
+				<= FMath::Square(ASRStationObjective::InteractRadiusCm + 40.0f))
+		{
+			DrawLabel(FString::Printf(TEXT("[E] %s - %s"), *Objective->GetPromptText(), *Objective->GetRoomName().ToUpper()),
+				ScreenWidth * 0.5f - 260.0f, ScreenHeight * 0.64f, FLinearColor(0.92f, 1.0f, 0.62f), 1.15f);
+		}
+	}
 	if (const ASRLootCrate* Crate = Marine->GetNearbyLootCrate())
 	{
 		if (!Crate->IsOpened()
@@ -315,6 +339,62 @@ void ASRHUD::DrawStationInteraction(const ASRMarineCharacter* Marine, float Scre
 			DrawLabel(FString::Printf(TEXT("[E] SEARCH %s - PARTS AND WEAPONS"), *Crate->GetCrateLabel().ToUpper()),
 				ScreenWidth * 0.5f - 220.0f, ScreenHeight * 0.56f, FLinearColor(1.0f, 0.82f, 0.36f), 1.1f);
 		}
+	}
+}
+
+void ASRHUD::DrawMissionObjectives(float ScreenWidth, float ScreenHeight)
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	TArray<ASRStationObjective*> Objectives;
+	for (TActorIterator<ASRStationObjective> It(World); It; ++It)
+	{
+		if (IsValid(*It))
+		{
+			Objectives.Add(*It);
+		}
+	}
+	if (Objectives.Num() == 0)
+	{
+		return;
+	}
+	Objectives.Sort([](const ASRStationObjective& A, const ASRStationObjective& B)
+	{
+		if (A.GetRoomIndex() != B.GetRoomIndex())
+		{
+			return A.GetRoomIndex() < B.GetRoomIndex();
+		}
+		return A.GetObjectiveId().ToString() < B.GetObjectiveId().ToString();
+	});
+	int32 Completed = 0;
+	for (const ASRStationObjective* Objective : Objectives)
+	{
+		if (Objective->IsCompleted())
+		{
+			++Completed;
+		}
+	}
+
+	const float X = 40.0f;
+	float Y = 42.0f;
+	const float PanelW = 430.0f;
+	const float PanelH = 42.0f + Objectives.Num() * 22.0f;
+	DrawRect(FLinearColor(0.015f, 0.025f, 0.05f, 0.78f), X - 12.0f, Y - 10.0f, PanelW, PanelH);
+	DrawRect(FLinearColor(0.35f, 0.72f, 0.95f, 0.85f), X - 12.0f, Y - 10.0f, 3.0f, PanelH);
+	DrawLabel(FString::Printf(TEXT("STATION OBJECTIVES  %d / %d"), Completed, Objectives.Num()),
+		X, Y, FLinearColor(0.55f, 0.86f, 1.0f), 1.02f);
+	Y += 26.0f;
+	for (const ASRStationObjective* Objective : Objectives)
+	{
+		const FLinearColor Colour = Objective->IsCompleted()
+			? FLinearColor(0.45f, 0.95f, 0.58f) : FLinearColor(0.92f, 0.94f, 0.98f);
+		DrawLabel(FString::Printf(TEXT("[%s] %s - %s"), Objective->IsCompleted() ? TEXT("X") : TEXT(" "),
+			*Objective->GetObjectiveTitle().ToUpper(), *Objective->GetRoomName().ToUpper()),
+			X, Y, Colour, 0.90f);
+		Y += 22.0f;
 	}
 }
 
@@ -445,11 +525,14 @@ void ASRHUD::DrawAcidWarning(float ScreenWidth, float ScreenHeight)
 	{
 		return;
 	}
-	const float Pulse = 0.65f + 0.35f * FMath::Abs(FMath::Sin(World->GetRealTimeSeconds() * 12.0f));
+	const float Pulse = 0.8f + 0.2f * FMath::Abs(FMath::Sin(World->GetRealTimeSeconds() * 12.0f));
 	const float CenterX = ScreenWidth * 0.5f;
-	DrawLabel(Label, CenterX - 190.0f, ScreenHeight * 0.74f,
+	const float LabelY = ScreenHeight * 0.72f;
+	// Dark panel keeps the warning readable over the bright test-room floor.
+	DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.55f), CenterX - 240.0f, LabelY - 8.0f, 480.0f, 68.0f);
+	DrawLabel(Label, CenterX - 190.0f, LabelY,
 		FLinearColor(0.55f, 1.0f, 0.25f, Pulse), 1.35f);
-	DrawBar(CenterX - 220.0f, ScreenHeight * 0.74f + 28.0f, 440.0f, 12.0f, Fraction,
+	DrawBar(CenterX - 220.0f, LabelY + 40.0f, 440.0f, 12.0f, Fraction,
 		FLinearColor(0.65f, 1.0f, 0.2f, Pulse));
 }
 
@@ -739,6 +822,101 @@ void ASRHUD::DrawLoadoutScreen(const ASRPlayerController* PC, const ASRMarineCha
 	{
 		DrawLabel(Marine->GetStationNotice(), PanelX + 24.0f, PanelY + PanelH - 28.0f,
 			FLinearColor(1.0f, 0.86f, 0.48f), 0.92f);
+	}
+}
+
+void ASRHUD::DrawSectorMap(const ASRPlayerController* PC, const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight)
+{
+	if (!PC)
+	{
+		return;
+	}
+	const float PanelW = FMath::Min(1120.0f, FMath::Max(760.0f, ScreenWidth - 80.0f));
+	const float PanelH = FMath::Min(620.0f, FMath::Max(460.0f, ScreenHeight - 80.0f));
+	const float PanelX = (ScreenWidth - PanelW) * 0.5f;
+	const float PanelY = (ScreenHeight - PanelH) * 0.5f;
+	const FLinearColor White(0.90f, 0.94f, 0.98f);
+	const FLinearColor Cyan(0.55f, 0.86f, 1.0f);
+	const FLinearColor Gold(1.0f, 0.80f, 0.32f);
+	const FLinearColor Dim(0.62f, 0.70f, 0.78f);
+	const FLinearColor Green(0.45f, 0.95f, 0.58f);
+
+	DrawRect(FLinearColor(0.015f, 0.025f, 0.05f, 0.95f), PanelX, PanelY, PanelW, PanelH);
+	DrawRect(FLinearColor(0.35f, 0.72f, 0.95f, 0.95f), PanelX, PanelY, PanelW, 3.0f);
+	DrawLabel(TEXT("SECTOR MAP"), PanelX + 28.0f, PanelY + 20.0f, Cyan, 1.65f);
+	DrawLabel(TEXT("SECTOR RECLAMATION NETWORK // SELECT A STATION"), PanelX + 260.0f, PanelY + 30.0f, Dim, 0.95f);
+	DrawLabel(FString::Printf(TEXT("RANK %d   CENTER %d CREDITS"), PC->GetProgressionRank(), PC->GetProgressionCurrency()),
+		PanelX + PanelW - 330.0f, PanelY + 30.0f, Gold, 0.95f);
+
+	const float ColumnY = PanelY + 78.0f;
+	const float ColumnH = PanelH - 148.0f;
+	const float LeftX = PanelX + 28.0f;
+	const float LeftW = (PanelW - 84.0f) * 0.56f;
+	const float RightX = LeftX + LeftW + 28.0f;
+	const float RightW = PanelW - 56.0f - LeftW;
+
+	// Left column: stations.
+	DrawRect(FLinearColor(0.35f, 0.72f, 0.95f, 0.30f), LeftX, ColumnY - 8.0f, LeftW, 1.0f);
+	DrawLabel(TEXT("STATION SELECT"), LeftX, ColumnY, Cyan, 1.2f);
+	float Y = ColumnY + 32.0f;
+	const TArray<FSRSectorStationDefinition>& Stations = SRSector::GetStations();
+	const int32 Selected = PC->GetSectorSelectedStationIndex();
+	for (int32 Index = 0; Index < Stations.Num(); ++Index)
+	{
+		const FSRSectorStationDefinition& Station = Stations[Index];
+		const bool bSelected = Index == Selected;
+		DrawRect(bSelected ? FLinearColor(0.16f, 0.30f, 0.42f, 0.85f) : FLinearColor(0.04f, 0.06f, 0.09f, 0.85f),
+			LeftX, Y, LeftW, 78.0f);
+		DrawRect(bSelected ? Gold : FLinearColor(0.22f, 0.28f, 0.34f, 0.8f), LeftX, Y, 4.0f, 78.0f);
+		DrawLabel(FString::Printf(TEXT("%s %s"), bSelected ? TEXT(">") : TEXT(" "), *Station.DisplayName.ToUpper()),
+			LeftX + 16.0f, Y + 10.0f, bSelected ? Gold : White, 1.05f);
+		DrawLabel(Station.Summary, LeftX + 16.0f, Y + 34.0f, Dim, 0.86f);
+		DrawLabel(FString::Printf(TEXT("SEED %d   %s"), Station.Seed, Station.bCorporate ? TEXT("CORPORATE") : TEXT("DERELICT")),
+			LeftX + 16.0f, Y + 54.0f, bSelected ? Cyan : Dim, 0.82f);
+		Y += 90.0f;
+	}
+	DrawLabel(FString::Printf(TEXT("%d STATIONS AVAILABLE"), Stations.Num()), LeftX, ColumnY + ColumnH - 26.0f, Dim, 0.86f);
+
+	// Right column: the active quest.
+	DrawRect(FLinearColor(0.35f, 0.72f, 0.95f, 0.30f), RightX, ColumnY - 8.0f, RightW, 1.0f);
+	DrawLabel(TEXT("QUEST"), RightX, ColumnY, Cyan, 1.2f);
+	Y = ColumnY + 32.0f;
+	const ASRSectorGameState* SectorState = PC->GetWorld() ? PC->GetWorld()->GetGameState<ASRSectorGameState>() : nullptr;
+	const ESRSectorQuestStatus QuestStatus = SectorState
+		? SectorState->GetQuestStatus() : FSRSectorRuntimeState::Get().QuestStatus;
+	const FString MissionSummary = SectorState
+		? SectorState->GetLastMissionSummary() : FSRSectorRuntimeState::Get().LastMissionSummary;
+	const FLinearColor StatusColour = QuestStatus == ESRSectorQuestStatus::Completed ? Green
+		: (QuestStatus == ESRSectorQuestStatus::Active ? Gold : Dim);
+
+	DrawLabel(SRSector::GetQuestTitle(), RightX, Y, White, 1.1f);
+	Y += 28.0f;
+	DrawLabel(SRSector::GetQuestDescription(), RightX, Y, Dim, 0.88f);
+	Y += 44.0f;
+	DrawLabel(FString::Printf(TEXT("STATUS: %s"), SRSector::GetQuestStatusLabel(QuestStatus)), RightX, Y, StatusColour, 1.05f);
+	Y += 28.0f;
+	if (QuestStatus == ESRSectorQuestStatus::Completed && !MissionSummary.IsEmpty())
+	{
+		DrawLabel(FString::Printf(TEXT("LAST MISSION: %s"), *MissionSummary), RightX, Y, Green, 0.86f);
+		Y += 24.0f;
+	}
+	if (const FSRSectorStationDefinition* Station = SRSector::GetStation(Selected))
+	{
+		DrawRect(FLinearColor(0.45f, 0.50f, 0.56f, 0.5f), RightX, Y + 8.0f, RightW - 16.0f, 1.0f);
+		Y += 24.0f;
+		DrawLabel(TEXT("DEPLOYMENT"), RightX, Y, Cyan, 0.95f);
+		Y += 22.0f;
+		DrawLabel(FString::Printf(TEXT("DESTINATION  %s"), *Station->DisplayName), RightX, Y, White, 0.95f);
+		Y += 22.0f;
+		DrawLabel(TEXT("OBJECTIVE  CLEAR ENCOUNTER + ROOM OBJECTIVES"), RightX, Y, Dim, 0.86f);
+	}
+
+	DrawRect(FLinearColor(0.45f, 0.50f, 0.56f, 0.5f), PanelX + 24.0f, PanelY + PanelH - 58.0f, PanelW - 48.0f, 1.0f);
+	DrawLabel(TEXT("[LEFT / RIGHT] SELECT STATION    [ENTER] DEPLOY    [H] PRE-DEPLOY LOADOUT"),
+		PanelX + 28.0f, PanelY + PanelH - 40.0f, Dim, 0.92f);
+	if (Marine && Marine->GetStationNoticeRemaining() > 0.0f)
+	{
+		DrawLabel(Marine->GetStationNotice(), PanelX + 28.0f, PanelY + PanelH - 22.0f, Gold, 0.86f);
 	}
 }
 

@@ -615,8 +615,10 @@ void USRCoverComponent::UpdateCoverMovement(float DeltaSeconds)
 		}
 
 		CoverOffset = FMath::Clamp(CoverOffset + SlideVelocity * DeltaSeconds, -MaxOffset, MaxOffset);
-		// At the end of the cover the pawn cannot move on, so the speed drops with it.
-		if (FMath::IsNearlyEqual(CoverOffset, MaxOffset, 0.5f) || FMath::IsNearlyEqual(CoverOffset, -MaxOffset, 0.5f))
+		// At the end of the cover the pawn cannot move on, so stop the outward speed only.
+		// An inward input from the edge must keep building speed so the Marine can move back.
+		if ((SlideVelocity > 0.0f && FMath::IsNearlyEqual(CoverOffset, MaxOffset, 0.5f))
+			|| (SlideVelocity < 0.0f && FMath::IsNearlyEqual(CoverOffset, -MaxOffset, 0.5f)))
 		{
 			SlideVelocity = 0.0f;
 		}
@@ -770,7 +772,10 @@ void USRCoverComponent::MoveAlongCover(float Axis)
 		bAwaitingDashSlot = false;
 	}
 
-	MoveAxis = FMath::Clamp(Axis, -1.0f, 1.0f);
+	// CoverOffset is measured along the cover actor's right vector, but the Marine faces
+	// the cover, so his right is opposite the cover's right. Input uses player space:
+	// +1 is D (right) and -1 is A (left). Invert it for the cover offset direction.
+	MoveAxis = FMath::Clamp(-Axis, -1.0f, 1.0f);
 }
 
 void USRCoverComponent::SetLeanInput(float Value)

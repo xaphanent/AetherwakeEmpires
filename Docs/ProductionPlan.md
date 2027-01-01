@@ -1,7 +1,7 @@
 # Space Marines: Sector Reclamation — Production Plan
 
 Version 1.0 target: Unreal Engine 5.8, Steam release, solo developer + AI.
-Status: **M4 done; M5 done (pre-deploy loadout screen, persistent Marine, XP and skill tree, Quartermaster, save/load).** This file is the living plan; the document you wrote is the source.
+Status: **M4 done; M5 done (pre-deploy loadout screen, persistent Marine, XP and skill tree, Quartermaster, save/load); M6 started (minimal sector map, station select, one return-to-sector quest).** This file is the living plan; the document you wrote is the source.
 
 ## Decisions
 
@@ -2599,13 +2599,23 @@ and both capture audits have 0 audit failures.
   and the owner's movement component pauses its tick during the predicted dash and resumes it
   at the end (`SetCoverState` in `SRCoverComponent`). Normal play keeps movement error checks,
   corrections and movement active.
-- `FlashBlindEndTime` is a server world-time stamp compared against the client clock. Correct on
-  a listen server, wrong on a dedicated server. This still needs a remaining duration.
+- Flash blindness uses a replicated server remaining duration (`FlashBlindRemaining`), not a
+  world-time stamp, so the remaining time works on both listen and dedicated servers.
 - `Server_ThrowGrenade` trusts the grenade type and cook time from the client. Low risk in co-op.
 - `Server_EnterCover` trusts the approach direction from the client instead of re-deriving it
   from the pawn's aim. Matters only if PvP arrives.
-- The Robot Alien faction is complete (M4); no sector map or quests yet. `/Game/Maps/L_Station` uses the finished M3 station generator.
+- The Robot Alien faction is complete (M4). M6 has started with `/Game/Maps/L_Sector`, two station choices, one quest and a return to the sector map after the mission. The full 3D sector view, systemic quests and branching dialogue are still later M6 work. `/Game/Maps/L_Station` uses the finished M3 station generator.
 - The HUD is blockout text and lines, not a designed UI.
+
+## M6 sector map start
+
+`/Game/Maps/L_Sector` is the default game map. It is a small hub room built by `Scripts/Python/build_sector_level.py`. The C++ sector flow uses `Sector/SRSectorState.h/.cpp` for the station list and persistent quest state, `Game/SRSectorGameState.h/.cpp` for the replicated HUD state, `ASRGameMode::RequestStationDeploy` for travel, and `ASRGameMode::CompleteSectorMission` for the return trip. `ASRGameMode::NotifyAlienEncounterCleared` completes the active sector quest and opens `L_Sector` after 1.5 s. The selected station's corporate flag applies to the station generator on `L_Station`.
+
+The sector map controls are `Left` / `Right` for station select, `Enter` to deploy and `H` for the pre-deploy loadout. The two station choices are Relay Station K-7 (derelict) and Relay Station K-9 (corporate); both open `L_Station` for this minimal pass. The single quest is `Clear the Relay Station`. It starts when the player deploys and requires a cleared Robot Alien encounter plus every generated room objective, then the quest status stays `COMPLETE` on the returned sector map.
+
+Each generated station room holds one replicated objective actor (`Station/SRStationObjective.h/.cpp`) tied to its room role: Bridge command uplink, Engineering power, Medical supplies, Hangar airlock, Barracks lockers, Cargo manifest, Armory cache, Galley stores and Reactor stabilization. The station generator places one objective in each room from the current layout, away from cover, doors and fixtures, so a different generated room set changes the mission objective list. The HUD shows the objective checklist and an `[E]` prompt at the beacon. The mission completes only when all room objectives are complete and the encounter is cleared.
+
+Run `Scripts/run_sector_flow_test.ps1` to check the map, station select, deploy, active quest, corporate station build, per-room objectives, objective gating, quest completion and return to the sector map. It writes `Saved/SectorFlowReport.txt`.
 
 ## Clean-checkout limits
 

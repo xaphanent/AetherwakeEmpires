@@ -866,7 +866,7 @@ ASREnemyCharacter::ASREnemyCharacter()
 		AcidWarningCueMesh->SetStaticMesh(FallbackCylinder.Object);
 	}
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> AcidCueMaterial(
-		TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+		TEXT("/Game/Materials/M_SR_AcidWarning.M_SR_AcidWarning"));
 	if (AcidCueMaterial.Succeeded())
 	{
 		AcidWarningCueMesh->SetMaterial(0, AcidCueMaterial.Object);
@@ -2033,8 +2033,9 @@ void ASREnemyCharacter::UpdateBossWarningCueVisuals()
 	{
 		const float Time = World ? World->GetRealTimeSeconds() : 0.0f;
 		const float Pulse = 0.55f + 0.45f * FMath::Abs(FMath::Sin(Time * 12.0f));
+		// Unlit translucent green keeps the pool readable and green under bright room light.
 		AcidWarningCueMaterial->SetVectorParameterValue(TEXT("Color"),
-			FLinearColor(0.35f * Pulse, 1.0f * Pulse, 0.15f * Pulse));
+			FLinearColor(0.05f * Pulse, 0.75f * Pulse, 0.08f * Pulse, 0.55f));
 	}
 }
 

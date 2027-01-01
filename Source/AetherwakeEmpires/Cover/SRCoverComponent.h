@@ -44,7 +44,7 @@ public:
 	/** Dash from the current cover to another cover in the given direction. */
 	bool TryCoverToCover(const FVector& Direction);
 
-	/** -1 .. 1 along the cover face. Called every frame from movement input. */
+	/** -1 .. 1 along the cover face, positive = the player's right. Called every frame from movement input. */
 	void MoveAlongCover(float Axis);
 
 	/** -1 .. 1 camera lean. Only matters while aiming. */

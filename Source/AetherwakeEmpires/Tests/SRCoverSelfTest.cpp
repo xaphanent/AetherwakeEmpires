@@ -114,7 +114,8 @@ void ASRCoverSelfTest::FindSlideBrakeStart()
 		{
 			continue;
 		}
-		const float Rate = SlideSampleRates[Index];
+		// Measure coast speed along the slide direction, so left and right slides use the same curve.
+		const float Rate = SlideSampleRates[Index] * SlideTravelSign;
 		if (Rate < Steady * 0.25f || Rate > Steady * 1.20f)
 		{
 			continue;
@@ -147,7 +148,7 @@ void ASRCoverSelfTest::FindSlideBrakeStart()
 		bSlowing = true;
 		BrakeRefTime = SlideSampleTimes[BestIndex];
 		BrakeRefOffset = SlideSampleOffsets[BestIndex];
-		SlideEndSpeed = FMath::Min(SlideSampleRates[BestIndex], Steady - 0.1f);
+		SlideEndSpeed = FMath::Min(SlideSampleRates[BestIndex] * SlideTravelSign, Steady - 0.1f);
 	}
 }
 
@@ -332,8 +333,10 @@ void ASRCoverSelfTest::Tick(float DeltaSeconds)
 
 			// Proof that the key reached the game before any cover result is judged.
 			const float Moved = FVector::Dist2D(InputProbeStart, Marine->GetActorLocation());
-			Check(Moved > 10.0f, TEXT("real input: W moves the Marine"),
-				FString::Printf(TEXT("moved %.1f cm in %.2f s after the W press"), Moved, PhaseTime));
+			const float ForwardMove = FVector::DotProduct(Marine->GetActorLocation() - InputProbeStart,
+				Marine->GetActorForwardVector());
+			Check(Moved > 10.0f && ForwardMove > 10.0f, TEXT("real input: W moves the Marine forward"),
+				FString::Printf(TEXT("moved %.1f cm forward in %.2f s after the W press"), ForwardMove, PhaseTime));
 			if (Moved <= 10.0f)
 			{
 				LogStep(TEXT("input not delivered"), TEXT("W did not move the Marine, so the cover steps would test nothing. Run stops."));
@@ -377,6 +380,8 @@ void ASRCoverSelfTest::Tick(float DeltaSeconds)
 			break;
 		}
 		SlideStartOffset = Cover->GetCoverOffset();
+		SlideStartLocation = Marine->GetActorLocation();
+		SlideTravelSign = 1.0f;
 		SlidePeakDelta = 0.0f;
 		SlideSampleTimes.Reset();
 		SlideSampleOffsets.Reset();
@@ -449,7 +454,9 @@ void ASRCoverSelfTest::Tick(float DeltaSeconds)
 		SlideLastTime = TotalTime;
 		// Cruise speed before the ease-out, averaged over the last 0.03 s so a jittery tick cannot
 		// move it. The stop is measured from the tick where the speed first drops under it.
-		SlideCruiseSpeed = SpeedOverWindow(SlideEndTime, SlideEndOffset, 0.03f);
+		const float SignedCruise = SpeedOverWindow(SlideEndTime, SlideEndOffset, 0.03f);
+		SlideCruiseSpeed = FMath::Abs(SignedCruise);
+		SlideTravelSign = SlideEndOffset < SlideStartOffset ? -1.0f : 1.0f;
 		SlideEndSpeed = SlideCruiseSpeed;
 		EndRefTime = LastMoveTime;
 		EndRefOffset = LastMoveOffset;
@@ -457,8 +464,12 @@ void ASRCoverSelfTest::Tick(float DeltaSeconds)
 		BrakeRefOffset = SlideEndOffset;
 		bSlowing = false;
 		bSlideBrakeWatch = true;
+		const float RightTravel = FVector::DotProduct(Marine->GetActorLocation() - SlideStartLocation,
+			Marine->GetActorRightVector());
 		LogStep(TEXT("slide result"), FString::Printf(TEXT("keys=D moved %.1f cm along the face  %s"), Delta, *DescribeState()));
 		Check(Delta > 80.0f, TEXT("slide along the cover face"), FString::Printf(TEXT("moved %.1f cm along the face from the D key"), Delta));
+		Check(RightTravel > 80.0f, TEXT("D slides the Marine to the right"),
+			FString::Printf(TEXT("moved %.1f cm along the Marine's right vector"), RightTravel));
 
 		SetKeyDown(EKeys::RightMouseButton, true);
 		// Release D before the edge, so the slide coasts to rest on its deceleration ramp.
@@ -495,14 +506,14 @@ void ASRCoverSelfTest::Tick(float DeltaSeconds)
 			// the predicted coast distance from the measured steady speed and slide acceleration.
 			const float Accel = FMath::Max(USRTunables::Get().CoverSlideAccel, 1.0f);
 			const float HalfCoast = 0.5f * SlideCruiseSpeed * SlideCruiseSpeed / (2.0f * Accel);
-			const float MidOffset = SlideEndOffset + HalfCoast;
+			const float Traveled = (OffsetNow - SlideEndOffset) * SlideTravelSign;
 			if (!bShotSlideEaseStart && !FScreenshotRequest::IsScreenshotRequested()
-				&& OffsetNow <= MidOffset)
+				&& Traveled <= HalfCoast)
 			{
 				RequestSlideFrame(TEXT("SlideEaseStart.png"), bShotSlideEaseStart);
 			}
 			else if (!bShotSlideEaseMid && !FScreenshotRequest::IsScreenshotRequested()
-				&& OffsetNow >= MidOffset)
+				&& Traveled >= HalfCoast)
 			{
 				RequestSlideFrame(TEXT("SlideEaseMid.png"), bShotSlideEaseMid);
 			}
@@ -597,6 +608,29 @@ void ASRCoverSelfTest::Tick(float DeltaSeconds)
 		Check(Lean > 0.5f, TEXT("lean amount"), FString::Printf(TEXT("lean=%.2f expected above 0.5"), Lean));
 		Check(CameraShift > 8.0f, TEXT("lean moves the camera"), FString::Printf(TEXT("camera moved %.1f cm while leaning"), CameraShift));
 
+		SlideStartLocation = Marine->GetActorLocation();
+		SlideStartOffset = Cover->GetCoverOffset();
+		HoldMove(EKeys::A);
+		LogStep(TEXT("slide left"), FString::Printf(TEXT("keys=A offset=%.1f  %s"), SlideStartOffset, *DescribeState()));
+		// Hold long enough to brake the right slide first, then build left speed.
+		BeginPhase(EPhase::SlideLeftCheck, 0.9f);
+		break;
+	}
+
+	case EPhase::SlideLeftCheck:
+	{
+		if (PhaseTime < PhaseDuration)
+		{
+			break;
+		}
+
+		const float LeftTravel = FVector::DotProduct(Marine->GetActorLocation() - SlideStartLocation,
+			Marine->GetActorRightVector());
+		const float OffsetDelta = Cover->GetCoverOffset() - SlideStartOffset;
+		HoldMove(FKey());
+		Check(LeftTravel < -20.0f && OffsetDelta > 5.0f, TEXT("A slides the Marine to the left"),
+			FString::Printf(TEXT("moved %.1f cm along the Marine's right vector, offset change %.1f cm"),
+				LeftTravel, OffsetDelta));
 		LogStep(TEXT("exit cover"), TEXT("direct ExitCover() call (setup only, not a key)"));
 		BeginPhase(EPhase::ExitCover, 0.3f);
 		Cover->ExitCover();

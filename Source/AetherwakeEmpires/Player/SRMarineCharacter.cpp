@@ -54,6 +54,7 @@
 #include "Weapons/SRProjectileWeapon.h"
 #include "Weapons/SRRifle.h"
 #include "Station/SRLootCrate.h"
+#include "Station/SRStationObjective.h"
 #include "Station/SRWeaponBench.h"
 #include "Weapons/SRWeaponBase.h"
 #include "Weapons/SRWeaponCatalog.h"
@@ -273,7 +274,7 @@ void ASRMarineCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	DOREPLIFETIME(ASRMarineCharacter, bCoverCrouching);
 	DOREPLIFETIME(ASRMarineCharacter, bCoverStanding);
 	DOREPLIFETIME(ASRMarineCharacter, GrenadeCount);
-	DOREPLIFETIME(ASRMarineCharacter, FlashBlindEndTime);
+	DOREPLIFETIME(ASRMarineCharacter, FlashBlindRemaining);
 	DOREPLIFETIME(ASRMarineCharacter, bFlashlightOn);
 	DOREPLIFETIME(ASRMarineCharacter, FlashlightChargeSeconds);
 	DOREPLIFETIME(ASRMarineCharacter, SpareBatteries);
@@ -1461,6 +1462,9 @@ void ASRMarineCharacter::EnsureInputAssets()
 	IA_LoadoutBuySkill = MakeButton(TEXT("IA_LoadoutBuySkill"));
 	IA_LoadoutNextQuartermaster = MakeButton(TEXT("IA_LoadoutNextQuartermaster"));
 	IA_LoadoutBuyQuartermaster = MakeButton(TEXT("IA_LoadoutBuyQuartermaster"));
+	IA_SectorPrevious = MakeButton(TEXT("IA_SectorPrevious"));
+	IA_SectorNext = MakeButton(TEXT("IA_SectorNext"));
+	IA_SectorDeploy = MakeButton(TEXT("IA_SectorDeploy"));
 
 	BuildMappingContext();
 }
@@ -1536,6 +1540,9 @@ void ASRMarineCharacter::BuildMappingContext()
 	AddKey(IA_LoadoutBuySkill, EKeys::F2, false, false);
 	AddKey(IA_LoadoutNextQuartermaster, EKeys::F3, false, false);
 	AddKey(IA_LoadoutBuyQuartermaster, EKeys::F4, false, false);
+	AddKey(IA_SectorPrevious, EKeys::Left, false, false);
+	AddKey(IA_SectorNext, EKeys::Right, false, false);
+	AddKey(IA_SectorDeploy, EKeys::Enter, false, false);
 }
 
 void ASRMarineCharacter::AddInputMappingContext()
@@ -1658,6 +1665,9 @@ void ASRMarineCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	Input->BindAction(IA_LoadoutBuySkill, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutBuySkill);
 	Input->BindAction(IA_LoadoutNextQuartermaster, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutNextQuartermaster);
 	Input->BindAction(IA_LoadoutBuyQuartermaster, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_LoadoutBuyQuartermaster);
+	Input->BindAction(IA_SectorPrevious, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_SectorPrevious);
+	Input->BindAction(IA_SectorNext, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_SectorNext);
+	Input->BindAction(IA_SectorDeploy, ETriggerEvent::Started, this, &ASRMarineCharacter::Input_SectorDeploy);
 	UE_LOG(LogAetherwakeEmpires, Warning,
 		TEXT("[SRInput] bindings ready pawn=%s PC=%s fireAction=%d contextReady=%d"),
 		*GetName(), *GetController()->GetName(), IA_Fire ? 1 : 0, IsInputContextReady() ? 1 : 0);
@@ -1684,6 +1694,11 @@ void ASRMarineCharacter::Tick(float DeltaSeconds)
 	{
 		bWeaponBenchOpen = false;
 		SetStationNotice(TEXT("BENCH CLOSED (OUT OF RANGE)"));
+	}
+
+	if (HasAuthority() && FlashBlindRemaining > 0.0f)
+	{
+		FlashBlindRemaining = FMath::Max(0.0f, FlashBlindRemaining - DeltaSeconds);
 	}
 
 	if (HasAuthority() && bFlashlightOn)
@@ -1962,6 +1977,18 @@ void ASRMarineCharacter::Input_NextCatalogWeapon(const FInputActionValue& Value)
 		RequestBenchSwapPart(BenchSelectedSlot, 1);
 		return;
 	}
+	if (FindNearbyStationObjective())
+	{
+		if (HasAuthority())
+		{
+			Server_InteractStationObjective_Implementation();
+		}
+		else
+		{
+			Server_InteractStationObjective();
+		}
+		return;
+	}
 	if (ASRLootCrate* Crate = FindNearbyLootCrate())
 	{
 		if (HasAuthority())
@@ -2138,6 +2165,31 @@ ASRLootCrate* ASRMarineCharacter::FindNearbyLootCrate() const
 	return Best;
 }
 
+ASRStationObjective* ASRMarineCharacter::FindNearbyStationObjective() const
+{
+	UWorld* World = GetWorld();
+	if (!World || !IsAlive())
+	{
+		return nullptr;
+	}
+	ASRStationObjective* Best = nullptr;
+	float BestDistanceSq = FMath::Square(ASRStationObjective::InteractRadiusCm + 40.0f);
+	for (TActorIterator<ASRStationObjective> It(World); It; ++It)
+	{
+		if (It->IsCompleted())
+		{
+			continue;
+		}
+		const float DistanceSq = FVector::DistSquared(GetActorLocation(), It->GetActorLocation());
+		if (DistanceSq <= BestDistanceSq)
+		{
+			BestDistanceSq = DistanceSq;
+			Best = *It;
+		}
+	}
+	return Best;
+}
+
 bool ASRMarineCharacter::IsNearWeaponBench() const
 {
 	return FindNearbyWeaponBench() != nullptr;
@@ -2147,6 +2199,7 @@ void ASRMarineCharacter::RefreshStationInteraction()
 {
 	NearbyWeaponBench = FindNearbyWeaponBench();
 	NearbyLootCrate = FindNearbyLootCrate();
+	NearbyStationObjective = FindNearbyStationObjective();
 }
 
 void ASRMarineCharacter::RefreshBenchLooseSelection(bool bAdvance)
@@ -2741,6 +2794,39 @@ void ASRMarineCharacter::Input_LoadoutBuyQuartermaster(const FInputActionValue& 
 	}
 }
 
+void ASRMarineCharacter::Input_SectorPrevious(const FInputActionValue& Value)
+{
+	if (ASRPlayerController* SRPC = Cast<ASRPlayerController>(GetController()))
+	{
+		if (SRPC->IsLocalController())
+		{
+			SRPC->CycleSectorStation(-1);
+		}
+	}
+}
+
+void ASRMarineCharacter::Input_SectorNext(const FInputActionValue& Value)
+{
+	if (ASRPlayerController* SRPC = Cast<ASRPlayerController>(GetController()))
+	{
+		if (SRPC->IsLocalController())
+		{
+			SRPC->CycleSectorStation(1);
+		}
+	}
+}
+
+void ASRMarineCharacter::Input_SectorDeploy(const FInputActionValue& Value)
+{
+	if (ASRPlayerController* SRPC = Cast<ASRPlayerController>(GetController()))
+	{
+		if (SRPC->IsLocalController() && SRPC->IsOnSectorMap())
+		{
+			SRPC->DeployToSelectedStation();
+		}
+	}
+}
+
 // -------------------------------------------------------------------- helpers
 
 void ASRMarineCharacter::SetAiming(bool bNewAiming)
@@ -3143,8 +3229,7 @@ float ASRMarineCharacter::GetCameraFov() const
 
 bool ASRMarineCharacter::IsFlashBlinded() const
 {
-	const UWorld* World = GetWorld();
-	return World && World->GetTimeSeconds() < FlashBlindEndTime;
+	return FlashBlindRemaining > 0.0f;
 }
 
 void ASRMarineCharacter::ApplyFlashbang(float BlindDuration)
@@ -3153,9 +3238,8 @@ void ASRMarineCharacter::ApplyFlashbang(float BlindDuration)
 	{
 		return;
 	}
-	const UWorld* World = GetWorld();
-	FlashBlindEndTime = (World ? World->GetTimeSeconds() : 0.0f) + BlindDuration;
-	UE_LOG(LogAetherwakeEmpires, Log, TEXT("%s flash blinded for %.2fs"), *GetName(), BlindDuration);
+	FlashBlindRemaining = FMath::Max(FlashBlindRemaining, BlindDuration);
+	UE_LOG(LogAetherwakeEmpires, Log, TEXT("%s flash blinded for %.2fs"), *GetName(), FlashBlindRemaining);
 }
 
 float ASRMarineCharacter::GetFlashlightChargeFraction() const
@@ -3725,6 +3809,22 @@ void ASRMarineCharacter::Server_BenchOpen_Implementation()
 		EquipWeaponById(TEXT("standard_assault_rifle"));
 	}
 	SetStationNotice(TEXT("WEAPON BENCH OPEN  |  1-6 SLOT  E/Z SWAP  V UPGRADE FITTED  F LOOSE  U UPGRADE LOOSE  G SCRAP"), 5.0f);
+}
+
+void ASRMarineCharacter::Server_InteractStationObjective_Implementation()
+{
+	if (!IsAlive())
+	{
+		return;
+	}
+	ASRStationObjective* Objective = FindNearbyStationObjective();
+	if (!Objective)
+	{
+		SetStationNotice(TEXT("NO STATION OBJECTIVE IN RANGE"));
+		return;
+	}
+	Objective->Complete(this);
+	RefreshStationInteraction();
 }
 
 void ASRMarineCharacter::Server_SearchLootCrate_Implementation()

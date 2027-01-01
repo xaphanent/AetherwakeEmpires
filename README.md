@@ -4,7 +4,7 @@ Run the commands below in PowerShell from the project root.
 
 ## Clean checkout checks
 
-The checks need the project `Content/` folder on disk. This includes the tracked maps (`/Game/Maps/L_CoverTest` and `/Game/Maps/L_Station`), character meshes and materials, and station, environment, and weapon assets. The environment kit, cover, planet, station biome, and ReactorRoom assets are tracked, including their `Content/Materials/MI_SM_Env_*` materials. Some content prerequisites stay untracked in Git:
+The checks need the project `Content/` folder on disk. This includes the tracked maps (`/Game/Maps/L_Sector`, `/Game/Maps/L_CoverTest` and `/Game/Maps/L_Station`), character meshes and materials, and station, environment, and weapon assets. The environment kit, cover, planet, station biome, and ReactorRoom assets are tracked, including their `Content/Materials/MI_SM_Env_*` materials. Some content prerequisites stay untracked in Git:
 
 - `Content/AI/`
 - the untracked Drone mesh and texture under `Content/Characters/AlienRobots/`, plus `Content/Materials/MI_SM_Chr_AlienRobot_Drone.uasset`
@@ -21,7 +21,7 @@ The small runtime files that the checks need are tracked in Git: `Config/Default
 These three checks need no untracked runtime config or Content file.
 
 - **Runtime config:** no untracked file is required. Keep the tracked `Config/DefaultEngine.ini`, `Config/DefaultGame.ini`, `Config/DefaultInput.ini`, `Config/DefaultEditor.ini`, `Scripts/marine_customization_manifest.json`, and `Scripts/asset_manifest.json`.
-- **Content:** no untracked file is required. Keep the tracked maps `Content/Maps/L_Station.umap` and `Content/Maps/L_CoverTest.umap`, the tracked station kit, prop, and `SM_Env_Biome_Reactor` assets, the tracked Marine meshes, materials, and animations, `Content/Materials/M_BulletImpact.uasset`, and the tracked AlienTrooper enemy assets.
+- **Content:** no untracked file is required. Keep the tracked maps `Content/Maps/L_Sector.umap`, `Content/Maps/L_Station.umap` and `Content/Maps/L_CoverTest.umap`, the tracked station kit, prop, and `SM_Env_Biome_Reactor` assets, the tracked Marine meshes, materials, and animations, `Content/Materials/M_BulletImpact.uasset`, and the tracked AlienTrooper enemy assets.
 
 The untracked assets listed above are not needed by these three checks.
 
@@ -49,9 +49,25 @@ Missions grant XP and credits on a Robot Alien encounter clear. New ranks grant 
 
 `Scripts/run_utility_selftest.ps1` checks the profile, loadout, skill tree, Quartermaster, and save/load behavior. Latest run: **PASS (105 checks, 0 failed)**.
 
+## Sector map (M6 start)
+
+The default game map is `/Game/Maps/L_Sector`. It is a minimal sector hub with two selectable stations. Press `Left` / `Right` to select a station, `Enter` to deploy, and `H` to open or close the pre-deploy loadout. The HUD shows one quest, `Clear the Relay Station`. Each generated station room holds one objective tied to its room type: Bridge command uplink, Engineering power, Medical supplies, Hangar airlock, Barracks lockers, Cargo manifest, Armory cache, Galley stores, or Reactor stabilization. Walk to its beacon and press `E` to complete it. The mission needs all room objectives and a cleared Robot Alien encounter, then returns to `L_Sector` after 1.5 s. Both station choices open `L_Station`; K-7 uses the derelict station style and K-9 uses the corporate style.
+
+Rebuild the sector map asset:
+
+```powershell
+.\Scripts\build_sector_level.ps1
+```
+
+Run the headless sector flow check:
+
+```powershell
+.\Scripts\run_sector_flow_test.ps1
+```
+
 ## Station map
 
-The station map is `/Game/Maps/L_Station`. It is the default game map. The map holds one station generator and one PlayerStart.
+The station map is `/Game/Maps/L_Station`. The map holds one station generator and one PlayerStart.
 
 At BeginPlay, the generator builds seed 100 into the empty map. It creates rooms, corridors, doors, cover, floors, walls, ceilings, and ceiling point lights. The PlayerStart is in the Bridge at `V(X=-1000, Y=-1000, Z=110)`.
 
@@ -176,7 +192,7 @@ Run the self-test:
 
 In normal play, press `T` to spawn an enemy in front of the Marine and `Y` to cycle the enemy difficulty mode through Easy, Medium, Hard, and Nightmare. The HUD shows the active difficulty at the top right. New enemies spawn with the active mode, and changing the mode applies it to every existing enemy.
 
-The report is `Saved/UtilityIntelligenceTestReport.txt`. The self-test also checks hearing: an out-of-range noise is ignored, in-range noise is heard and recorded, the brain selects Investigate, the enemy walks to the noise, clears the investigation on arrival, and returns to normal decisions. It also checks that a live enemy auto-selects Advance against a full-health Marine at long range, that fixed 3000 cm selects Advance in Easy, Medium, and Hard but Suppress in Nightmare, and that Advance, Take Cover, and Investigate route around live level cover. Latest run: **PASS (105 checks, 0 failed)**, Advance moved the enemy from 3100 cm to 2952 cm in 0.50 s. Rebuild the preview assets after changing their defaults:
+The report is `Saved/UtilityIntelligenceTestReport.txt`. The self-test also checks hearing: an out-of-range noise is ignored, in-range noise is heard and recorded, the brain selects Investigate, the enemy walks to the noise, clears the investigation on arrival, and returns to normal decisions. It also checks that a live enemy auto-selects Advance against a full-health Marine at long range, that fixed 3000 cm selects Advance in Easy, Medium, and Hard but Suppress in Nightmare, and that Advance, Take Cover, and Investigate route around live level cover. The self-test also covers saved boss memory, distinct MiniBoss and Boss attacks, safe spawns for every wave type, and co-op scaling. Latest run: **PASS (101 checks, 0 failed)**, Advance moved the enemy from 3100 cm to 2952 cm in 0.50 s. Rebuild the preview assets after changing their defaults:
 
 ```powershell
 & "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" .\AetherwakeEmpires.uproject -run=pythonscript -script="Scripts/Python/build_utility_assets.py"

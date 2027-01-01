@@ -17,9 +17,12 @@
 #include "NavMesh/RecastNavMesh.h"
 #include "NavigationSystem.h"
 #include "Station/SRStationLayout.h"
+#include "Sector/SRSectorState.h"
 #include "Game/SRBatteryPickup.h"
 #include "Station/SRLootCrate.h"
+#include "Station/SRStationObjective.h"
 #include "Station/SRWeaponBench.h"
+#include "Game/SRGameMode.h"
 #include "Station/SRStationAudioComponent.h"
 #include "Cover/SRCoverActor.h"
 #include "AetherwakeEmpires.h"
@@ -93,6 +96,76 @@ namespace
 		return Fallback;
 	}
 
+	/** Pick a clear floor spot for the room objective, away from cover, doors and fixtures. */
+	FVector PickStationObjectiveSpot(const SRStation::FLayout& Layout, int32 RoomIndex, TArray<FVector>& Taken)
+	{
+		const SRStation::FRoom& Room = Layout.Rooms[RoomIndex];
+		const FVector Min = SRStation::WorldMin(Room.Cells);
+		const FVector Max = SRStation::WorldMax(Room.Cells);
+		const FVector Center((Min.X + Max.X) * 0.5f, (Min.Y + Max.Y) * 0.5f, 0.0f);
+		static const float Fractions[] = { 0.50f, 0.28f, 0.72f, 0.16f, 0.84f };
+		for (const float FY : Fractions)
+		{
+			for (const float FX : Fractions)
+			{
+				const FVector Spot(
+					FMath::Lerp(Min.X + 180.0f, Max.X - 180.0f, FX),
+					FMath::Lerp(Min.Y + 180.0f, Max.Y - 180.0f, FY),
+					0.0f);
+				if (Room.Role == SRStation::ERoomRole::Cargo || Room.Role == SRStation::ERoomRole::Reactor)
+				{
+					// Keep clear of the cargo bay shell and reactor model in the room centre.
+					if (FMath::Abs(Spot.X - Center.X) < 520.0f && FMath::Abs(Spot.Y - Center.Y) < 520.0f)
+					{
+						continue;
+					}
+				}
+				bool bClear = true;
+				for (const SRStation::FCoverPiece& Piece : Layout.Cover)
+				{
+					if (Piece.Room != RoomIndex)
+					{
+						continue;
+					}
+					if (FMath::Abs(Spot.X - Piece.Center.X) < Piece.Extent.X + 150.0f
+						&& FMath::Abs(Spot.Y - Piece.Center.Y) < Piece.Extent.Y + 150.0f)
+					{
+						bClear = false;
+						break;
+					}
+				}
+				for (int32 DoorIndex = 0; bClear && DoorIndex < Room.Doors.Num(); ++DoorIndex)
+				{
+					const SRStation::FGridRect& Door = Room.Doors[DoorIndex];
+					const FVector DoorMin = SRStation::WorldMin(Door);
+					const FVector DoorMax = SRStation::WorldMax(Door);
+					const FVector DoorCenter((DoorMin.X + DoorMax.X) * 0.5f, (DoorMin.Y + DoorMax.Y) * 0.5f, 0.0f);
+					if (FVector::DistSquared2D(Spot, DoorCenter) < FMath::Square(220.0f))
+					{
+						bClear = false;
+					}
+				}
+				for (int32 Other = 0; bClear && Other < Taken.Num(); ++Other)
+				{
+					if (FVector::DistSquared2D(Spot, Taken[Other]) < FMath::Square(210.0f))
+					{
+						bClear = false;
+					}
+				}
+				if (bClear)
+				{
+					Taken.Add(Spot);
+					return Spot;
+				}
+			}
+		}
+		const FVector Fallback(
+			FMath::Clamp(Center.X - 240.0f, Min.X + 150.0f, Max.X - 150.0f),
+			FMath::Clamp(Center.Y, Min.Y + 150.0f, Max.Y - 150.0f), 0.0f);
+		Taken.Add(Fallback);
+		return Fallback;
+	}
+
 	/** Room that gets the weapon bench: Armory, else Barracks, else Cargo, else Bridge, else room 0. */
 	int32 PickBenchRoom(const SRStation::FLayout& Layout)
 	{
@@ -127,6 +200,7 @@ namespace
 		int32 BenchRoom = INDEX_NONE;
 		FVector BenchSpot = FVector::ZeroVector;
 		TArray<FVector> CrateSpots;
+		TArray<FVector> ObjectiveSpots;
 	};
 
 	FStationFixtureSpots BuildStationFixtureSpots(const SRStation::FLayout& Layout)
@@ -147,6 +221,12 @@ namespace
 		for (int32 RoomIndex = 0; RoomIndex < Layout.Rooms.Num(); ++RoomIndex)
 		{
 			Spots.CrateSpots.Add(PickRoomFixtureSpot(Layout, RoomIndex, Spots.Taken));
+		}
+		// Reserve one objective spot per room on both host and client, so the prop pass stays
+		// deterministic even when objectives only spawn for an active sector mission.
+		for (int32 RoomIndex = 0; RoomIndex < Layout.Rooms.Num(); ++RoomIndex)
+		{
+			Spots.ObjectiveSpots.Add(PickStationObjectiveSpot(Layout, RoomIndex, Spots.Taken));
 		}
 		return Spots;
 	}
@@ -280,6 +360,18 @@ void ASRStationGenerator::BeginPlay()
 
 	if (bBuildOnBeginPlay && HasAuthority())
 	{
+		if (SRSector::IsMissionMap(GetWorld()))
+		{
+			const FSRSectorRuntimeState& SectorState = FSRSectorRuntimeState::Get();
+			if (SectorState.QuestStatus == ESRSectorQuestStatus::Active)
+			{
+				if (const FSRSectorStationDefinition* Station = SRSector::FindStation(SectorState.ActiveStationId))
+				{
+					Seed = Station->Seed;
+					bCorporate = Station->bCorporate;
+				}
+			}
+		}
 		BuildLayout(SRStation::GenerateLayout(Seed));
 		UE_LOG(LogAetherwakeEmpires, Log, TEXT("[Station] built seed %d (%s): %d rooms, %d corridors, %d parts, %d lights, %d battery pickups, %d weapon benches, %d loot crates"),
 			BuiltSeed, bCorporate ? TEXT("corporate") : TEXT("derelict"), RoomCount, CorridorCount,
@@ -614,6 +706,14 @@ void ASRStationGenerator::ClearParts()
 		}
 	}
 	LootCrates.Reset();
+	for (ASRStationObjective* Objective : StationObjectives)
+	{
+		if (Objective)
+		{
+			Objective->Destroy();
+		}
+	}
+	StationObjectives.Reset();
 	for (ASRCoverActor* CoverActor : CoverActors)
 	{
 		if (CoverActor)
@@ -3447,6 +3547,45 @@ TArray<FVector> ASRStationGenerator::GetLootCrateWorldLocations() const
 	return Locations;
 }
 
+int32 ASRStationGenerator::GetStationObjectiveCount() const
+{
+	int32 Count = 0;
+	for (const ASRStationObjective* Objective : StationObjectives)
+	{
+		if (IsValid(Objective))
+		{
+			++Count;
+		}
+	}
+	return Count;
+}
+
+int32 ASRStationGenerator::GetCompletedStationObjectiveCount() const
+{
+	int32 Count = 0;
+	for (const ASRStationObjective* Objective : StationObjectives)
+	{
+		if (IsValid(Objective) && Objective->IsCompleted())
+		{
+			++Count;
+		}
+	}
+	return Count;
+}
+
+TArray<FVector> ASRStationGenerator::GetStationObjectiveWorldLocations() const
+{
+	TArray<FVector> Locations;
+	for (const ASRStationObjective* Objective : StationObjectives)
+	{
+		if (IsValid(Objective))
+		{
+			Locations.Add(Objective->GetActorLocation());
+		}
+	}
+	return Locations;
+}
+
 void ASRStationGenerator::SpawnWeaponBench(const FVector& LocalLocation)
 {
 	UWorld* World = GetWorld();
@@ -3479,6 +3618,25 @@ void ASRStationGenerator::SpawnLootCrate(const FVector& LocalLocation, int32 Cra
 	{
 		Crate->InitCrate(LayoutSeedForCrates, CrateIndex, Label);
 		LootCrates.Add(Crate);
+	}
+}
+
+void ASRStationGenerator::SpawnStationObjective(const FVector& LocalLocation, const SRStation::FRoom& Room, int32 RoomIndex)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.Owner = this;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	const FTransform SpawnTransform(FRotator::ZeroRotator, GetActorTransform().TransformPosition(LocalLocation));
+	if (ASRStationObjective* Objective = World->SpawnActor<ASRStationObjective>(
+		ASRStationObjective::StaticClass(), SpawnTransform, SpawnParams))
+	{
+		Objective->InitObjective(Room.Role, RoomIndex);
+		StationObjectives.Add(Objective);
 	}
 }
 
@@ -3872,7 +4030,7 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 
 	// Weapon bench and loot crates stand in clear floor spots away from cover and batteries.
 	// The client visual rebuild builds the same spot list from the layout for the props pass.
-	const FStationFixtureSpots FixtureSpots = BuildStationFixtureSpots(Layout);
+	FStationFixtureSpots FixtureSpots = BuildStationFixtureSpots(Layout);
 	if (Layout.Rooms.IsValidIndex(FixtureSpots.BenchRoom))
 	{
 		SpawnWeaponBench(FixtureSpots.BenchSpot);
@@ -3892,6 +4050,25 @@ void ASRStationGenerator::BuildLayout(const SRStation::FLayout& Layout)
 		}
 		const FString Label = FString::Printf(TEXT("%s %s"), SRStation::RoleName(RoomRole), Suffix);
 		SpawnLootCrate(FixtureSpots.CrateSpots[RoomIndex], LootCrates.Num(), Label);
+	}
+
+	// An active sector mission places one room-type objective in every generated room.
+	if (SRSector::IsMissionMap(GetWorld()) && FSRSectorRuntimeState::Get().QuestStatus == ESRSectorQuestStatus::Active)
+	{
+		for (int32 RoomIndex = 0; RoomIndex < Layout.Rooms.Num(); ++RoomIndex)
+		{
+			if (FixtureSpots.ObjectiveSpots.IsValidIndex(RoomIndex))
+			{
+				SpawnStationObjective(FixtureSpots.ObjectiveSpots[RoomIndex], Layout.Rooms[RoomIndex], RoomIndex);
+			}
+		}
+		if (StationObjectives.Num() > 0)
+		{
+			if (ASRGameMode* GameMode = Cast<ASRGameMode>(GetWorld()->GetAuthGameMode()))
+			{
+				GameMode->RegisterStationObjectives(StationObjectives.Num());
+			}
+		}
 	}
 
 	AddStationPropsPass(Layout, FixtureSpots.Taken);
