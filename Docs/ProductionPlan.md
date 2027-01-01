@@ -2632,7 +2632,9 @@ attack sets, the Acid Pool HUD warning cue and world danger-area marker, normal 
 wave check, and the 4-player wave
 spawn check), the station
 seed gate (100 seeds), the sector flow check (L_Sector map, station select, room
-objectives and the live MiniBoss Acid Pool HUD and ground marker check), the station impact
+objectives and the live MiniBoss Acid Pool HUD and ground marker check), the saved-loadout
+restart check (a fresh L_Station start opens the pre-deploy screen with the saved Marine
+armor, outfit, palette and weapon instead of the default loadout), the station impact
 check, station corridor capture, the M4 co-op
 behavior gate, and Light, Medium,
 and Heavy headless weapon hold captures. The M4 co-op behavior gate runs the two-player boss

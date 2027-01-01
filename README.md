@@ -49,6 +49,8 @@ Missions grant XP and credits on a Robot Alien encounter clear. New ranks grant 
 
 `Scripts/run_utility_selftest.ps1` checks the profile, loadout, skill tree, Quartermaster, and save/load behavior. Latest run: **PASS (113 checks, 0 failed)**.
 
+`Scripts/run_loadout_restart_test.ps1` saves a non-default Marine loadout, starts a fresh mission session on `L_Station`, and checks that the pre-deploy screen opens with the saved armor, outfit, palette, and weapon instead of the default loadout. It runs in clean-checkout verification.
+
 ## Sector map (M6 start)
 
 The default game map is `/Game/Maps/L_Sector`. It is a minimal sector hub with two selectable stations. Press `Left` / `Right` to select a station, `Enter` to deploy, and `H` to open or close the pre-deploy loadout. The HUD shows one quest, `Clear the Relay Station`. Each generated station room holds one objective tied to its room type: Bridge command uplink, Engineering power, Medical supplies, Hangar airlock, Barracks lockers, Cargo manifest, Armory cache, Galley stores, or Reactor stabilization. Walk to its beacon and press `E` to complete it. The mission needs all room objectives and a cleared Robot Alien encounter, then returns to `L_Sector` after 1.5 s. Both station choices open `L_Station`; K-7 uses the derelict station style and K-9 uses the corporate style.

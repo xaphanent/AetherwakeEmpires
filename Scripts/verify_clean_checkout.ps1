@@ -2,7 +2,8 @@
 # Creates a fresh tracked-only worktree at HEAD, builds it, runs the Utility Intelligence
 # self-test, the station seed gate, the L_Sector default map check, the sector flow check
 # (L_Sector map, station select, room objectives and the live MiniBoss Acid Pool HUD and
-# ground marker check), the station impact check, the station corridor capture,
+# ground marker check), the saved-loadout restart check (a fresh mission start opens the
+# pre-deploy screen with the saved Marine loadout), the station impact check, the station corridor capture,
 # the two-player join/leave co-op scaling check, the two-player boss check, the two-client
 # boss and encounter check, and the Light, Medium, and Heavy headless weapon hold captures.
 # Fails if any command, report, or log shows a failure, or a material, Nanite, C4459, or C4996 warning.
@@ -28,6 +29,8 @@ $WarningPatterns = @(
 $EngineLogNames = @(
     "StationSeeds.log",
     "SectorFlowTest.log",
+    "SavedLoadoutRestartPrepare.log",
+    "SavedLoadoutRestartCheck.log",
     "AetherwakeEmpires.log",
     "StationImpactCheck.log",
     "StationCorridorCapture.log",
@@ -178,6 +181,25 @@ function Test-SectorFlowReport([string]$ReportPath) {
     }
 }
 
+function Test-LoadoutRestartReport([string]$ReportPath) {
+    Test-PassReport "Saved loadout restart" $ReportPath 4
+    if (-not (Test-Path -LiteralPath $ReportPath)) {
+        return
+    }
+    $Text = Get-Content -Path $ReportPath -Raw
+    $RequiredChecks = @(
+        'PASS: pre-deploy screen opens after restart',
+        'PASS: Marine restores saved loadout after restart',
+        'PASS: pre-deploy screen starts from saved loadout',
+        'PASS: pre-deploy screen is not reset to default loadout'
+    )
+    foreach ($RequiredCheck in $RequiredChecks) {
+        if ($Text -notmatch [regex]::Escape($RequiredCheck)) {
+            Add-Failure "Saved loadout restart report is missing check: $RequiredCheck"
+        }
+    }
+}
+
 function Test-SectorDefaultMap([string]$Root) {
     $MapAsset = Join-Path $Root "Content\Maps\L_Sector.umap"
     if (-not (Test-Path -LiteralPath $MapAsset)) {
@@ -291,6 +313,10 @@ try {
         $SectorFlowScript = Join-Path $Worktree "Scripts\run_sector_flow_test.ps1"
         Invoke-CommandStep "Sector flow check" $SectorFlowScript @() (Join-Path $LogDir "sector_flow.log")
         Test-SectorFlowReport (Join-Path $Worktree "Saved\SectorFlowReport.txt")
+
+        $LoadoutRestartScript = Join-Path $Worktree "Scripts\run_loadout_restart_test.ps1"
+        Invoke-CommandStep "Saved loadout restart check" $LoadoutRestartScript @() (Join-Path $LogDir "loadout_restart.log")
+        Test-LoadoutRestartReport (Join-Path $Worktree "Saved\LoadoutRestartReport.txt")
 
         $CoopScaleScript = Join-Path $Worktree "Scripts\run_net_coop_scale_test.ps1"
         Invoke-CommandStep "Two-player join/leave co-op scaling" $CoopScaleScript @() (Join-Path $LogDir "net_coop_scale.log")
