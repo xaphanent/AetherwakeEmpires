@@ -75,4 +75,5 @@ protected:
 	FString DrawnCoverLabel;
 	TArray<TObjectPtr<ASRStationObjective>> CachedMissionObjectives;
 	int32 CachedMissionObjectiveTotal = 0;
+	bool bMissionObjectivesCached = false;
 };

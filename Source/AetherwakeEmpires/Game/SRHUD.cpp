@@ -346,6 +346,7 @@ void ASRHUD::RefreshMissionObjectives(const UWorld* World, int32 ExpectedTotal)
 {
 	CachedMissionObjectives.Reset();
 	CachedMissionObjectiveTotal = ExpectedTotal;
+	bMissionObjectivesCached = true;
 	if (!World)
 	{
 		return;
@@ -376,8 +377,10 @@ void ASRHUD::DrawMissionObjectives()
 	}
 	const ASRSectorGameState* SectorState = World->GetGameState<ASRSectorGameState>();
 	const int32 ExpectedTotal = SectorState ? SectorState->GetObjectivesTotal() : 0;
-	bool bCacheValid = CachedMissionObjectiveTotal == ExpectedTotal
-		&& CachedMissionObjectives.Num() == ExpectedTotal;
+	// Refresh when the registered total changes or a cached actor becomes invalid.
+	// Do not require the actor count to match the total, so extra or unregistered
+	// objectives do not force a world scan every frame.
+	bool bCacheValid = bMissionObjectivesCached && CachedMissionObjectiveTotal == ExpectedTotal;
 	for (int32 Index = 0; bCacheValid && Index < CachedMissionObjectives.Num(); ++Index)
 	{
 		if (!IsValid(CachedMissionObjectives[Index]))
