@@ -198,6 +198,16 @@ function Test-LoadoutRestartReport([string]$ReportPath) {
             Add-Failure "Saved loadout restart report is missing check: $RequiredCheck"
         }
     }
+    $RequiredSavedValues = @(
+        'PASS: pre-deploy screen starts from saved loadout \(preset=(\d+) expectedPreset=\1 outfit=marine_armor_heavy expectedOutfit=marine_armor_heavy palette=AzureVanguard expectedPalette=AzureVanguard weapon=scout_carbine expectedWeapon=scout_carbine\)',
+        'PASS: pre-deploy screen is not reset to default loadout \(default preset=\d+ outfit=\S+ palette=\S+ weapon=\S+; saved preset=\d+ outfit=marine_armor_heavy palette=AzureVanguard weapon=scout_carbine\)'
+    )
+    foreach ($RequiredValue in $RequiredSavedValues) {
+        if ($Text -notmatch $RequiredValue) {
+            Add-Failure "Saved loadout restart report has wrong saved loadout values"
+            break
+        }
+    }
 }
 
 function Test-SectorDefaultMap([string]$Root) {
