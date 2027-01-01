@@ -2633,7 +2633,9 @@ wave check, and the 4-player wave
 spawn check), the station
 seed gate (100 seeds), the sector flow check (L_Sector map, station select, room
 objectives and the live MiniBoss Acid Pool HUD warning, ground marker and impact damage
-check), the saved-loadout
+check), the two-player co-op sector flow check (`Scripts/run_net_sector_flow_test.ps1`,
+L_Sector to L_Station and back with a listen host and one client, including replicated
+station objective actors on the client, with the host and client reports checked), the saved-loadout
 restart check (a fresh L_Station start opens the pre-deploy screen with the saved Marine
 armor, outfit, palette and weapon instead of the default loadout), the station impact
 check, station corridor capture, the M4 co-op

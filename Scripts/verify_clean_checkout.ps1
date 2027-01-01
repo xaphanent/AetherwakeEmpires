@@ -185,8 +185,8 @@ function Test-SectorFlowReport([string]$ReportPath) {
     }
 }
 
-function Test-NetSectorFlowReport([string]$Label, [string]$ReportPath, [string[]]$RequiredChecks) {
-    Test-PassReport $Label $ReportPath
+function Test-NetSectorFlowReport([string]$Label, [string]$ReportPath, [int]$ExpectedChecks, [string[]]$RequiredChecks) {
+    Test-PassReport $Label $ReportPath $ExpectedChecks
     if (-not (Test-Path -LiteralPath $ReportPath)) {
         return
     }
@@ -343,16 +343,17 @@ try {
 
         $NetSectorFlowScript = Join-Path $Worktree "Scripts\run_net_sector_flow_test.ps1"
         Invoke-CommandStep "Two-player co-op sector flow" $NetSectorFlowScript @() (Join-Path $LogDir "net_sector_flow.log")
-        Test-NetSectorFlowReport "Co-op sector flow host" (Join-Path $Worktree "Saved\NetSectorFlowHostReport.txt") @(
+        Test-NetSectorFlowReport "Co-op sector flow host" (Join-Path $Worktree "Saved\NetSectorFlowHostReport.txt") 20 @(
             'PASS  station deploy opens L_Station for the host',
             'PASS  both players are connected on L_Station after travel',
             'PASS  host completes every generated station room objective for the mission',
             'PASS  mission returns the host to L_Sector',
             'PASS  both players are connected on L_Sector after return travel'
         )
-        Test-NetSectorFlowReport "Co-op sector flow client" (Join-Path $Worktree "Saved\NetSectorFlowClientReport.txt") @(
+        Test-NetSectorFlowReport "Co-op sector flow client" (Join-Path $Worktree "Saved\NetSectorFlowClientReport.txt") 15 @(
             'PASS  client arrives on L_Station after deploy travel',
             'PASS  client sees the active mission selected corporate station on L_Station',
+            'PASS  client sees every replicated station objective actor on L_Station',
             'PASS  client returns to L_Sector after mission travel',
             'PASS  client sees the completed mission and objectives on return'
         )
