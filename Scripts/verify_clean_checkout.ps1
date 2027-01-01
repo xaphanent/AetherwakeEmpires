@@ -4,6 +4,7 @@
 # the two-player join/leave co-op scaling check, the two-player boss check, the two-client
 # boss and encounter check, and the Light, Medium, and Heavy headless weapon hold captures.
 # Fails if any command, report, or log shows a failure, or a material, Nanite, C4459, or C4996 warning.
+# On failure, keeps the command logs and every saved test report file in one folder for upload.
 $ErrorActionPreference = "Continue"
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ae-verify-" + [guid]::NewGuid().ToString("N"))
@@ -32,6 +33,8 @@ $EngineLogNames = @(
     "WeaponHoldCapture_Heavy.log",
     "NetCoopScaleHost.log",
     "NetCoopScaleClient.log",
+    "NetCoopScaleClient4.log",
+    "NetCoopScaleClient5.log",
     "NetBossHost.log",
     "NetBossClient.log",
     "NetBossTwoClientHost.log",
@@ -62,20 +65,70 @@ function Invoke-CommandStep([string]$Label, [string]$ScriptPath, [string[]]$Scri
     }
 }
 
+function Copy-FailedReport([string]$Label, [string]$ReportPath) {
+    if (-not $ReportPath -or -not (Test-Path -LiteralPath $ReportPath)) {
+        return
+    }
+    $FileName = Split-Path -Path $ReportPath -Leaf
+    $Destination = Join-Path $LogDir $FileName
+    if (Test-Path -LiteralPath $Destination) {
+        $SafeLabel = $Label -replace '[^A-Za-z0-9._-]', '_'
+        $Destination = Join-Path $LogDir ("${SafeLabel}_${FileName}")
+    }
+    Copy-Item -LiteralPath $ReportPath -Destination $Destination -Force
+    Write-Host "Kept failed report: $Destination"
+}
+
+function Copy-SavedReports([string]$SavedRoot) {
+    if (-not $SavedRoot -or -not (Test-Path -LiteralPath $SavedRoot)) {
+        return
+    }
+    $Reports = @(Get-ChildItem -LiteralPath $SavedRoot -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -ieq '.txt' -and $_.Name -match '(?i)report' })
+    foreach ($Report in $Reports) {
+        $Destination = Join-Path $LogDir $Report.Name
+        if (Test-Path -LiteralPath $Destination) {
+            $DestinationHash = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash
+            $ReportHash = (Get-FileHash -LiteralPath $Report.FullName -Algorithm SHA256).Hash
+            if ($DestinationHash -eq $ReportHash) {
+                continue
+            }
+            $Relative = $Report.FullName.Substring($SavedRoot.Length) -replace '^[\\/]+', ''
+            $SafeRelative = $Relative -replace '[^A-Za-z0-9._-]', '_'
+            $BaseName = "Saved_${SafeRelative}"
+            $Destination = Join-Path $LogDir $BaseName
+            $Counter = 2
+            while (Test-Path -LiteralPath $Destination) {
+                $Destination = Join-Path $LogDir ("${Counter}_${BaseName}")
+                ++$Counter
+            }
+        }
+        Copy-Item -LiteralPath $Report.FullName -Destination $Destination -Force
+        Write-Host "Kept report: $Destination"
+    }
+}
+
 function Test-PassReport([string]$Label, [string]$ReportPath, [int]$ExpectedChecks = 0) {
     if (-not (Test-Path $ReportPath)) {
         Add-Failure "$Label report missing: $ReportPath"
         return
     }
+    $HadFailure = $false
     $Text = Get-Content -Path $ReportPath -Raw
     if ($Text -notmatch 'RESULT:\s*PASS') {
         Add-Failure "$Label report has no RESULT: PASS"
+        $HadFailure = $true
     }
     if ($ExpectedChecks -gt 0 -and $Text -notmatch ("RESULT:\s*PASS\s*\(" + $ExpectedChecks + " checks, 0 failed\)")) {
         Add-Failure "$Label report does not report RESULT: PASS ($ExpectedChecks checks, 0 failed)"
+        $HadFailure = $true
     }
     if ($Text -match '(?m)^\s*FAIL(?:\s|:)') {
         Add-Failure "$Label report has FAIL lines"
+        $HadFailure = $true
+    }
+    if ($HadFailure) {
+        Copy-FailedReport $Label $ReportPath
     }
 }
 
@@ -84,15 +137,22 @@ function Test-CorridorReport([string]$ReportPath) {
         Add-Failure "Station corridor report missing: $ReportPath"
         return
     }
+    $HadFailure = $false
     $Text = Get-Content -Path $ReportPath -Raw
     if ($Text -match '(?m)^\s*FAIL(?:\s|:)') {
         Add-Failure "Station corridor report has FAIL lines"
+        $HadFailure = $true
     }
     if ($Text -notmatch 'Audit failures:\s*0\b') {
         Add-Failure "Station corridor report has no Audit failures: 0"
+        $HadFailure = $true
     }
     if ($Text -match '(?i)\bfailures?\s+[1-9]\d*\b') {
         Add-Failure "Station corridor report has a non-zero failure count"
+        $HadFailure = $true
+    }
+    if ($HadFailure) {
+        Copy-FailedReport "Station corridor" $ReportPath
     }
 }
 
@@ -186,7 +246,7 @@ try {
         $CoopScaleScript = Join-Path $Worktree "Scripts\run_net_coop_scale_test.ps1"
         Invoke-CommandStep "Two-player join/leave co-op scaling" $CoopScaleScript @() (Join-Path $LogDir "net_coop_scale.log")
         Test-PassReport "Co-op scaling host" (Join-Path $Worktree "Saved\NetCoopScaleHostReport.txt")
-        foreach ($ClientIndex in 1..3) {
+        foreach ($ClientIndex in 1..5) {
             $CoopClientReport = "NetCoopScaleClient${ClientIndex}Report.txt"
             Test-PassReport "Co-op scaling client $ClientIndex" (Join-Path $Worktree "Saved\$CoopClientReport")
         }
@@ -243,6 +303,7 @@ finally {
                     Copy-Item -Path $SourceLog -Destination (Join-Path $LogDir $LogName) -Force
                 }
             }
+            Copy-SavedReports (Join-Path $Worktree "Saved")
         }
         & git -C $ProjectRoot worktree remove --force $Worktree 2>$null | Out-Null
     }

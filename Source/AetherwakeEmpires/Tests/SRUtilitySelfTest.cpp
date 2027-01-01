@@ -2276,8 +2276,8 @@ void ASRUtilitySelfTest::RunChecks()
 			if (JoinEncounter) { JoinEncounter->Destroy(); }
 		}
 
-		// Normal wave spawns use the same safe-spot check as boss Drone adds: no spawn
-		// inside cover, on top of a player, or close to another enemy.
+		// Every wave type, including the boss wave, uses the same safe-spot check: no spawn
+		// inside a wall or cover, on a blocked path, on top of a player, or close to another enemy.
 		{
 			UWorld* WaveSafeWorld = GetWorld();
 			ASRGameMode* WaveSafeGameMode = WaveSafeWorld ? Cast<ASRGameMode>(WaveSafeWorld->GetAuthGameMode()) : nullptr;
@@ -2326,71 +2326,109 @@ void ASRUtilitySelfTest::RunChecks()
 				int32 WavePathBlocked = 0;
 				int32 WaveNearPawn = 0;
 				int32 WaveNearEnemy = 0;
-				TArray<ASREnemyCharacter*> WaveSafeEnemies;
-				for (TActorIterator<ASREnemyCharacter> It(WaveSafeWorld); It; ++It)
+				int32 WavesStarted = 0;
+				int32 WavesSafe = 0;
+				TArray<FString> WaveSummary;
+				const int32 WaveCount = WaveSafeEncounter->GetWaveCount();
+				for (int32 WaveIndex = 0; WaveIndex < WaveCount; ++WaveIndex)
 				{
-					if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == WaveSafeEncounter)
+					if (WaveIndex > 0)
 					{
-						WaveSafeEnemies.Add(*It);
-					}
-				}
-				for (ASREnemyCharacter* WaveEnemy : WaveSafeEnemies)
-				{
-					++WaveSafeTotal;
-					FCollisionQueryParams SafeParams(SCENE_QUERY_STAT(SRUtilityWaveSpawnSafe), false, WaveEnemy);
-					for (TActorIterator<APawn> PawnIt(WaveSafeWorld); PawnIt; ++PawnIt)
-					{
-						SafeParams.AddIgnoredActor(*PawnIt);
-					}
-					const UCapsuleComponent* EnemyCapsule = WaveEnemy->GetCapsuleComponent();
-					const float EnemyRadius = EnemyCapsule ? EnemyCapsule->GetScaledCapsuleRadius() : 42.0f;
-					const float EnemyHalfHeight = EnemyCapsule ? EnemyCapsule->GetScaledCapsuleHalfHeight() : 96.0f;
-					const bool bOverlapBlocked = WaveSafeWorld->OverlapBlockingTestByChannel(WaveEnemy->GetActorLocation(),
-						FQuat::Identity, ECC_Visibility, FCollisionShape::MakeCapsule(EnemyRadius, EnemyHalfHeight), SafeParams);
-					FHitResult PathHit;
-					const bool bPathBlocked = WaveSafeWorld->LineTraceSingleByChannel(PathHit,
-						WaveSafeMarine->GetActorLocation() + FVector(0.0f, 0.0f, 35.0f),
-						WaveEnemy->GetActorLocation() + FVector(0.0f, 0.0f, 35.0f), ECC_Visibility, SafeParams);
-					bool bPawnTooClose = false;
-					for (const ASRMarineCharacter* OtherMarine : { WaveSafeMarine, WaveSafeDummy })
-					{
-						if (OtherMarine && FVector::Dist2D(OtherMarine->GetActorLocation(), WaveEnemy->GetActorLocation())
-							< EnemyRadius + OtherMarine->GetSimpleCollisionRadius() + 25.0f)
+						// Clear the previous wave, advance the encounter, and start the next wave type.
+						for (TActorIterator<ASREnemyCharacter> It(WaveSafeWorld); It; ++It)
 						{
-							bPawnTooClose = true;
+							if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == WaveSafeEncounter)
+							{
+								It->TakeDamage(It->GetMaxHealth() * 20.0f + 1000.0f, FDamageEvent(), nullptr, nullptr);
+							}
+						}
+						WaveSafeEncounter->Tick(0.0f);
+						WaveSafeEncounter->Tick(0.0f);
+					}
+					const bool bWaveStarted = bWaveSafeStarted
+						&& WaveSafeEncounter->GetEncounterState() == ESRAlienEncounterState::InWave
+						&& WaveSafeEncounter->GetCurrentWaveIndex() == WaveIndex
+						&& WaveSafeEncounter->GetCurrentWaveNumber() == WaveIndex + 1;
+					const bool bBossTypeOk = WaveIndex == WaveCount - 1
+						? WaveSafeEncounter->IsBossWave() && WaveSafeEncounter->IsBossActive()
+						: !WaveSafeEncounter->IsBossWave();
+					TArray<ASREnemyCharacter*> WaveSafeEnemies;
+					for (TActorIterator<ASREnemyCharacter> It(WaveSafeWorld); It; ++It)
+					{
+						if (IsValid(*It) && It->IsAlive() && It->GetEncounterSpawner() == WaveSafeEncounter)
+						{
+							WaveSafeEnemies.Add(*It);
 						}
 					}
-					bool bEnemyTooClose = false;
-					for (const ASREnemyCharacter* OtherEnemy : WaveSafeEnemies)
+					int32 WaveSafeThisWave = 0;
+					for (ASREnemyCharacter* WaveEnemy : WaveSafeEnemies)
 					{
-						if (OtherEnemy != WaveEnemy && FVector::Dist2D(OtherEnemy->GetActorLocation(), WaveEnemy->GetActorLocation()) < 130.0f)
+						++WaveSafeTotal;
+						FCollisionQueryParams SafeParams(SCENE_QUERY_STAT(SRUtilityWaveSpawnSafe), false, WaveEnemy);
+						for (TActorIterator<APawn> PawnIt(WaveSafeWorld); PawnIt; ++PawnIt)
 						{
-							bEnemyTooClose = true;
+							SafeParams.AddIgnoredActor(*PawnIt);
+						}
+						const UCapsuleComponent* EnemyCapsule = WaveEnemy->GetCapsuleComponent();
+						const float EnemyRadius = EnemyCapsule ? EnemyCapsule->GetScaledCapsuleRadius() : 42.0f;
+						const float EnemyHalfHeight = EnemyCapsule ? EnemyCapsule->GetScaledCapsuleHalfHeight() : 96.0f;
+						const bool bOverlapBlocked = WaveSafeWorld->OverlapBlockingTestByChannel(WaveEnemy->GetActorLocation(),
+							FQuat::Identity, ECC_Visibility, FCollisionShape::MakeCapsule(EnemyRadius, EnemyHalfHeight), SafeParams);
+						FHitResult PathHit;
+						const bool bPathBlocked = WaveSafeWorld->LineTraceSingleByChannel(PathHit,
+							WaveSafeMarine->GetActorLocation() + FVector(0.0f, 0.0f, 35.0f),
+							WaveEnemy->GetActorLocation() + FVector(0.0f, 0.0f, 35.0f), ECC_Visibility, SafeParams);
+						bool bPawnTooClose = false;
+						for (const ASRMarineCharacter* OtherMarine : { WaveSafeMarine, WaveSafeDummy })
+						{
+							if (OtherMarine && FVector::Dist2D(OtherMarine->GetActorLocation(), WaveEnemy->GetActorLocation())
+								< EnemyRadius + OtherMarine->GetSimpleCollisionRadius() + 25.0f)
+							{
+								bPawnTooClose = true;
+							}
+						}
+						bool bEnemyTooClose = false;
+						for (const ASREnemyCharacter* OtherEnemy : WaveSafeEnemies)
+						{
+							if (OtherEnemy != WaveEnemy && FVector::Dist2D(OtherEnemy->GetActorLocation(), WaveEnemy->GetActorLocation()) < 130.0f)
+							{
+								bEnemyTooClose = true;
+							}
+						}
+						if (bOverlapBlocked) { ++WaveOverlapBlocked; }
+						if (bPathBlocked) { ++WavePathBlocked; }
+						if (bPawnTooClose) { ++WaveNearPawn; }
+						if (bEnemyTooClose) { ++WaveNearEnemy; }
+						if (!bOverlapBlocked && !bPathBlocked && !bPawnTooClose && !bEnemyTooClose)
+						{
+							++WaveSafeOkCount;
+							++WaveSafeThisWave;
 						}
 					}
-					if (bOverlapBlocked) { ++WaveOverlapBlocked; }
-					if (bPathBlocked) { ++WavePathBlocked; }
-					if (bPawnTooClose) { ++WaveNearPawn; }
-					if (bEnemyTooClose) { ++WaveNearEnemy; }
-					if (!bOverlapBlocked && !bPathBlocked && !bPawnTooClose && !bEnemyTooClose)
-					{
-						++WaveSafeOkCount;
-					}
+					const int32 ExpectedWaveCount = WaveSafeEncounter->GetScaledWaveEnemyCount(WaveIndex);
+					const bool bWaveOk = bWaveStarted && bBossTypeOk
+						&& WaveSafeEnemies.Num() == ExpectedWaveCount
+						&& WaveSafeThisWave == WaveSafeEnemies.Num();
+					if (bWaveStarted) { ++WavesStarted; }
+					if (bWaveOk) { ++WavesSafe; }
+					WaveSummary.Add(FString::Printf(TEXT("%s=%d/%d%s"), *WaveSafeEncounter->GetCurrentWaveName(),
+						WaveSafeThisWave, ExpectedWaveCount, WaveSafeEncounter->IsBossWave() ? TEXT(" boss") : TEXT("")));
 				}
-				Check(bWaveSafeStarted && WaveSafeCover && WaveSafeDummy && WaveSafeTotal == 5
-					&& WaveSafeOkCount == WaveSafeTotal,
-					TEXT("normal wave spawns use the safe-spot check and avoid cover, players and each other"),
-					FString::Printf(TEXT("started=%d cover=%s dummy=%s enemies=%d safe=%d (overlap %d, blocked path %d, near pawn %d, near enemy %d)"),
-						bWaveSafeStarted ? 1 : 0, WaveSafeCover ? TEXT("yes") : TEXT("no"),
+				const bool bAllWavesOk = bWaveSafeStarted && WaveCount == 3 && WavesStarted == WaveCount
+					&& WavesSafe == WaveCount && WaveSafeTotal > 0 && WaveSafeOkCount == WaveSafeTotal;
+				Check(bAllWavesOk && WaveSafeCover && WaveSafeDummy,
+					TEXT("every wave type spawns safely and avoids walls, cover, blocked paths, players and other enemies"),
+					FString::Printf(TEXT("started=%d waves=%d safeWaves=%d/%d cover=%s dummy=%s enemies=%d safe=%d (overlap %d, blocked path %d, near pawn %d, near enemy %d) [%s]"),
+						bWaveSafeStarted ? 1 : 0, WavesStarted, WavesSafe, WaveCount, WaveSafeCover ? TEXT("yes") : TEXT("no"),
 						WaveSafeDummy ? TEXT("yes") : TEXT("no"), WaveSafeTotal, WaveSafeOkCount,
-						WaveOverlapBlocked, WavePathBlocked, WaveNearPawn, WaveNearEnemy));
+						WaveOverlapBlocked, WavePathBlocked, WaveNearPawn, WaveNearEnemy, *FString::Join(WaveSummary, TEXT(", "))));
 				WaveSafeGameMode->SetPlayerCountOverrideForTest(0);
 				if (WaveSafeDummy) { WaveSafeDummy->Destroy(); }
 				if (WaveSafeCover) { WaveSafeCover->Destroy(); }
 			}
 			else
 			{
-				Check(false, TEXT("normal wave spawns use the safe-spot check and avoid cover, players and each other"),
+				Check(false, TEXT("every wave type spawns safely and avoids walls, cover, blocked paths, players and other enemies"),
 					FString::Printf(TEXT("spawner=%s gameMode=%s marine=%s"), WaveSafeEncounter ? TEXT("yes") : TEXT("no"),
 						WaveSafeGameMode ? TEXT("yes") : TEXT("no"), WaveSafeMarine ? TEXT("yes") : TEXT("no")));
 			}
