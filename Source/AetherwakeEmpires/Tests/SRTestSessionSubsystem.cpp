@@ -9,6 +9,7 @@
 #include "Player/SRMarineCharacter.h"
 #include "Tests/SRArmorCaptureTest.h"
 #include "Tests/SRAssetImportCaptureTest.h"
+#include "Tests/SRAcidPoolTimingTest.h"
 #include "Tests/SRCoverSelfTest.h"
 #include "Tests/SRFiringRangeTest.h"
 #include "Tests/SRImpactSurfaceCheck.h"
@@ -136,6 +137,7 @@ namespace
 			TEXT("SRProjectileWeapon"),
 			TEXT("SRPlasmaWeapon"),
 			TEXT("SRUtilitySelfTest"),
+			TEXT("SRAcidPoolTimingTest"),
 			TEXT("SRSectorFlowTest"),
 			TEXT("SRNetSectorFlowTest"),
 			TEXT("SRNetSectorFlowObserver"),
@@ -420,6 +422,10 @@ void USRTestSessionSubsystem::SpawnServerHarness(UWorld& World)
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRUtilitySelfTest")))
 	{
 		Spawn(ASRUtilitySelfTest::StaticClass(), TEXT("Utility Intelligence self-test harness spawned."));
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("SRAcidPoolTimingTest")))
+	{
+		Spawn(ASRAcidPoolTimingTest::StaticClass(), TEXT("Acid Pool timing test harness spawned."));
 	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("SRSectorFlowTest")))
 	{

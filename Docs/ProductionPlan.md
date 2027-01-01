@@ -2633,7 +2633,10 @@ wave check, and the 4-player wave
 spawn check), the station
 seed gate (100 seeds), the sector flow check (L_Sector map, station select, room
 objectives and the live MiniBoss Acid Pool HUD warning, ground marker and impact damage
-check), the two-player co-op sector flow check (`Scripts/run_net_sector_flow_test.ps1`,
+check), the L_Station Acid Pool floor marker render timing check
+(`Scripts/run_acid_pool_timing_test.ps1`, real MiniBoss with the default 1.1 s warning,
+requiring the green marker to render in the viewport by 0.95 s remaining), the two-player
+co-op sector flow check (`Scripts/run_net_sector_flow_test.ps1`,
 L_Sector to L_Station and back with a listen host and one client, including replicated
 station objective actors on the client, with the host and client reports checked), the saved-loadout
 restart check (a fresh L_Station start opens the pre-deploy screen with the saved Marine

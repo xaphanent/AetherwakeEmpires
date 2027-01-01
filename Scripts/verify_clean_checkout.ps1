@@ -2,7 +2,9 @@
 # Creates a fresh tracked-only worktree at HEAD, builds it, runs the Utility Intelligence
 # self-test, the station seed gate, the L_Sector default map check, the sector flow check
 # (L_Sector map, station select, room objectives and the live MiniBoss Acid Pool HUD and
-# ground marker check), the two-player co-op sector flow check (L_Sector to L_Station and
+# ground marker check), the L_Station Acid Pool floor marker render timing check (real MiniBoss,
+# default 1.1 s warning, marker pixels rendered by 0.95 s remaining), the two-player co-op
+# sector flow check (L_Sector to L_Station and
 # back for a listen host and a real client), the saved-loadout restart check (a fresh mission
 # start opens the pre-deploy screen with the saved Marine loadout), the station impact check,
 # the station corridor capture, the two-player join/leave co-op scaling check, the two-player
@@ -185,6 +187,18 @@ function Test-SectorFlowReport([string]$ReportPath) {
     }
 }
 
+function Test-AcidPoolTimingReport([string]$ReportPath) {
+    Test-PassReport "Acid Pool marker timing" $ReportPath
+    if (-not (Test-Path -LiteralPath $ReportPath)) {
+        return
+    }
+    $Text = Get-Content -Path $ReportPath -Raw
+    $RequiredCheck = 'PASS: Acid Pool floor marker is rendered by 0.95 s remaining at the default 1.1 s warning'
+    if ($Text -notmatch [regex]::Escape($RequiredCheck)) {
+        Add-Failure "Acid Pool timing report is missing check: $RequiredCheck"
+    }
+}
+
 function Test-NetSectorFlowReport([string]$Label, [string]$ReportPath, [int]$ExpectedChecks, [string[]]$RequiredChecks) {
     Test-PassReport $Label $ReportPath $ExpectedChecks
     if (-not (Test-Path -LiteralPath $ReportPath)) {
@@ -340,6 +354,10 @@ try {
         $SectorFlowScript = Join-Path $Worktree "Scripts\run_sector_flow_test.ps1"
         Invoke-CommandStep "Sector flow check" $SectorFlowScript @() (Join-Path $LogDir "sector_flow.log")
         Test-SectorFlowReport (Join-Path $Worktree "Saved\SectorFlowReport.txt")
+
+        $AcidPoolTimingScript = Join-Path $Worktree "Scripts\run_acid_pool_timing_test.ps1"
+        Invoke-CommandStep "Acid Pool marker render timing" $AcidPoolTimingScript @() (Join-Path $LogDir "acid_pool_timing.log")
+        Test-AcidPoolTimingReport (Join-Path $Worktree "Saved\AcidPoolTimingReport.txt")
 
         $NetSectorFlowScript = Join-Path $Worktree "Scripts\run_net_sector_flow_test.ps1"
         Invoke-CommandStep "Two-player co-op sector flow" $NetSectorFlowScript @() (Join-Path $LogDir "net_sector_flow.log")

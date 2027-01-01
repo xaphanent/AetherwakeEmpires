@@ -47,7 +47,7 @@ The saved Marine profile is `Saved/MarineProfile.txt`. It stores the loadout cho
 
 Missions grant XP and credits on a Robot Alien encounter clear. New ranks grant one skill point. The skill tree has Vitality (`+25` maximum hull per rank), Conditioning (`+5%` move speed, needs Vitality 1), Firepower (`+8%` weapon damage), and Scavenger (`+15%` mission credits, needs Firepower 1). The Quartermaster sells non-starter catalog weapons and non-starter in-game palettes for credits. IAP palettes are not sold for credits. Purchases and loadout changes save at once and return on the next Marine spawn.
 
-`Scripts/run_utility_selftest.ps1` checks the profile, loadout, skill tree, Quartermaster, and save/load behavior. Latest run: **PASS (113 checks, 0 failed)**.
+`Scripts/run_utility_selftest.ps1` checks the profile, loadout, skill tree, Quartermaster, and save/load behavior. Latest run: **PASS (114 checks, 0 failed)**.
 
 `Scripts/run_loadout_restart_test.ps1` saves a non-default Marine loadout, starts a fresh mission session on `L_Station`, and checks that the pre-deploy screen opens with the saved armor, outfit, palette, and weapon instead of the default loadout. It runs in clean-checkout verification.
 
@@ -69,6 +69,14 @@ Run the headless sector flow check:
 
 The check also starts a live MiniBoss fight on the returned `L_Sector` map and verifies the Acid Pool HUD warning, the floor danger marker, and the impact damage.
 
+Run the two-player co-op sector flow check:
+
+```powershell
+.\Scripts\run_net_sector_flow_test.ps1
+```
+
+It starts a listen host on `L_Sector` and one real client. Both travel to `L_Station`, complete the mission, and return to `L_Sector`. It writes `Saved/NetSectorFlowHostReport.txt` and `Saved/NetSectorFlowClientReport.txt`. Clean-checkout verification runs this check.
+
 ## Station map
 
 The station map is `/Game/Maps/L_Station`. The map holds one station generator and one PlayerStart.
@@ -88,10 +96,16 @@ Open the Unreal editor on `/Game/Maps/L_Station` from PowerShell, Command Prompt
 .\Scripts\run_unreal.cmd editor
 ```
 
-Play the map from either shell:
+Play the map from PowerShell:
 
 ```powershell
 .\Scripts\run_unreal.ps1 game
+```
+
+From Command Prompt:
+
+```powershell
+.\Scripts\run_unreal.cmd game
 ```
 
 From Git Bash, start Unreal with `Scripts/run_unreal.sh`:
@@ -210,7 +224,7 @@ Run the self-test:
 
 In normal play, press `T` to spawn an enemy in front of the Marine and `Y` to cycle the enemy difficulty mode through Easy, Medium, Hard, and Nightmare. The HUD shows the active difficulty at the top right. New enemies spawn with the active mode, and changing the mode applies it to every existing enemy.
 
-The report is `Saved/UtilityIntelligenceTestReport.txt`. The self-test also checks hearing: an out-of-range noise is ignored, in-range noise is heard and recorded, the brain selects Investigate, the enemy walks to the noise, clears the investigation on arrival, and returns to normal decisions. It also checks that a live enemy auto-selects Advance against a full-health Marine at long range, that fixed 3000 cm selects Advance in Easy, Medium, and Hard but Suppress in Nightmare, and that Advance, Take Cover, and Investigate route around live level cover. The self-test also covers saved boss memory, distinct MiniBoss and Boss attacks, safe spawns for every wave type, and co-op scaling. Latest run: **PASS (113 checks, 0 failed)**, Advance moved the enemy from 3100 cm to 2952 cm in 0.50 s. Rebuild the preview assets after changing their defaults:
+The report is `Saved/UtilityIntelligenceTestReport.txt`. The self-test also checks hearing: an out-of-range noise is ignored, in-range noise is heard and recorded, the brain selects Investigate, the enemy walks to the noise, clears the investigation on arrival, and returns to normal decisions. It also checks that a live enemy auto-selects Advance against a full-health Marine at long range, that fixed 3000 cm selects Advance in Easy, Medium, and Hard but Suppress in Nightmare, and that Advance, Take Cover, and Investigate route around live level cover. The self-test also covers saved boss memory, distinct MiniBoss and Boss attacks, safe spawns for every wave type, and co-op scaling. Latest run: **PASS (114 checks, 0 failed)**, Advance moved the enemy from 3100 cm to 2952 cm in 0.50 s. Rebuild the preview assets after changing their defaults:
 
 ```powershell
 & "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" .\AetherwakeEmpires.uproject -run=pythonscript -script="Scripts/Python/build_utility_assets.py"
