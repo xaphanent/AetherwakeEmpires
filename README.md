@@ -31,12 +31,13 @@ The untracked assets listed above are not needed by these three checks.
 
 The runner needs:
 
-- Windows with PowerShell and Git, including Git worktree support and Git LFS.
+- Windows with PowerShell and Git, including Git worktree support and the Git LFS command line tool installed and on `PATH`. The workflow checkout uses `actions/checkout@v4` with `lfs: true`, so it installs LFS hooks locally and fetches the tracked LFS assets for that job.
 - Unreal Engine 5.8 installed at `C:\Program Files\Epic Games\UE_5.8`, with the project's tracked `Content/` and `Config/` files available after checkout.
+- C++ compiler toolchain and Windows SDK: Visual Studio with the Desktop development with C++ workload, the MSVC compiler, and a Windows 10/11 SDK. The job builds `AetherwakeEmpiresEditor Win64 Development` with UnrealBuildTool, so the runner must have this toolchain installed and discoverable.
 - Enough free disk space for the checkout, editor build, and temporary worktree, plus write access to the Windows temp folder.
 - Network access to GitHub so `actions/checkout@v4` and `actions/upload-artifact@v4` can work.
 
-The workflow uses the default single-commit checkout because the script only needs `HEAD`. A passing run exits 0. A failed run keeps the `ae-verify-*\logs` folder and uploads it as the `clean-checkout-logs` artifact. The job timeout is 90 minutes; a normal run takes about 9 minutes.
+The workflow uses the default single-commit checkout and enables Git LFS (`lfs: true`) so the tracked large assets are fetched before the build. A passing run exits 0. A failed run keeps the `ae-verify-*\logs` folder and uploads it as the `clean-checkout-logs` artifact. The job timeout is 90 minutes; a normal run takes about 9 minutes.
 
 The boss and co-op network runners accept `-LagMs`, `-HostLagMs`, `-LossPct`, and `-HostLossPct` for simulated latency and packet loss tests.
 

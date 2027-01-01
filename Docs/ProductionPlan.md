@@ -2638,12 +2638,19 @@ temporary files. A failure exits 1 and keeps the logs in a temp folder named
 
 The GitHub Actions workflow `.github/workflows/verify-clean-checkout.yml` runs this script on
 every push to `master` and by manual `workflow_dispatch`. It needs a self-hosted Windows runner
-with the `self-hosted` and `windows` labels, PowerShell, Git with worktree support and Git LFS,
-Unreal Engine 5.8 at `C:\Program Files\Epic Games\UE_5.8`, enough disk space for the checkout,
-editor build, and temporary worktree, write access to the Windows temp folder, and network
-access to GitHub for `actions/checkout@v4` and `actions/upload-artifact@v4`. The workflow uses
-the default single-commit checkout because the script only needs `HEAD`, and its job timeout is
-90 minutes. A failed run keeps the `ae-verify-*\logs` folder and uploads it as the
+with the `self-hosted` and `windows` labels, PowerShell, Git with worktree support, and the Git
+LFS command line tool installed and on `PATH`. The checkout step uses `actions/checkout@v4`
+with `lfs: true`, so it installs LFS hooks locally and fetches the tracked LFS assets for each
+job.
+Unreal Engine 5.8 at `C:\Program Files\Epic Games\UE_5.8`, a C++ compiler toolchain (Visual
+Studio with the Desktop development with C++ workload and the MSVC compiler), a Windows 10/11
+SDK, enough disk space for the checkout, editor build, and temporary worktree, write access to
+the Windows temp folder, and network access to GitHub for `actions/checkout@v4` and
+`actions/upload-artifact@v4`. The job builds `AetherwakeEmpiresEditor Win64 Development` with
+UnrealBuildTool, so the runner must have the compiler toolchain and Windows SDK installed and
+discoverable. The workflow uses
+the default single-commit checkout, enables Git LFS with `lfs: true` so the tracked large assets
+are fetched before the build, and its job timeout is 90 minutes. A failed run keeps the `ae-verify-*\logs` folder and uploads it as the
 `clean-checkout-logs` artifact so the failure logs can be inspected in GitHub Actions.
 
 Runtime content is tracked in Git: all 52 environment meshes with their textures and material instances (9 station biomes, 13 station kit modules, 6 cover pieces, 19 props, and 5 planets); the Marine static armor meshes and textures (`Content/Characters/MarineArmor/`) plus the rigged Marine meshes, skeleton, and physics assets (`Content/Characters/Marine/`); the static alien robot and pirate meshes with textures, and the rigged enemy meshes, skeleton, physics assets, textures, and materials (`Content/Characters/EnemyRigs/`); the 12 weapon meshes with textures and material instances; the Marine and enemy animation sequences and montages, plus `AS_Vault` and `AM_Vault`; the surface, Marine armor, and bullet impact materials, the character, environment, and weapon material instances, and the 49 customization palette material instances (`Content/Materials/Customization/`); the default utility profile and decision preview (`Content/AI/UT_DefaultProfile.uasset`, `Content/AI/UT_DecisionPreview.uasset`); and the maps `L_CoverTest`, `L_Station`, and `L_AssetImportTest`.
