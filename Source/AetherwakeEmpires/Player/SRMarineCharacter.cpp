@@ -2820,7 +2820,7 @@ void ASRMarineCharacter::Input_SectorDeploy(const FInputActionValue& Value)
 {
 	if (ASRPlayerController* SRPC = Cast<ASRPlayerController>(GetController()))
 	{
-		if (SRPC->IsLocalController() && SRPC->IsOnSectorMap())
+		if (SRPC->IsLocalController() && SRPC->IsOnSectorMap() && !SRPC->IsLoadoutScreenOpen())
 		{
 			SRPC->DeployToSelectedStation();
 		}
