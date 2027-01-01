@@ -123,6 +123,7 @@ protected:
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
+	void UpdateAcidCuePrewarm();
 	void RefreshPendingFromMarine();
 	TArray<FName> GetSelectablePaletteIds() const;
 	TArray<FName> GetSelectableWeaponIds() const;
@@ -137,4 +138,12 @@ private:
 	int32 SelectedQuartermasterIndex = 0;
 	int32 SectorSelectedStationIndex = 0;
 	bool bSectorSelectionTouched = false;
+
+	/** One-time tiny off-size draw of the Acid Pool marker so its material is ready for the first warning. */
+	UPROPERTY(Transient)
+	TObjectPtr<AActor> AcidCuePrewarmActor;
+	float AcidCuePrewarmStartTime = -1.0f;
+	FVector AcidCuePrewarmCameraRef = FVector::ZeroVector;
+	int32 AcidCuePrewarmStableTicks = 0;
+	int32 AcidCuePrewarmFrames = 0;
 };

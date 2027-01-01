@@ -8,6 +8,26 @@
 class ASRMarineCharacter;
 class ASRPlayerController;
 
+/** Screen-space layout in pixels for a boss warning label, timer bar and dark backing panel. */
+struct FSRWarningHudLayout
+{
+	float BackingX = 0.0f;
+	float BackingY = 0.0f;
+	float BackingWidth = 0.0f;
+	float BackingHeight = 0.0f;
+	float LabelX = 0.0f;
+	float LabelY = 0.0f;
+	float LabelWidth = 0.0f;
+	float LabelHeight = 0.0f;
+	float BarX = 0.0f;
+	float BarY = 0.0f;
+	float BarWidth = 0.0f;
+	float BarHeight = 0.0f;
+	FLinearColor BackingColour;
+	FLinearColor LabelColour;
+	FLinearColor BarColour;
+};
+
 /** Blockout HUD: crosshair, ammo, health, cover state, active reload bar. No assets needed. */
 UCLASS()
 class AETHERWAKEEMPIRES_API ASRHUD : public AHUD
@@ -27,6 +47,13 @@ public:
 
 	/** Acid Pool warning text and remaining fraction for the HUD; false when no warning is active. */
 	static bool GetActiveAcidWarning(const UWorld* World, FString& OutLabel, float& OutFraction);
+
+	/** Acid Pool warning layout for a screen size and measured label size; shared by drawing and tests. */
+	static FSRWarningHudLayout GetAcidWarningLayout(float ScreenWidth, float ScreenHeight,
+		float LabelWidth, float LabelHeight, float Pulse);
+
+	/** Shockwave warning text and remaining fraction for the HUD; false when no warning is active. */
+	static bool GetActiveShockwaveWarning(const UWorld* World, FString& OutLabel, float& OutFraction);
 
 protected:
 	void DrawCrosshair(float CentreX, float CentreY, const ASRMarineCharacter* Marine);

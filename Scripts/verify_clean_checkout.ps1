@@ -315,7 +315,7 @@ try {
 
         $UtilityScript = Join-Path $Worktree "Scripts\run_utility_selftest.ps1"
         Invoke-CommandStep "Utility Intelligence self-test" $UtilityScript @() (Join-Path $LogDir "utility_selftest.log")
-        Test-PassReport "Utility Intelligence self-test" (Join-Path $Worktree "Saved\UtilityIntelligenceTestReport.txt") 113
+        Test-PassReport "Utility Intelligence self-test" (Join-Path $Worktree "Saved\UtilityIntelligenceTestReport.txt") 114
 
         $SeedScript = Join-Path $Worktree "Scripts\run_station_seeds.ps1"
         Invoke-CommandStep "Station seed gate" $SeedScript @() (Join-Path $LogDir "station_seeds.log")

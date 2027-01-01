@@ -14,6 +14,8 @@
 #include "Cover/SRCoverActor.h"
 #include "Cover/SRCoverComponent.h"
 #include "Engine/DamageEvents.h"
+#include "Engine/Engine.h"
+#include "Engine/Font.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Game/SRShootTarget.h"
@@ -892,6 +894,75 @@ void ASRUtilitySelfTest::RunChecks()
 					TEXT("Acid Pool warning cue shows on the HUD"),
 					FString::Printf(TEXT("label=\"%s\" fraction=%.2f remaining=%.2f s"),
 						*HudAcidLabel, HudAcidFraction, MiniBoss->GetBossAcidWarningRemaining()));
+
+				// The bright L_CoverTest floor must not wash out the warning text or timer bar,
+				// and the timer bar must stay clear of the label on every supported resolution.
+				{
+					UFont* HudFont = GEngine ? GEngine->GetMediumFont() : nullptr;
+					int32 RawLabelHeight = 0;
+					int32 RawLabelWidth = 0;
+					if (HudFont && !HudAcidLabel.IsEmpty())
+					{
+						HudFont->GetStringHeightAndWidth(HudAcidLabel, RawLabelHeight, RawLabelWidth);
+					}
+					const float LabelScale = 1.35f;
+					const float LabelWidth = RawLabelWidth * LabelScale;
+					const float LabelHeight = RawLabelHeight * LabelScale;
+					const FLinearColor BrightFloor(1.0f, 1.0f, 1.0f, 1.0f);
+					auto Luminance = [](const FLinearColor& Colour)
+					{
+						return 0.2126f * Colour.R + 0.7152f * Colour.G + 0.0722f * Colour.B;
+					};
+					auto CompositeOver = [](const FLinearColor& Foreground, const FLinearColor& Background)
+					{
+						const float Alpha = FMath::Clamp(Foreground.A, 0.0f, 1.0f);
+						return FLinearColor(
+							Foreground.R * Alpha + Background.R * (1.0f - Alpha),
+							Foreground.G * Alpha + Background.G * (1.0f - Alpha),
+							Foreground.B * Alpha + Background.B * (1.0f - Alpha),
+							1.0f);
+					};
+					auto ContrastRatio = [&Luminance, &CompositeOver](const FLinearColor& Foreground, const FLinearColor& Background)
+					{
+						const float ForegroundLuminance = Luminance(CompositeOver(Foreground, Background));
+						const float BackgroundLuminance = Luminance(Background);
+						return (FMath::Max(ForegroundLuminance, BackgroundLuminance) + 0.05f)
+							/ (FMath::Min(ForegroundLuminance, BackgroundLuminance) + 0.05f);
+					};
+					const FString MapName = MemoryWorld ? UWorld::RemovePIEPrefix(MemoryWorld->GetMapName()) : FString();
+					bool bLayoutOk = MapName == TEXT("L_CoverTest") && HudFont && RawLabelWidth > 0 && RawLabelHeight > 0;
+					float MinGap = 1000.0f;
+					float MinLabelContrast = 100.0f;
+					float MinBarContrast = 100.0f;
+					float MaxBackedLuminance = 0.0f;
+					const float TestResolutions[][2] = { {1280.0f, 720.0f}, {1600.0f, 900.0f}, {1920.0f, 1080.0f} };
+					for (const auto& Resolution : TestResolutions)
+					{
+						const FSRWarningHudLayout Layout = ASRHUD::GetAcidWarningLayout(
+							Resolution[0], Resolution[1], LabelWidth, LabelHeight, 0.8f);
+						const float Gap = Layout.BarY - (Layout.LabelY + Layout.LabelHeight);
+						const bool bLabelInside = Layout.LabelX >= Layout.BackingX && Layout.LabelY >= Layout.BackingY
+							&& Layout.LabelX + Layout.LabelWidth <= Layout.BackingX + Layout.BackingWidth
+							&& Layout.LabelY + Layout.LabelHeight <= Layout.BackingY + Layout.BackingHeight;
+						const bool bBarInside = Layout.BarX >= Layout.BackingX && Layout.BarY >= Layout.BackingY
+							&& Layout.BarX + Layout.BarWidth <= Layout.BackingX + Layout.BackingWidth
+							&& Layout.BarY + Layout.BarHeight <= Layout.BackingY + Layout.BackingHeight;
+						const FLinearColor BackedFloor = CompositeOver(Layout.BackingColour, BrightFloor);
+						const float BackedLuminance = Luminance(BackedFloor);
+						const float LabelContrast = ContrastRatio(Layout.LabelColour, BackedFloor);
+						const float BarContrast = ContrastRatio(Layout.BarColour, BackedFloor);
+						MinGap = FMath::Min(MinGap, Gap);
+						MinLabelContrast = FMath::Min(MinLabelContrast, LabelContrast);
+						MinBarContrast = FMath::Min(MinBarContrast, BarContrast);
+						MaxBackedLuminance = FMath::Max(MaxBackedLuminance, BackedLuminance);
+						bLayoutOk = bLayoutOk && Gap >= 8.0f && bLabelInside && bBarInside
+							&& BackedLuminance <= 0.5f && LabelContrast >= 1.5f && BarContrast >= 1.5f;
+					}
+					Check(bLayoutOk,
+						TEXT("Acid Pool HUD warning label and timer bar do not overlap and stay readable on L_CoverTest"),
+						FString::Printf(TEXT("map=%s label=%.0fx%.0f gap=%.1f px backedLum=%.2f contrast label=%.2f bar=%.2f"),
+							*MapName, LabelWidth, LabelHeight, MinGap, MaxBackedLuminance, MinLabelContrast, MinBarContrast));
+				}
 
 				const FVector AcidCueLocation = MiniBoss->GetBossAcidWarningCueLocation();
 				const float AcidCueRadius = MiniBoss->GetBossAcidWarningCueRadius();

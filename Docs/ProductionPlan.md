@@ -2237,8 +2237,8 @@ Robot Alien encounter and wave spawner added on 12-30:
   new key has no record; V2 account ids also key separate records for same-name co-op players;
   the HUD shows an Acid Pool warning cue during the warning and a
   world ground marker shows the danger area before it hits; normal ability updates alternate
-  Acid Pool with a follow-up Volley; it now has **113 checks**. Last run: build **Succeeded**,
-  `Scripts/run_utility_selftest.ps1` **PASS (113 checks, 0 failed)**. Take Cover self-test
+  Acid Pool with a follow-up Volley; it now has **114 checks**. Last run: build **Succeeded**,
+  `Scripts/run_utility_selftest.ps1` **PASS (114 checks, 0 failed)**. Take Cover self-test
   reliability: `ASREnemyCharacter::EvaluateDecisionNow` now refreshes the utility context before
   scoring, so a manual decision uses current health, damage and cover state instead of the last
   enemy-tick cache. The Take Cover movement checks allow 8 s under load while still requiring
@@ -2626,7 +2626,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File Scripts/verify_clean_che
 ```
 
 The script creates a temporary tracked-only worktree at `HEAD`, builds it, and runs the
-Utility Intelligence self-test (113 checks, including enemy archetype stats, co-op health
+Utility Intelligence self-test (114 checks, including enemy archetype stats, co-op health
 and count scaling, boss phases and abilities, distinct MiniBoss Acid Pool and Boss Shockwave
 attack sets, the Acid Pool HUD warning cue and world danger-area marker, normal MiniBoss Acid Pool to Volley alternation, per-player saved boss memory with V1 and V2 player keys and target-specific adaptation, low-cover Shockwave, the join during a boss
 wave check, and the 4-player wave

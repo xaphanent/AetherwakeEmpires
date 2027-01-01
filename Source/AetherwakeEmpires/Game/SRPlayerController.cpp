@@ -1,8 +1,14 @@
 #include "Game/SRPlayerController.h"
 
+#include "Camera/PlayerCameraManager.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Game/SRPlayerState.h"
 #include "Game/SRGameMode.h"
 #include "Game/SRSectorGameState.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "Sector/SRSectorState.h"
 #include "Engine/World.h"
 #include "Loadout/SRCustomizationRuntime.h"
@@ -28,6 +34,7 @@ void ASRPlayerController::BeginPlay()
 
 	SetInputMode(FInputModeGameOnly());
 	bShowMouseCursor = false;
+	AcidCuePrewarmFrames = -1;
 
 	// The sector map is the hub. Its station select screen stays visible; the loadout
 	// screen stays available with H. Mission maps open the pre-deploy loadout as before.
@@ -44,6 +51,7 @@ void ASRPlayerController::BeginPlay()
 void ASRPlayerController::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	UpdateAcidCuePrewarm();
 	if (!bPendingInitialLoadoutOpen)
 	{
 		return;
@@ -56,6 +64,103 @@ void ASRPlayerController::Tick(float DeltaSeconds)
 			OpenLoadoutScreen();
 		}
 	}
+}
+
+void ASRPlayerController::UpdateAcidCuePrewarm()
+{
+	if (AcidCuePrewarmActor && AcidCuePrewarmFrames <= 0)
+	{
+		AcidCuePrewarmActor->Destroy();
+		AcidCuePrewarmActor = nullptr;
+		return;
+	}
+	if (AcidCuePrewarmFrames < 0)
+	{
+		// Wait for the deploy view so the tiny draw is inside the camera view and really compiles.
+		if (bPendingInitialLoadoutOpen || bLoadoutScreenOpen || !IsLocalController() || !PlayerCameraManager || !GetPawn()
+			|| PlayerCameraManager->GetCameraLocation().IsNearlyZero(10.0f))
+		{
+			AcidCuePrewarmStartTime = -1.0f;
+			AcidCuePrewarmStableTicks = 0;
+			return;
+		}
+		const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+		if (AcidCuePrewarmStartTime < 0.0f)
+		{
+			AcidCuePrewarmStartTime = Now + 0.25f;
+			return;
+		}
+		if (Now < AcidCuePrewarmStartTime)
+		{
+			return;
+		}
+		const FVector CamLoc = PlayerCameraManager->GetCameraLocation();
+		if (!CamLoc.Equals(AcidCuePrewarmCameraRef, 1.0f))
+		{
+			AcidCuePrewarmCameraRef = CamLoc;
+			AcidCuePrewarmStableTicks = 0;
+			return;
+		}
+		if (++AcidCuePrewarmStableTicks < 2)
+		{
+			return;
+		}
+		AcidCuePrewarmFrames = 8;
+	}
+	if (AcidCuePrewarmFrames <= 0)
+	{
+		return;
+	}
+	if (!AcidCuePrewarmActor)
+	{
+		UStaticMesh* Cylinder = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+		UMaterialInterface* CueMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_SR_AcidWarning.M_SR_AcidWarning"));
+		if (!Cylinder || !CueMaterial || !GetWorld())
+		{
+			AcidCuePrewarmFrames = 0;
+			return;
+		}
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		SpawnParams.ObjectFlags |= RF_Transient;
+		AStaticMeshActor* WarmActor = GetWorld()->SpawnActor<AStaticMeshActor>(
+			AStaticMeshActor::StaticClass(), FTransform(FRotator::ZeroRotator, PlayerCameraManager->GetCameraLocation()), SpawnParams);
+		if (!WarmActor)
+		{
+			AcidCuePrewarmFrames = 0;
+			return;
+		}
+		UStaticMeshComponent* MeshComp = WarmActor->GetStaticMeshComponent();
+		if (MeshComp)
+		{
+			MeshComp->SetMobility(EComponentMobility::Movable);
+			MeshComp->SetStaticMesh(Cylinder);
+			MeshComp->SetMaterial(0, CueMaterial);
+			MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			MeshComp->SetGenerateOverlapEvents(false);
+			MeshComp->SetCastShadow(false);
+			MeshComp->SetReceivesDecals(false);
+			if (UMaterialInstanceDynamic* WarmMID = MeshComp->CreateAndSetMaterialInstanceDynamic(0))
+			{
+				WarmMID->SetVectorParameterValue(TEXT("Color"), FLinearColor::Black);
+			}
+		}
+		AcidCuePrewarmActor = WarmActor;
+	}
+	const FVector CamLocation = PlayerCameraManager->GetCameraLocation();
+	const FRotator CamRotation = PlayerCameraManager->GetCameraRotation();
+	AStaticMeshActor* WarmActor = Cast<AStaticMeshActor>(AcidCuePrewarmActor);
+	UStaticMeshComponent* CueMesh = WarmActor ? WarmActor->GetStaticMeshComponent() : nullptr;
+	if (!CueMesh)
+	{
+		AcidCuePrewarmFrames = 0;
+		return;
+	}
+	CueMesh->SetWorldLocation(CamLocation + CamRotation.Vector() * 60.0f);
+	CueMesh->SetWorldRotation(CamRotation + FRotator(-90.0f, 0.0f, 0.0f));
+	CueMesh->SetWorldScale3D(FVector(0.005f));
+	CueMesh->SetVisibility(true, true);
+	--AcidCuePrewarmFrames;
 }
 
 void ASRPlayerController::Server_StopMarineFiring_Implementation(int32 FireSeq, float HoldSeconds)

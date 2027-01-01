@@ -457,12 +457,13 @@ void ASRHUD::DrawEncounterStatus(float ScreenWidth, float ScreenHeight)
 	}
 }
 
-void ASRHUD::DrawShockwaveWarning(float ScreenWidth, float ScreenHeight)
+bool ASRHUD::GetActiveShockwaveWarning(const UWorld* World, FString& OutLabel, float& OutFraction)
 {
-	const UWorld* World = GetWorld();
+	OutLabel.Reset();
+	OutFraction = 0.0f;
 	if (!World)
 	{
-		return;
+		return false;
 	}
 	const ASREnemyCharacter* WarningBoss = nullptr;
 	for (TActorIterator<ASREnemyCharacter> It(World); It; ++It)
@@ -475,16 +476,35 @@ void ASRHUD::DrawShockwaveWarning(float ScreenWidth, float ScreenHeight)
 	}
 	if (!WarningBoss)
 	{
-		return;
+		return false;
 	}
 	const float Remaining = FMath::Max(0.0f, WarningBoss->GetBossShockwaveWarningRemaining());
 	const float Duration = FMath::Max(0.05f, WarningBoss->GetBossShockwaveWarningTime());
-	const float Fraction = FMath::Clamp(Remaining / Duration, 0.0f, 1.0f);
-	const float Pulse = 0.65f + 0.35f * FMath::Abs(FMath::Sin(World->GetRealTimeSeconds() * 12.0f));
+	OutFraction = FMath::Clamp(Remaining / Duration, 0.0f, 1.0f);
+	OutLabel = TEXT("SHOCKWAVE INCOMING - GET BEHIND COVER");
+	return true;
+}
+
+void ASRHUD::DrawShockwaveWarning(float ScreenWidth, float ScreenHeight)
+{
+	const UWorld* World = GetWorld();
+	FString Label;
+	float Fraction = 0.0f;
+	if (!World || !GetActiveShockwaveWarning(World, Label, Fraction))
+	{
+		return;
+	}
+	const float Pulse = 0.8f + 0.2f * FMath::Abs(FMath::Sin(World->GetRealTimeSeconds() * 12.0f));
 	const float CenterX = ScreenWidth * 0.5f;
-	DrawLabel(TEXT("SHOCKWAVE INCOMING - GET BEHIND COVER"), CenterX - 230.0f, ScreenHeight * 0.66f,
+	const float LabelY = ScreenHeight * 0.66f;
+	// Dark panel keeps the warning readable over the bright test-room floor.
+	DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.55f), CenterX - 260.0f, LabelY - 8.0f, 520.0f, 68.0f);
+	float TextWidth = 0.0f;
+	float TextHeight = 0.0f;
+	GetTextSize(Label, TextWidth, TextHeight, GEngine ? GEngine->GetMediumFont() : nullptr, 1.35f);
+	DrawLabel(Label, CenterX - TextWidth * 0.5f, LabelY,
 		FLinearColor(1.0f, 0.28f, 0.18f, Pulse), 1.35f);
-	DrawBar(CenterX - 220.0f, ScreenHeight * 0.66f + 28.0f, 440.0f, 12.0f, Fraction,
+	DrawBar(CenterX - 220.0f, LabelY + 40.0f, 440.0f, 12.0f, Fraction,
 		FLinearColor(1.0f, 0.45f, 0.18f, Pulse));
 }
 
@@ -516,6 +536,32 @@ bool ASRHUD::GetActiveAcidWarning(const UWorld* World, FString& OutLabel, float&
 	return true;
 }
 
+FSRWarningHudLayout ASRHUD::GetAcidWarningLayout(float ScreenWidth, float ScreenHeight,
+	float LabelWidth, float LabelHeight, float Pulse)
+{
+	const float ClampedPulse = FMath::Clamp(Pulse, 0.0f, 1.0f);
+	const float CenterX = ScreenWidth * 0.5f;
+	const float LabelY = ScreenHeight * 0.72f;
+	FSRWarningHudLayout Layout;
+	// Dark panel keeps the warning readable over the bright test-room floor.
+	Layout.BackingX = CenterX - 240.0f;
+	Layout.BackingY = LabelY - 8.0f;
+	Layout.BackingWidth = 480.0f;
+	Layout.BackingHeight = 68.0f;
+	Layout.BackingColour = FLinearColor(0.0f, 0.0f, 0.0f, 0.55f);
+	Layout.LabelX = CenterX - LabelWidth * 0.5f;
+	Layout.LabelY = LabelY;
+	Layout.LabelWidth = LabelWidth;
+	Layout.LabelHeight = LabelHeight;
+	Layout.LabelColour = FLinearColor(0.55f, 1.0f, 0.25f, ClampedPulse);
+	Layout.BarX = CenterX - 220.0f;
+	Layout.BarY = LabelY + 40.0f;
+	Layout.BarWidth = 440.0f;
+	Layout.BarHeight = 12.0f;
+	Layout.BarColour = FLinearColor(0.65f, 1.0f, 0.2f, ClampedPulse);
+	return Layout;
+}
+
 void ASRHUD::DrawAcidWarning(float ScreenWidth, float ScreenHeight)
 {
 	const UWorld* World = GetWorld();
@@ -526,14 +572,13 @@ void ASRHUD::DrawAcidWarning(float ScreenWidth, float ScreenHeight)
 		return;
 	}
 	const float Pulse = 0.8f + 0.2f * FMath::Abs(FMath::Sin(World->GetRealTimeSeconds() * 12.0f));
-	const float CenterX = ScreenWidth * 0.5f;
-	const float LabelY = ScreenHeight * 0.72f;
-	// Dark panel keeps the warning readable over the bright test-room floor.
-	DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.55f), CenterX - 240.0f, LabelY - 8.0f, 480.0f, 68.0f);
-	DrawLabel(Label, CenterX - 190.0f, LabelY,
-		FLinearColor(0.55f, 1.0f, 0.25f, Pulse), 1.35f);
-	DrawBar(CenterX - 220.0f, LabelY + 40.0f, 440.0f, 12.0f, Fraction,
-		FLinearColor(0.65f, 1.0f, 0.2f, Pulse));
+	float TextWidth = 0.0f;
+	float TextHeight = 0.0f;
+	GetTextSize(Label, TextWidth, TextHeight, GEngine ? GEngine->GetMediumFont() : nullptr, 1.35f);
+	const FSRWarningHudLayout Layout = GetAcidWarningLayout(ScreenWidth, ScreenHeight, TextWidth, TextHeight, Pulse);
+	DrawRect(Layout.BackingColour, Layout.BackingX, Layout.BackingY, Layout.BackingWidth, Layout.BackingHeight);
+	DrawLabel(Label, Layout.LabelX, Layout.LabelY, Layout.LabelColour, 1.35f);
+	DrawBar(Layout.BarX, Layout.BarY, Layout.BarWidth, Layout.BarHeight, Fraction, Layout.BarColour);
 }
 
 void ASRHUD::DrawBenchPanel(const ASRMarineCharacter* Marine, float ScreenWidth, float ScreenHeight)
