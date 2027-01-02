@@ -69,6 +69,14 @@ Run the headless sector flow check:
 
 The check also starts a live MiniBoss fight on the returned `L_Sector` map and verifies the Acid Pool HUD warning, the floor danger marker, and the impact damage.
 
+Run the `L_Station` Acid Pool marker timing check:
+
+```powershell
+.\Scripts\run_acid_pool_timing_test.ps1
+```
+
+It starts a real MiniBoss on `L_Station`, closes the pre-deploy screen, and waits for the marker prewarm. It checks the default 1.1 s Acid Pool warning, the HUD cue, the floor marker at the warning start and through the warning, and that green marker pixels render in a camera-view probe by 0.95 s remaining. It also checks that the impact damages the Marine and clears the marker. The runner starts a window at 2560x1080 by default; use `-ResX` and `-ResY` to change the window size. It writes `Saved/AcidPoolTimingReport.txt` and the warning frames `Saved/AcidStationTiming_01_Start.png` and `Saved/AcidStationTiming_02_Mid.png`. Clean-checkout verification runs this check.
+
 Run the two-player co-op sector flow check:
 
 ```powershell

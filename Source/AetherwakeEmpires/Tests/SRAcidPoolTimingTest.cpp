@@ -6,6 +6,8 @@
 #include "Components/SceneCaptureComponent2D.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/SceneCapture2D.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Game/SRGameMode.h"
@@ -99,7 +101,35 @@ void ASRAcidPoolTimingTest::Tick(float DeltaSeconds)
 		ASRMarineCharacter* Marine = FindLiveMarine();
 		if (!EnsureRenderProbe())
 		{
+			Check(false, TEXT("Acid Pool floor marker render probe starts on L_Station"),
+				TEXT("scene capture is unavailable"));
+			Finish();
+			return;
+		}
+		UpdateRenderProbeView();
+		RenderProbe->GetCaptureComponent2D()->CaptureScene();
+		if (!ReadRenderProbeGreenPixels(BaselineGreenPixels))
+		{
 			bRenderProbeFailed = true;
+		}
+		if (bCapture && !bScreenshotWarmed)
+		{
+			const FString WarmShotPath = FPaths::ConvertRelativePathToFull(
+				FPaths::ProjectSavedDir() / TEXT("AcidStationTiming_00_Warm.png"));
+			if (!bScreenshotWarmRequested)
+			{
+				IFileManager::Get().Delete(*WarmShotPath, false, true, true);
+				FScreenshotRequest::RequestScreenshot(WarmShotPath, false, false);
+				bScreenshotWarmRequested = true;
+				StageStartTime = Now;
+				return;
+			}
+			if (FScreenshotRequest::IsScreenshotRequested() && Now - StageStartTime < 3.0f)
+			{
+				return;
+			}
+			IFileManager::Get().Delete(*WarmShotPath, false, true, true);
+			bScreenshotWarmed = true;
 		}
 		ASREnemyCharacter* MiniBoss = GameMode && Marine
 			? GameMode->SpawnEnemyOfArchetypeNear(Marine, ESREnemyArchetype::AlienMiniBoss, 0.0f, 0.0f)
@@ -141,15 +171,6 @@ void ASRAcidPoolTimingTest::Tick(float DeltaSeconds)
 		}
 		if (!MiniBoss->IsBossAcidWarningActive() || MiniBoss->GetActiveBossAbility() != ESRBossAbility::AcidPool)
 		{
-			UpdateRenderProbeView();
-			if (RenderProbe && RenderProbe->GetCaptureComponent2D())
-			{
-				RenderProbe->GetCaptureComponent2D()->CaptureScene();
-			}
-			if (RenderProbe && !ReadRenderProbeGreenPixels(BaselineGreenPixels))
-			{
-				bRenderProbeFailed = true;
-			}
 			return;
 		}
 
@@ -188,7 +209,7 @@ void ASRAcidPoolTimingTest::Tick(float DeltaSeconds)
 		WarningStartTime = Now;
 		InitialRemaining = Remaining;
 		WarningHealth = Marine->GetHealth();
-		PrevWarningRemaining = Remaining;
+		ProbeMarkerRender(Remaining);
 		RequestShot(TEXT("AcidStationTiming_01_Start.png"), TEXT("warning start"), Remaining);
 		RunStage = 3;
 		return;
@@ -203,6 +224,13 @@ void ASRAcidPoolTimingTest::Tick(float DeltaSeconds)
 			Check(false, TEXT("Acid Pool warning stays active on L_Station"),
 				FString::Printf(TEXT("boss=%s marine=%s"), MiniBoss ? *MiniBoss->GetName() : TEXT("none"),
 					Marine ? *Marine->GetName() : TEXT("none")));
+			Finish();
+			return;
+		}
+		if (Now - WarningStartTime > 5.0f)
+		{
+			Check(false, TEXT("Acid Pool warning resolves on L_Station"),
+				FString::Printf(TEXT("warning still active after %.1f s"), Now - WarningStartTime));
 			Finish();
 			return;
 		}
@@ -246,28 +274,7 @@ void ASRAcidPoolTimingTest::Tick(float DeltaSeconds)
 					FString::Printf(TEXT("remaining=%.2f s markerVisible=%d hud=%d"), Remaining,
 						bMarkerVisible ? 1 : 0, bHudWarning ? 1 : 0));
 			}
-			UpdateRenderProbeView();
-			if (RenderProbe && RenderProbe->GetCaptureComponent2D())
-			{
-				RenderProbe->GetCaptureComponent2D()->CaptureScene();
-			}
-			if (FirstRenderedRemaining < 0.0f)
-			{
-				int32 GreenPixels = 0;
-				if (RenderProbe && ReadRenderProbeGreenPixels(GreenPixels))
-				{
-					PeakGreenPixels = FMath::Max(PeakGreenPixels, GreenPixels);
-					if (GreenPixels > BaselineGreenPixels + 1000)
-					{
-						FirstRenderedRemaining = PrevWarningRemaining;
-					}
-				}
-				else
-				{
-					bRenderProbeFailed = true;
-				}
-			}
-			PrevWarningRemaining = Remaining;
+			ProbeMarkerRender(Remaining);
 			if (!bRequestedMidShot && Remaining <= 0.70f)
 			{
 				bRequestedMidShot = true;
@@ -290,10 +297,11 @@ void ASRAcidPoolTimingTest::Tick(float DeltaSeconds)
 			TEXT("Acid Pool floor marker is rendered by 0.95 s remaining at the default 1.1 s warning"),
 			FString::Printf(TEXT("renderedRemaining=%.2f s baselineGreen=%d peakGreen=%d renderProbeFailed=%d"),
 				FirstRenderedRemaining, BaselineGreenPixels, PeakGreenPixels, bRenderProbeFailed ? 1 : 0));
-		Check(bHudCleared && bCueCleared && HealthAfter < WarningHealth - 0.5f,
+		Check(Marine->IsAlive() && bHudCleared && bCueCleared && HealthAfter < WarningHealth - 0.5f,
 			TEXT("Acid Pool impact damages the Marine and clears the marker on L_Station"),
-			FString::Printf(TEXT("health %.1f -> %.1f hudCleared=%d markerCleared=%d remainingAtStart=%.2f"),
-				WarningHealth, HealthAfter, bHudCleared ? 1 : 0, bCueCleared ? 1 : 0, InitialRemaining));
+			FString::Printf(TEXT("alive=%d health %.1f -> %.1f hudCleared=%d markerCleared=%d remainingAtStart=%.2f"),
+				Marine->IsAlive() ? 1 : 0, WarningHealth, HealthAfter, bHudCleared ? 1 : 0,
+				bCueCleared ? 1 : 0, InitialRemaining));
 		MiniBoss->Destroy();
 		StageStartTime = Now;
 		RunStage = 4;
@@ -354,6 +362,32 @@ bool ASRAcidPoolTimingTest::EnsureRenderProbe()
 	Capture->bCaptureOnMovement = false;
 	Capture->bAlwaysPersistRenderingState = true;
 	return true;
+}
+
+void ASRAcidPoolTimingTest::ProbeMarkerRender(float Remaining)
+{
+	if (FirstRenderedRemaining >= 0.0f)
+	{
+		return;
+	}
+	UpdateRenderProbeView();
+	if (RenderProbe && RenderProbe->GetCaptureComponent2D())
+	{
+		RenderProbe->GetCaptureComponent2D()->CaptureScene();
+	}
+	int32 GreenPixels = 0;
+	if (RenderProbe && ReadRenderProbeGreenPixels(GreenPixels))
+	{
+		PeakGreenPixels = FMath::Max(PeakGreenPixels, GreenPixels);
+		if (GreenPixels > BaselineGreenPixels + 1000)
+		{
+			FirstRenderedRemaining = Remaining;
+		}
+	}
+	else
+	{
+		bRenderProbeFailed = true;
+	}
 }
 
 void ASRAcidPoolTimingTest::UpdateRenderProbeView()

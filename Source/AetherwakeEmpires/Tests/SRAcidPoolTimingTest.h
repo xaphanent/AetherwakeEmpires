@@ -2,18 +2,18 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
-#include "Engine/SceneCapture2D.h"
-#include "Engine/TextureRenderTarget2D.h"
 #include "SRAcidPoolTimingTest.generated.h"
 
 class ASRMarineCharacter;
 class ASREnemyCharacter;
+class ASceneCapture2D;
+class UTextureRenderTarget2D;
 
 /**
  * Live Acid Pool marker timing check on /Game/Maps/L_Station with -SRAcidPoolTimingTest.
  * It closes the pre-deploy screen, waits for the marker prewarm, spawns a real MiniBoss,
- * waits for the AI to choose Acid Pool, and checks the default warning time, the HUD cue,
- * the floor marker at the start and through the warning, and the impact result.
+ * waits for the AI to choose Acid Pool, checks the warning time, HUD cue, floor marker
+ * through the warning, camera-view marker pixels, and the impact result.
  * Add -SRAcidPoolTimingCapture to save windowed frames of the warning.
  * Writes Saved/AcidPoolTimingReport.txt.
  */
@@ -33,6 +33,7 @@ protected:
 	void Finish();
 	void RequestShot(const FString& FileName, const FString& Label, float Remaining);
 	bool EnsureRenderProbe();
+	void ProbeMarkerRender(float Remaining);
 	void UpdateRenderProbeView();
 	bool ReadRenderProbeGreenPixels(int32& OutGreenPixels);
 	ASREnemyCharacter* FindLiveMiniBoss() const;
@@ -48,12 +49,13 @@ protected:
 	float WarningStartTime = -1.0f;
 	float InitialRemaining = 0.0f;
 	float WarningHealth = 0.0f;
-	float PrevWarningRemaining = 0.0f;
 	float FirstRenderedRemaining = -1.0f;
 	int32 BaselineGreenPixels = 0;
 	int32 PeakGreenPixels = 0;
 	bool bRenderProbeFailed = false;
 	bool bCapture = false;
+	bool bScreenshotWarmRequested = false;
+	bool bScreenshotWarmed = false;
 	bool bSawEarly = false;
 	bool bSawMid = false;
 	bool bSawLate = false;

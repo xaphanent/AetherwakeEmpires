@@ -33,6 +33,7 @@ $WarningPatterns = @(
 $EngineLogNames = @(
     "StationSeeds.log",
     "SectorFlowTest.log",
+    "AcidPoolTimingTest.log",
     "NetSectorFlowHost.log",
     "NetSectorFlowClient.log",
     "SavedLoadoutRestartPrepare.log",
@@ -188,14 +189,28 @@ function Test-SectorFlowReport([string]$ReportPath) {
 }
 
 function Test-AcidPoolTimingReport([string]$ReportPath) {
-    Test-PassReport "Acid Pool marker timing" $ReportPath
+    Test-PassReport "Acid Pool marker timing" $ReportPath 18
     if (-not (Test-Path -LiteralPath $ReportPath)) {
         return
     }
     $Text = Get-Content -Path $ReportPath -Raw
-    $RequiredCheck = 'PASS: Acid Pool floor marker is rendered by 0.95 s remaining at the default 1.1 s warning'
-    if ($Text -notmatch [regex]::Escape($RequiredCheck)) {
-        Add-Failure "Acid Pool timing report is missing check: $RequiredCheck"
+    $RequiredChecks = @(
+        'PASS: Acid timing check starts on L_Station',
+        'PASS: real MiniBoss spawns on L_Station',
+        'PASS: real MiniBoss AI uses Acid Pool on L_Station',
+        'PASS: Acid Pool warning uses the default 1.1 s duration on L_Station',
+        'PASS: Acid Pool floor marker is visible on the first warning frame before impact',
+        'PASS: Acid Pool floor marker is visible early in the warning before impact',
+        'PASS: Acid Pool floor marker is visible mid-way through the warning before impact',
+        'PASS: Acid Pool floor marker is visible near the end of the warning before impact',
+        'PASS: Acid Pool floor marker stays visible through the 1.1 s warning before impact',
+        'PASS: Acid Pool floor marker is rendered by 0.95 s remaining at the default 1.1 s warning',
+        'PASS: Acid Pool impact damages the Marine and clears the marker on L_Station'
+    )
+    foreach ($RequiredCheck in $RequiredChecks) {
+        if ($Text -notmatch [regex]::Escape($RequiredCheck)) {
+            Add-Failure "Acid Pool timing report is missing check: $RequiredCheck"
+        }
     }
 }
 

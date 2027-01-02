@@ -2617,6 +2617,8 @@ Each generated station room holds one replicated objective actor (`Station/SRSta
 
 Run `Scripts/run_sector_flow_test.ps1` to check the map, station select, deploy, active quest, corporate station build, per-room objectives, objective gating, quest completion and return to the sector map. On the returned `L_Sector` map it also starts a live MiniBoss fight and checks that the AI selects Acid Pool, the HUD warning shows, the floor marker uses the target area, and the impact damages the Marine and clears the marker. It writes `Saved/SectorFlowReport.txt`.
 
+Run `Scripts/run_acid_pool_timing_test.ps1` to check the `L_Station` Acid Pool floor marker render timing. It starts a real MiniBoss on `L_Station`, closes the pre-deploy screen, waits for the marker prewarm, and checks the default 1.1 s warning: the HUD warning shows, the floor marker is visible at the warning start and through the warning, green marker pixels render in a camera-view probe by 0.95 s remaining, and the impact damages the Marine and clears the marker. The runner starts a window at 2560x1080 by default; use `-ResX` and `-ResY` to change the window size. It writes `Saved/AcidPoolTimingReport.txt`, `Saved/Logs/AcidPoolTimingTest.log`, and the warning frames `Saved/AcidStationTiming_01_Start.png` and `Saved/AcidStationTiming_02_Mid.png`. Clean-checkout verification runs this check.
+
 ## Clean-checkout limits
 
 Run the clean-checkout checks from the project root:
@@ -2635,7 +2637,7 @@ seed gate (100 seeds), the sector flow check (L_Sector map, station select, room
 objectives and the live MiniBoss Acid Pool HUD warning, ground marker and impact damage
 check), the L_Station Acid Pool floor marker render timing check
 (`Scripts/run_acid_pool_timing_test.ps1`, real MiniBoss with the default 1.1 s warning,
-requiring the green marker to render in the viewport by 0.95 s remaining), the two-player
+requiring the green marker to render in a camera-view probe by 0.95 s remaining), the two-player
 co-op sector flow check (`Scripts/run_net_sector_flow_test.ps1`,
 L_Sector to L_Station and back with a listen host and one client, including replicated
 station objective actors on the client, with the host and client reports checked), the saved-loadout
