@@ -34,11 +34,14 @@ namespace
 		{
 			return;
 		}
-		if (World->GetNetMode() == NM_ListenServer)
+		const ENetMode NetMode = World->GetNetMode();
+		if (NetMode == NM_ListenServer || NetMode == NM_DedicatedServer)
 		{
 			// OpenLevel uses SetClientTravel, which does not notify connected clients.
-			// ServerTravel sends them to the new map and keeps the listen socket open.
-			const FString URL = FString::Printf(TEXT("%s?listen"), *MapName.ToString());
+			// ServerTravel sends them to the new map; only a listen host needs ?listen.
+			const FString URL = NetMode == NM_ListenServer
+				? FString::Printf(TEXT("%s?listen"), *MapName.ToString())
+				: MapName.ToString();
 			World->ServerTravel(URL, true, false);
 			return;
 		}
