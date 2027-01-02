@@ -30,12 +30,13 @@ public:
 
 protected:
 	void Check(bool bCondition, const FString& Step, const FString& Detail);
+	void FailAndFinish(const FString& Step, const FString& Detail);
 	void Finish();
 	void RequestShot(const FString& FileName, const FString& Label, float Remaining);
 	bool EnsureRenderProbe();
+	bool EnsureScreenshotWarmup(float Now);
+	bool CaptureRenderProbe(int32& OutGreenPixels);
 	void ProbeMarkerRender(float Remaining);
-	void UpdateRenderProbeView();
-	bool ReadRenderProbeGreenPixels(int32& OutGreenPixels);
 	ASREnemyCharacter* FindLiveMiniBoss() const;
 	ASRMarineCharacter* FindLiveMarine() const;
 
@@ -56,9 +57,8 @@ protected:
 	bool bCapture = false;
 	bool bScreenshotWarmRequested = false;
 	bool bScreenshotWarmed = false;
-	bool bSawEarly = false;
-	bool bSawMid = false;
-	bool bSawLate = false;
+	float ScreenshotWarmStartTime = -1.0f;
+	int32 MarkerPhaseMask = 0;
 	bool bMarkerMissing = false;
 	bool bHudMissing = false;
 	bool bRequestedMidShot = false;

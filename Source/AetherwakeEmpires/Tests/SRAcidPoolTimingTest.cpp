@@ -23,6 +23,22 @@
 #include "TextureResource.h"
 #include "UnrealClient.h"
 
+namespace
+{
+	constexpr int32 MarkerPhaseCount = 3;
+	constexpr float MarkerPhaseTimes[MarkerPhaseCount] = { 0.85f, 0.50f, 0.20f };
+	const TCHAR* const MarkerPhaseSteps[MarkerPhaseCount] = {
+		TEXT("Acid Pool floor marker is visible early in the warning before impact"),
+		TEXT("Acid Pool floor marker is visible mid-way through the warning before impact"),
+		TEXT("Acid Pool floor marker is visible near the end of the warning before impact")
+	};
+
+	FString ProjectSavedPath(const FString& FileName)
+	{
+		return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / FileName);
+	}
+}
+
 int32 ASRAcidPoolTimingTest::RunStage = 0;
 int32 ASRAcidPoolTimingTest::Checks = 0;
 int32 ASRAcidPoolTimingTest::Failures = 0;
@@ -101,35 +117,17 @@ void ASRAcidPoolTimingTest::Tick(float DeltaSeconds)
 		ASRMarineCharacter* Marine = FindLiveMarine();
 		if (!EnsureRenderProbe())
 		{
-			Check(false, TEXT("Acid Pool floor marker render probe starts on L_Station"),
+			FailAndFinish(TEXT("Acid Pool floor marker render probe starts on L_Station"),
 				TEXT("scene capture is unavailable"));
-			Finish();
 			return;
 		}
-		UpdateRenderProbeView();
-		RenderProbe->GetCaptureComponent2D()->CaptureScene();
-		if (!ReadRenderProbeGreenPixels(BaselineGreenPixels))
+		if (!CaptureRenderProbe(BaselineGreenPixels))
 		{
 			bRenderProbeFailed = true;
 		}
-		if (bCapture && !bScreenshotWarmed)
+		if (!EnsureScreenshotWarmup(Now))
 		{
-			const FString WarmShotPath = FPaths::ConvertRelativePathToFull(
-				FPaths::ProjectSavedDir() / TEXT("AcidStationTiming_00_Warm.png"));
-			if (!bScreenshotWarmRequested)
-			{
-				IFileManager::Get().Delete(*WarmShotPath, false, true, true);
-				FScreenshotRequest::RequestScreenshot(WarmShotPath, false, false);
-				bScreenshotWarmRequested = true;
-				StageStartTime = Now;
-				return;
-			}
-			if (FScreenshotRequest::IsScreenshotRequested() && Now - StageStartTime < 3.0f)
-			{
-				return;
-			}
-			IFileManager::Get().Delete(*WarmShotPath, false, true, true);
-			bScreenshotWarmed = true;
+			return;
 		}
 		ASREnemyCharacter* MiniBoss = GameMode && Marine
 			? GameMode->SpawnEnemyOfArchetypeNear(Marine, ESREnemyArchetype::AlienMiniBoss, 0.0f, 0.0f)
@@ -154,19 +152,17 @@ void ASRAcidPoolTimingTest::Tick(float DeltaSeconds)
 	{
 		if (Now - StageStartTime > 20.0f)
 		{
-			Check(false, TEXT("real MiniBoss AI uses Acid Pool on L_Station"),
+			FailAndFinish(TEXT("real MiniBoss AI uses Acid Pool on L_Station"),
 				FString::Printf(TEXT("no Acid Pool warning after %.1f s"), Now - StageStartTime));
-			Finish();
 			return;
 		}
 		ASREnemyCharacter* MiniBoss = FindLiveMiniBoss();
 		ASRMarineCharacter* Marine = FindLiveMarine();
 		if (!MiniBoss || !Marine || !Marine->IsAlive())
 		{
-			Check(false, TEXT("real MiniBoss fight stays active on L_Station"),
+			FailAndFinish(TEXT("real MiniBoss fight stays active on L_Station"),
 				FString::Printf(TEXT("boss=%s marine=%s"), MiniBoss ? *MiniBoss->GetName() : TEXT("none"),
 					Marine ? *Marine->GetName() : TEXT("none")));
-			Finish();
 			return;
 		}
 		if (!MiniBoss->IsBossAcidWarningActive() || MiniBoss->GetActiveBossAbility() != ESRBossAbility::AcidPool)
@@ -221,17 +217,15 @@ void ASRAcidPoolTimingTest::Tick(float DeltaSeconds)
 		ASRMarineCharacter* Marine = FindLiveMarine();
 		if (!MiniBoss || !Marine)
 		{
-			Check(false, TEXT("Acid Pool warning stays active on L_Station"),
+			FailAndFinish(TEXT("Acid Pool warning stays active on L_Station"),
 				FString::Printf(TEXT("boss=%s marine=%s"), MiniBoss ? *MiniBoss->GetName() : TEXT("none"),
 					Marine ? *Marine->GetName() : TEXT("none")));
-			Finish();
 			return;
 		}
 		if (Now - WarningStartTime > 5.0f)
 		{
-			Check(false, TEXT("Acid Pool warning resolves on L_Station"),
+			FailAndFinish(TEXT("Acid Pool warning resolves on L_Station"),
 				FString::Printf(TEXT("warning still active after %.1f s"), Now - WarningStartTime));
-			Finish();
 			return;
 		}
 
@@ -250,29 +244,15 @@ void ASRAcidPoolTimingTest::Tick(float DeltaSeconds)
 			{
 				bHudMissing = true;
 			}
-			if (!bSawEarly && Remaining <= 0.85f)
+			for (int32 Phase = 0; Phase < MarkerPhaseCount; ++Phase)
 			{
-				bSawEarly = true;
-				Check(bMarkerVisible && bHudWarning,
-					TEXT("Acid Pool floor marker is visible early in the warning before impact"),
-					FString::Printf(TEXT("remaining=%.2f s markerVisible=%d hud=%d"), Remaining,
-						bMarkerVisible ? 1 : 0, bHudWarning ? 1 : 0));
-			}
-			if (!bSawMid && Remaining <= 0.50f)
-			{
-				bSawMid = true;
-				Check(bMarkerVisible && bHudWarning,
-					TEXT("Acid Pool floor marker is visible mid-way through the warning before impact"),
-					FString::Printf(TEXT("remaining=%.2f s markerVisible=%d hud=%d"), Remaining,
-						bMarkerVisible ? 1 : 0, bHudWarning ? 1 : 0));
-			}
-			if (!bSawLate && Remaining <= 0.20f)
-			{
-				bSawLate = true;
-				Check(bMarkerVisible && bHudWarning,
-					TEXT("Acid Pool floor marker is visible near the end of the warning before impact"),
-					FString::Printf(TEXT("remaining=%.2f s markerVisible=%d hud=%d"), Remaining,
-						bMarkerVisible ? 1 : 0, bHudWarning ? 1 : 0));
+				if ((MarkerPhaseMask & (1 << Phase)) == 0 && Remaining <= MarkerPhaseTimes[Phase])
+				{
+					MarkerPhaseMask |= (1 << Phase);
+					Check(bMarkerVisible && bHudWarning, MarkerPhaseSteps[Phase],
+						FString::Printf(TEXT("remaining=%.2f s markerVisible=%d hud=%d"), Remaining,
+							bMarkerVisible ? 1 : 0, bHudWarning ? 1 : 0));
+				}
 			}
 			ProbeMarkerRender(Remaining);
 			if (!bRequestedMidShot && Remaining <= 0.70f)
@@ -288,11 +268,12 @@ void ASRAcidPoolTimingTest::Tick(float DeltaSeconds)
 		float ClearedFraction = 0.0f;
 		const bool bHudCleared = !ASRHUD::GetActiveAcidWarning(GetWorld(), ClearedLabel, ClearedFraction);
 		const bool bCueCleared = !MiniBoss->IsBossAcidWarningCueVisible();
-		Check(bSawEarly && bSawMid && bSawLate && !bMarkerMissing && !bHudMissing,
+		const int32 AllMarkerPhases = (1 << MarkerPhaseCount) - 1;
+		Check(MarkerPhaseMask == AllMarkerPhases && !bMarkerMissing && !bHudMissing,
 			TEXT("Acid Pool floor marker stays visible through the 1.1 s warning before impact"),
 			FString::Printf(TEXT("early=%d mid=%d late=%d markerMissing=%d hudMissing=%d"),
-				bSawEarly ? 1 : 0, bSawMid ? 1 : 0, bSawLate ? 1 : 0,
-				bMarkerMissing ? 1 : 0, bHudMissing ? 1 : 0));
+				(MarkerPhaseMask & 1) ? 1 : 0, (MarkerPhaseMask & 2) ? 1 : 0,
+				(MarkerPhaseMask & 4) ? 1 : 0, bMarkerMissing ? 1 : 0, bHudMissing ? 1 : 0));
 		Check(FirstRenderedRemaining >= 0.95f,
 			TEXT("Acid Pool floor marker is rendered by 0.95 s remaining at the default 1.1 s warning"),
 			FString::Printf(TEXT("renderedRemaining=%.2f s baselineGreen=%d peakGreen=%d renderProbeFailed=%d"),
@@ -364,56 +345,44 @@ bool ASRAcidPoolTimingTest::EnsureRenderProbe()
 	return true;
 }
 
-void ASRAcidPoolTimingTest::ProbeMarkerRender(float Remaining)
+bool ASRAcidPoolTimingTest::EnsureScreenshotWarmup(float Now)
 {
-	if (FirstRenderedRemaining >= 0.0f)
+	if (!bCapture || bScreenshotWarmed)
 	{
-		return;
+		return true;
 	}
-	UpdateRenderProbeView();
-	if (RenderProbe && RenderProbe->GetCaptureComponent2D())
+	const FString WarmShotPath = ProjectSavedPath(TEXT("AcidStationTiming_00_Warm.png"));
+	if (!bScreenshotWarmRequested)
 	{
-		RenderProbe->GetCaptureComponent2D()->CaptureScene();
+		IFileManager::Get().Delete(*WarmShotPath, false, true, true);
+		FScreenshotRequest::RequestScreenshot(WarmShotPath, false, false);
+		bScreenshotWarmRequested = true;
+		ScreenshotWarmStartTime = Now;
+		return false;
 	}
-	int32 GreenPixels = 0;
-	if (RenderProbe && ReadRenderProbeGreenPixels(GreenPixels))
+	if (FScreenshotRequest::IsScreenshotRequested() && Now - ScreenshotWarmStartTime < 3.0f)
 	{
-		PeakGreenPixels = FMath::Max(PeakGreenPixels, GreenPixels);
-		if (GreenPixels > BaselineGreenPixels + 1000)
-		{
-			FirstRenderedRemaining = Remaining;
-		}
+		return false;
 	}
-	else
-	{
-		bRenderProbeFailed = true;
-	}
+	IFileManager::Get().Delete(*WarmShotPath, false, true, true);
+	bScreenshotWarmed = true;
+	return true;
 }
 
-void ASRAcidPoolTimingTest::UpdateRenderProbeView()
+bool ASRAcidPoolTimingTest::CaptureRenderProbe(int32& OutGreenPixels)
 {
-	if (!RenderProbe || !GetWorld())
+	OutGreenPixels = 0;
+	UWorld* World = GetWorld();
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	USceneCaptureComponent2D* Capture = RenderProbe ? RenderProbe->GetCaptureComponent2D() : nullptr;
+	if (!PC || !PC->PlayerCameraManager || !Capture || !RenderTarget)
 	{
-		return;
-	}
-	APlayerController* PC = GetWorld()->GetFirstPlayerController();
-	USceneCaptureComponent2D* Capture = RenderProbe->GetCaptureComponent2D();
-	if (!PC || !PC->PlayerCameraManager || !Capture)
-	{
-		return;
+		return false;
 	}
 	Capture->SetWorldLocationAndRotation(PC->PlayerCameraManager->GetCameraLocation(),
 		PC->PlayerCameraManager->GetCameraRotation());
 	Capture->FOVAngle = PC->PlayerCameraManager->GetFOVAngle();
-}
-
-bool ASRAcidPoolTimingTest::ReadRenderProbeGreenPixels(int32& OutGreenPixels)
-{
-	OutGreenPixels = 0;
-	if (!RenderTarget)
-	{
-		return false;
-	}
+	Capture->CaptureScene();
 	FTextureRenderTargetResource* Resource = RenderTarget->GameThread_GetRenderTargetResource();
 	if (!Resource)
 	{
@@ -435,13 +404,32 @@ bool ASRAcidPoolTimingTest::ReadRenderProbeGreenPixels(int32& OutGreenPixels)
 	return true;
 }
 
+void ASRAcidPoolTimingTest::ProbeMarkerRender(float Remaining)
+{
+	if (FirstRenderedRemaining >= 0.0f)
+	{
+		return;
+	}
+	int32 GreenPixels = 0;
+	if (!CaptureRenderProbe(GreenPixels))
+	{
+		bRenderProbeFailed = true;
+		return;
+	}
+	PeakGreenPixels = FMath::Max(PeakGreenPixels, GreenPixels);
+	if (GreenPixels > BaselineGreenPixels + 1000)
+	{
+		FirstRenderedRemaining = Remaining;
+	}
+}
+
 void ASRAcidPoolTimingTest::RequestShot(const FString& FileName, const FString& Label, float Remaining)
 {
 	if (!bCapture || !GEngine || !GEngine->GameViewport || FScreenshotRequest::IsScreenshotRequested())
 	{
 		return;
 	}
-	const FString ShotPath = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / FileName);
+	const FString ShotPath = ProjectSavedPath(FileName);
 	IFileManager::Get().Delete(*ShotPath, false, true, true);
 	FScreenshotRequest::RequestScreenshot(ShotPath, false, false);
 	CapturedFiles.Add(ShotPath);
@@ -476,15 +464,28 @@ void ASRAcidPoolTimingTest::Check(bool bCondition, const FString& Step, const FS
 	if (bCondition)
 	{
 		++Checks;
-		Results.Add(FString::Printf(TEXT("PASS: %s (%s)"), *Step, *Detail));
-		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[AcidTiming] PASS: %s (%s)"), *Step, *Detail);
 	}
 	else
 	{
 		++Failures;
-		Results.Add(FString::Printf(TEXT("FAIL: %s (%s)"), *Step, *Detail));
-		UE_LOG(LogAetherwakeEmpires, Error, TEXT("[AcidTiming] FAIL: %s (%s)"), *Step, *Detail);
 	}
+	const FString Line = FString::Printf(TEXT("%s: %s (%s)"),
+		bCondition ? TEXT("PASS") : TEXT("FAIL"), *Step, *Detail);
+	Results.Add(Line);
+	if (bCondition)
+	{
+		UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[AcidTiming] %s"), *Line);
+	}
+	else
+	{
+		UE_LOG(LogAetherwakeEmpires, Error, TEXT("[AcidTiming] %s"), *Line);
+	}
+}
+
+void ASRAcidPoolTimingTest::FailAndFinish(const FString& Step, const FString& Detail)
+{
+	Check(false, Step, Detail);
+	Finish();
 }
 
 void ASRAcidPoolTimingTest::Finish()
@@ -498,7 +499,7 @@ void ASRAcidPoolTimingTest::Finish()
 	Lines.Add(TEXT(""));
 	Lines.Add(FString::Printf(TEXT("RESULT: %s (%d checks, %d failed)"),
 		Failures == 0 ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures));
-	FFileHelper::SaveStringArrayToFile(Lines, *(FPaths::ProjectSavedDir() / TEXT("AcidPoolTimingReport.txt")));
+	FFileHelper::SaveStringArrayToFile(Lines, *ProjectSavedPath(TEXT("AcidPoolTimingReport.txt")));
 	UE_LOG(LogAetherwakeEmpires, Warning, TEXT("[AcidTiming] RESULT: %s (%d checks, %d failed)"),
 		Failures == 0 ? TEXT("PASS") : TEXT("FAIL"), Checks, Failures);
 	FPlatformMisc::RequestExit(false);
