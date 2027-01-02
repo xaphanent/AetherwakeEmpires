@@ -5,6 +5,7 @@
 #include "SRNetSectorFlowTest.generated.h"
 
 class ASRNetSectorFlowTest;
+class ASRStationObjective;
 
 /** Per-client relay owned by one player controller, so the client can call server RPCs. */
 UCLASS()
@@ -33,10 +34,12 @@ protected:
  *
  * The host starts on L_Sector?listen with -SRNetSectorFlowTest. With one real client it checks
  * the sector map, selects the corporate station, deploys to L_Station for both players, checks
- * the active mission and generated station, completes all room objectives and the encounter,
- * then checks the return to L_Sector for both players. Each map gets a fresh harness actor,
- * while the result state is static so checks from every map land in one report. Each stage is
- * published and the client checks its replicated copy before it acknowledges.
+ * the active mission and generated station, places the client near one room objective so the
+ * client completes it, checks that both sides see its completion, completes the remaining
+ * objectives and the encounter, then checks the return to L_Sector for both players. Each map
+ * gets a fresh harness actor, while the result state is static so checks from every map land in
+ * one report. Each stage is published and the client checks its replicated copy before it
+ * acknowledges.
  * Writes Saved/NetSectorFlowHostReport.txt.
  */
 UCLASS()
@@ -54,6 +57,7 @@ public:
 	void HandleStageAcked(int32 Stage);
 
 	int32 GetPublishedStage() const { return PublishedStage; }
+	FName GetClientObjectiveId() const { return ClientObjectiveId; }
 	bool HasClientReady(int32 ClientIndex) const;
 	int32 GetPublishedPlayerCount() const { return PublishedPlayerCount; }
 
@@ -81,6 +85,12 @@ protected:
 	UPROPERTY(Replicated)
 	int32 PublishedPlayerCount = 0;
 
+	UPROPERTY(Replicated)
+	FName ClientObjectiveId;
+
+	UPROPERTY()
+	TObjectPtr<ASRStationObjective> ClientObjective;
+
 	static int32 HostStage;
 	static int32 Checks;
 	static int32 Failures;
@@ -94,13 +104,15 @@ protected:
 	float StageWaitTime = 0.0f;
 	float ExitDelay = 0.0f;
 	bool bChecksDone = false;
+	int32 ClientObjectiveStep = 0;
 };
 
 /**
  * Client half of the two-player sector flow check. It runs on a real client that joins the
  * listen host with -SRNetSectorFlowObserver. It checks the sector map, travels with the host
- * to L_Station, checks the replicated active mission and objectives, travels back to L_Sector,
- * checks the completed mission, and acknowledges each stage to the host.
+ * to L_Station, checks the replicated active mission and objectives, completes one room
+ * objective and sees its replicated completion, travels back to L_Sector, checks the completed
+ * mission, and acknowledges each stage to the host.
  * Writes Saved/NetSectorFlowClientReport.txt and exits the client process.
  */
 UCLASS()
@@ -136,5 +148,5 @@ protected:
 	float ReadyRetryTime = 0.0f;
 	float ExitDelay = -1.0f;
 	bool bSentReady = false;
-	bool bAckedThisMap = false;
+	bool bClientObjectiveSent = false;
 };

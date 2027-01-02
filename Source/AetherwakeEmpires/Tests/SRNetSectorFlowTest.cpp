@@ -87,6 +87,7 @@ void ASRNetSectorFlowTest::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>&
 	DOREPLIFETIME(ASRNetSectorFlowTest, ClientReadyMask);
 	DOREPLIFETIME(ASRNetSectorFlowTest, PublishedStage);
 	DOREPLIFETIME(ASRNetSectorFlowTest, PublishedPlayerCount);
+	DOREPLIFETIME(ASRNetSectorFlowTest, ClientObjectiveId);
 }
 
 void ASRNetSectorFlowTest::LogStep(const FString& Step, const FString& Detail)
@@ -458,14 +459,74 @@ void ASRNetSectorFlowTest::Tick(float DeltaSeconds)
 
 		const TArray<TObjectPtr<ASRStationObjective>>& Objectives = Generator->GetStationObjectives();
 		ASRMarineCharacter* Marine = PC ? Cast<ASRMarineCharacter>(PC->GetPawn()) : nullptr;
-		bool bCompletedAll = Marine != nullptr;
+		if (ClientObjectiveStep == 0)
+		{
+			ClientObjective = Objectives.IsValidIndex(0) ? Objectives[0] : nullptr;
+			ClientObjectiveId = ClientObjective ? ClientObjective->GetObjectiveId() : NAME_None;
+			APlayerController* RemotePC = FindRemoteController();
+			ASRMarineCharacter* ClientMarine = RemotePC ? Cast<ASRMarineCharacter>(RemotePC->GetPawn()) : nullptr;
+			if (ClientObjective && ClientMarine)
+			{
+				ClientMarine->SetActorLocation(ClientObjective->GetActorLocation() + FVector(0.0f, 0.0f, 100.0f),
+					false, nullptr, ETeleportType::TeleportPhysics);
+				ClientMarine->RefreshStationInteraction();
+			}
+			Check(ClientObjective && ClientMarine != nullptr,
+				TEXT("host places the client Marine near a room objective"),
+				FString::Printf(TEXT("objective=%s clientMarine=%s"), *ClientObjectiveId.ToString(),
+					ClientMarine ? *ClientMarine->GetName() : TEXT("none")));
+			if (Failures > 0)
+			{
+				Finish();
+				return;
+			}
+			StageWaitTime = 0.0f;
+			ClientObjectiveStep = 1;
+			PublishStage(3);
+			return;
+		}
+		if (ClientObjectiveStep == 1)
+		{
+			if (ClientAckedStage < 3)
+			{
+				StageWaitTime += DeltaSeconds;
+				if (StageWaitTime > NetSectorHostStageAckTimeoutSeconds)
+				{
+					Check(false, TEXT("client completes one room objective and acknowledges it"),
+						FString::Printf(TEXT("acked=%d timeout=%.1fs"), ClientAckedStage, StageWaitTime));
+					Finish();
+				}
+				return;
+			}
+			const int32 CompletedCount = GameMode ? GameMode->GetStationObjectiveCompletedCount() : -1;
+			const int32 ReplicatedCompleted = SectorState ? SectorState->GetObjectivesCompleted() : -1;
+			Check(ClientObjective && ClientObjective->IsCompleted() && CompletedCount == 1 && ReplicatedCompleted == 1,
+				TEXT("client completes a room objective and host sees completion"),
+				FString::Printf(TEXT("objective=%s completed=%d count=%d replicated=%d"), *ClientObjectiveId.ToString(),
+					ClientObjective && ClientObjective->IsCompleted() ? 1 : 0, CompletedCount, ReplicatedCompleted));
+			if (Failures > 0)
+			{
+				Finish();
+				return;
+			}
+			ClientObjectiveStep = 2;
+		}
+
+		int32 ExpectedCompleted = ClientObjectiveStep == 2 && ClientObjective && ClientObjective->IsCompleted()
+			? GameMode->GetStationObjectiveCompletedCount() : 0;
+		bool bCompletedAll = Marine != nullptr && ExpectedCompleted == 1;
 		for (int32 Index = 0; bCompletedAll && Index < Objectives.Num(); ++Index)
 		{
 			ASRStationObjective* Objective = Objectives[Index];
+			if (!Objective || Objective == ClientObjective)
+			{
+				continue;
+			}
 			Marine->SetActorLocation(Objective->GetActorLocation() + FVector(0.0f, 0.0f, 100.0f));
 			Marine->RefreshStationInteraction();
 			Marine->Server_InteractStationObjective_Implementation();
-			if (!Objective->IsCompleted() || GameMode->GetStationObjectiveCompletedCount() != Index + 1)
+			++ExpectedCompleted;
+			if (!Objective->IsCompleted() || GameMode->GetStationObjectiveCompletedCount() != ExpectedCompleted)
 			{
 				bCompletedAll = false;
 			}
@@ -560,10 +621,10 @@ void ASRNetSectorFlowTest::Tick(float DeltaSeconds)
 				return;
 			}
 			StageWaitTime = 0.0f;
-			PublishStage(3);
+			PublishStage(4);
 			return;
 		}
-		if (ClientAckedStage < 3)
+		if (ClientAckedStage < 4)
 		{
 			StageWaitTime += DeltaSeconds;
 			if (StageWaitTime > NetSectorHostStageAckTimeoutSeconds)
@@ -645,7 +706,6 @@ void ASRNetSectorFlowObserver::Finish()
 
 void ASRNetSectorFlowObserver::AckStage(int32 Stage)
 {
-	bAckedThisMap = true;
 	if (Relay)
 	{
 		Relay->ServerStageAcked(Stage);
@@ -753,7 +813,7 @@ void ASRNetSectorFlowObserver::Tick(float DeltaSeconds)
 
 	const FString MapName = CurrentMapName(World);
 	const int32 Published = HostTest->GetPublishedStage();
-	if (bAckedThisMap || Published < ClientStage + 1)
+	if (Published < ClientStage + 1)
 	{
 		return;
 	}
@@ -840,6 +900,47 @@ void ASRNetSectorFlowObserver::Tick(float DeltaSeconds)
 		return;
 	}
 
+	if (ClientStage == 2)
+	{
+		const FName TargetObjectiveId = HostTest->GetClientObjectiveId();
+		ASRStationObjective* Objective = nullptr;
+		for (TActorIterator<ASRStationObjective> It(World); It; ++It)
+		{
+			if (IsValid(*It) && It->GetObjectiveId() == TargetObjectiveId)
+			{
+				Objective = *It;
+				break;
+			}
+		}
+		ASRMarineCharacter* Marine = Cast<ASRMarineCharacter>(LocalPC->GetPawn());
+		if (!Objective || !Marine)
+		{
+			return;
+		}
+		if (!bClientObjectiveSent)
+		{
+			Marine->RefreshStationInteraction();
+			Marine->Server_InteractStationObjective();
+			bClientObjectiveSent = true;
+			LogStep(TEXT("client objective request"),
+				FString::Printf(TEXT("objective=%s pawn=%s"), *TargetObjectiveId.ToString(), *Marine->GetName()));
+			return;
+		}
+		const int32 Completed = SectorState ? SectorState->GetObjectivesCompleted() : -1;
+		const int32 Total = SectorState ? SectorState->GetObjectivesTotal() : -1;
+		if ((!Objective->IsCompleted() || Completed != 1) && MapTime < NetSectorClientMapTimeoutSeconds - 5.0f)
+		{
+			return;
+		}
+		Check(MapName == TEXT("L_Station") && Objective->IsCompleted() && Completed == 1,
+			TEXT("client completes a room objective and sees its completion"),
+			FString::Printf(TEXT("map=%s objective=%s completed=%d count=%d/%d"), *MapName,
+				*TargetObjectiveId.ToString(), Objective->IsCompleted() ? 1 : 0, Completed, Total));
+		ClientStage = 3;
+		AckStage(3);
+		return;
+	}
+
 	Check(MapName == TEXT("L_Sector"), TEXT("client returns to L_Sector after mission travel"), MapName);
 	Check(PC && LocalPC->GetPawn() != nullptr, TEXT("client keeps a local controller and pawn after returning"),
 		FString::Printf(TEXT("pc=%s pawn=%s"), LocalPC ? *LocalPC->GetName() : TEXT("none"),
@@ -860,8 +961,8 @@ void ASRNetSectorFlowObserver::Tick(float DeltaSeconds)
 		TEXT("client controller returns to sector select with the corporate station and no loadout screen"),
 		FString::Printf(TEXT("index=%d loadoutOpen=%d"), PC ? PC->GetSectorSelectedStationIndex() : -1,
 			PC && PC->IsLoadoutScreenOpen() ? 1 : 0));
-	ClientStage = 3;
-	AckStage(3);
+	ClientStage = 4;
+	AckStage(4);
 	if (Failures > 0)
 	{
 		Finish();
